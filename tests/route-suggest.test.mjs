@@ -44,14 +44,14 @@ test('every sheet answer is a real answer of a real question', () => {
 });
 
 test('the Zelda village quest description is read as an adventure with quests, health hearts and a shop', () => {
-  assert.equal(archetypeOf(ZELDA).id, 'adventure-quest');
+  assert.equal(archetypeOf(ZELDA).id, 'zelda-like');
   const s = suggestAll(core, ZELDA);
   assert.ok(Object.keys(s).length >= 40, 'about 90% of the asked questions get a suggestion');
   assert.deepEqual(s.health.ids, ['health']);
-  assert.match(s.health.why, /Zelda-like: health hearts/);
+  assert.match(s.health.why, /Dungeons-and-items adventure/);
   assert.deepEqual(s.tasks.ids, ['yes']);
-  assert.deepEqual(s.view.ids, ['third-person']);
-  assert.deepEqual(s.worldShape.ids, ['open']);
+  assert.deepEqual(s.view.ids, ['top-down'], 'a Zelda-like is the dungeons-and-items kind (route/kinds.js), seen from above');
+  assert.deepEqual(s.worldShape.ids, ['connected']);
   assert.ok(s.activity.ids.includes('explore') && s.activity.ids.includes('fight'));
 });
 
@@ -59,10 +59,10 @@ test('a racing description and a horror description give their own, different an
   const r = suggestAll(core, RACING);
   const h = suggestAll(core, HORROR);
   assert.equal(archetypeOf(RACING).id, 'racing');
-  assert.equal(archetypeOf(HORROR).id, 'horror');
+  assert.equal(archetypeOf(HORROR).id, 'horror-stealth');
   assert.deepEqual(r.win.ids, ['race']);
   assert.deepEqual(r.control.ids, ['vehicle']);
-  assert.deepEqual(h.view.ids, ['first-person']);
+  assert.deepEqual(h.view.ids, ['third-person'], 'survival horror (route/kinds.js) is played over the shoulder');
   assert.deepEqual(h.vision.ids, ['fog']);
   assert.notDeepEqual(r.health, h.health);
 });
@@ -88,7 +88,7 @@ test('applySuggestions picks the answers on the route as guesses with a reason, 
   assert.equal(a.v2.answers.health, 'none', 'the creator\'s answer is never replaced');
   assert.equal(a.v2.answers.tasks, 'yes');
   assert.ok(a.v2.guessed.tasks && a.v2.suggested.tasks);
-  assert.match(whyOf(a, 'tasks'), /Zelda-like/);
+  assert.match(whyOf(a, 'tasks'), /Dungeons-and-items adventure/);
   assert.deepEqual(a.v2.answers.activity, ['explore', 'fight', 'solve'].slice(0, 3));
   /* answering a suggestion yourself makes it your answer: no longer a guess */
   unguess(a, 'tasks');
@@ -128,7 +128,7 @@ test('an AI answer counts as sure only when the words it quotes are really in th
   assert.deepEqual(out.sure, ['health'], 'the quote that is in the text counts; the invented one does not; no quote, not sure');
   assert.match(out.why.health, /Hearts/);
   assert.equal(out.why.tasks, undefined);
-  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {}, sure: [], game: null, packSure: false });
+  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, kind: null, why: {}, sure: [], game: null, packSure: false });
 });
 
 test('the guide shows one Suggested marker and the reason, with no separate "use the suggested answer" link', async () => {

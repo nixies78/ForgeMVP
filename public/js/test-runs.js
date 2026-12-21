@@ -30,7 +30,7 @@ function summaryCards(s) {
     card(num(s.avgQuestionPages), 'question pages after the review'),
     card(num(s.precision, '%'), 'confident answers that were right'),
     card(num(s.confidentWrong), 'confident answers that were wrong'),
-    card(num(s.packMatchRate, '%'), 'right kind of game picked'),
+    card(num(s.kindMatchRate !== undefined && s.kindMatchRate !== null ? s.kindMatchRate : s.packMatchRate, '%'), 'right kind of game picked'),
     card(`${num(s.reachedDocument)} of ${num(s.games)}`, 'reached the document'),
     card(num(s.avgSeconds, ' s'), 'time to the document (average)')
   ].join('')}</div>`;

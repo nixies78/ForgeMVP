@@ -21,17 +21,18 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const LIVE_URL = process.env.FORGE_LIVE_URL || 'https://forgemvp-809636313428.us-central1.run.app';
 export const RUNS_DIR = path.join(root, '.local', 'test-runs');
 export const JUDGE_MODEL = process.env.AUTOTEST_JUDGE_MODEL || 'claude-opus-4-8';
-export const MAX_CALLS = Number(process.env.AUTOTEST_MAX_CALLS || 170);
+export const MAX_CALLS = Number(process.env.AUTOTEST_MAX_CALLS || 200);
 /** Assumed price in dollars per million tokens (in, out). GenMedia does not report a price per call, so the cost shown is an estimate. */
 export const PRICES = { 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], 'claude-haiku-4-5': [1, 5], default: [3, 15] };
 const price = (m) => PRICES[m] || PRICES.default;
 /** Rough tokens per call (in, out): the match call, the look call, the judge call. */
 /* facts: the second call for a named game the first reading answered thinly (server/describe-answers.mjs); counted for every game. */
-const TOKENS = { match: [3800, 700], facts: [3600, 900], front: [2500, 450], look: [6000, 1200], judge: [4500, 900] };
+/* world: where it is set, what it is about and how it looks (server/describe-world.mjs, 2026-12-21). */
+const TOKENS = { match: [3800, 700], facts: [3600, 900], front: [2500, 450], look: [6000, 1200], world: [4200, 150], judge: [4500, 900] };
 export function estimateCost(model, judgeModel, games, judged = true) {
   const [mi, mo] = price(model);
   const [ji, jo] = price(judgeModel);
-  const per = ((TOKENS.match[0] + TOKENS.facts[0] + TOKENS.front[0] + TOKENS.look[0]) * mi) / 1e6 + ((TOKENS.match[1] + TOKENS.facts[1] + TOKENS.front[1] + TOKENS.look[1]) * mo) / 1e6 + (judged ? (TOKENS.judge[0] * ji) / 1e6 + (TOKENS.judge[1] * jo) / 1e6 : 0);
+  const per = ((TOKENS.match[0] + TOKENS.facts[0] + TOKENS.front[0] + TOKENS.look[0] + TOKENS.world[0]) * mi) / 1e6 + ((TOKENS.match[1] + TOKENS.facts[1] + TOKENS.front[1] + TOKENS.look[1] + TOKENS.world[1]) * mo) / 1e6 + (judged ? (TOKENS.judge[0] * ji) / 1e6 + (TOKENS.judge[1] * jo) / 1e6 : 0);
   return Math.round(per * games * 100) / 100;
 }
 
@@ -53,8 +54,8 @@ async function judge(game, res, model) {
   const prompt = `You review one run of a game-design guide. A "creator" described a game; the guide matched answers to its questions, showed them on a review screen, asked the rest, and produced a design document. Judge the run for a product team. Be specific and brief.
 
 The game: ${game.name}. The creator typed: "${game.description}".
-What the game really is (answer key): kind of game ${game.key.pack}, players ${game.key.players}.
-The guide picked kind of game ${res.review ? res.review.packGot : 'unknown'}; ${res.review ? `${res.review.tiles} answers shown as confident, ${res.review.right} right, ${res.review.wrong} wrong: ${JSON.stringify(res.review.wrongList).slice(0, 700)}` : 'no review screen was shown'}.
+What the game really is (answer key): kind of game ${game.key.kind || game.key.pack}, players ${game.key.players}.
+The guide picked kind of game ${res.review ? res.review.kindGot || res.review.packGot : 'unknown'}; ${res.review ? `${res.review.tiles} answers shown as confident, ${res.review.right} right, ${res.review.wrong} wrong: ${JSON.stringify(res.review.wrongList).slice(0, 700)}` : 'no review screen was shown'}.
 Pages to reach the document: ${res.pageCount}; clicks: ${res.clicks}.
 
 The creator is a robot. It follows the answer key on the choice pages, but on the look, name, experience, team, logic and assets pages it just presses Next or takes the first option. The robot takes the guide's own suggestion where the guide offers one, and the first card where it does not, as a hurried creator would, so an unsuitable suggestion is the guide's fault. On the setting page it picks a place that fits the game. Do not blame the guide for the robot's own retries (a page listed twice, 'picked the first card'); judge the guide's questions, the matching, its suggestions and whether the document reads as this game.
@@ -95,6 +96,12 @@ export function summarise(games) {
     exactPrecision: right + wrong ? Math.round((exactRight / (right + wrong)) * 1000) / 10 : null,
     precision: right + wrong ? Math.round((right / (right + wrong)) * 1000) / 10 : null,
     avgTilesPerGame: rv.length ? Math.round((tiles / rv.length) * 10) / 10 : null,
+    /* The tested setting lists (2026-12-21): how often the AI's setting guess is the setting the game's place maps to, how often it
+     * was sure enough for a review tile, and how many world tiles (setting, theme, style) the review showed on average. */
+    worldSettingRate: (() => { const k = rv.filter((g) => g.review.world && g.review.worldSettingWant); return k.length ? Math.round((k.filter((g) => g.review.world.setting === g.review.worldSettingWant).length / k.length) * 1000) / 10 : null; })(),
+    worldSettingSureRate: (() => { const k = rv.filter((g) => g.review.world); return k.length ? Math.round((k.filter((g) => g.review.world.sure && g.review.world.sure.setting).length / k.length) * 1000) / 10 : null; })(),
+    worldTilesAvg: (() => { const k = rv.filter((g) => g.review.world); return k.length ? Math.round((k.reduce((n, g) => n + (g.review.world.tiles || []).length, 0) / k.length) * 10) / 10 : null; })(),
+    kindMatchRate: (() => { const k = rv.filter((g) => g.review.kindMatch !== null && g.review.kindMatch !== undefined); return k.length ? Math.round((k.filter((g) => g.review.kindMatch).length / k.length) * 1000) / 10 : null; })(),
     packMatchRate: packKnown.length ? Math.round((packKnown.filter((g) => g.review.packMatch).length / packKnown.length) * 1000) / 10 : null,
     docGood: done.filter((g) => g.judge && g.judge.docFit === 'good').length,
     docPoor: done.filter((g) => g.judge && g.judge.docFit === 'poor').length
@@ -119,7 +126,7 @@ export async function main() {
   }
   const doJudge = !arg('no-judge');
   const est = estimateCost(model, JUDGE_MODEL, games.length, doJudge);
-  const calls = games.length * (doJudge ? 5 : 4);
+  const calls = games.length * (doJudge ? 6 : 5);
   if (calls > MAX_CALLS) {
     console.error(`This run would make about ${calls} AI calls, over the cap of ${MAX_CALLS} (AUTOTEST_MAX_CALLS).`);
     process.exit(3);

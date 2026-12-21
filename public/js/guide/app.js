@@ -48,6 +48,9 @@ import { renderWalkthrough } from './screens/walkthrough.js';
 import { renderPlaceholder } from './screens/placeholder.js';
 import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
+import { renderTheme } from './screens/theme.js';
+import { renderStarter } from './screens/starter.js';
+import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, worldTiles, MAX_THEMES } from '../world-lists.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
 import { applyLookGuesses, readLookWords, markTheirs, newRef, tidyRefs, traitsFor, guessKind, MAX_REFS, MAX_TEXT } from '../look-direction.js';
@@ -79,6 +82,8 @@ const SCREENS = {
   brand: renderBrand,
   restriction: renderRestriction,
   setting: renderSetting,
+  theme: renderTheme,
+  starter: renderStarter,
   tone: renderTone,
   pictured: renderPictured,
   refs: renderRefs,
@@ -336,7 +341,7 @@ async function boot() {
       /* The document needs every screen's choice. Whatever the chat did not settle takes the guide's best guess, and the
        * document says which are guesses; the creator can still change any of it from the sign-off page. */
       const guess = completeRecord(recordFromState(state), { lib, dataset: data, nameBanks });
-      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, team: true, logicBy: true, assetsBy: true, artFamily: true, artStyle: true, palette: true, look: true, pictured: true, refs: true, lookPick: true, keepNever: true, styleGuide: true };
+      guess.confirmed = { ...guess.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, team: true, logicBy: true, assetsBy: true, artFamily: true, artStyle: true, palette: true, look: true, pictured: true, refs: true, lookPick: true, keepNever: true, styleGuide: true, setting: true, theme: true, starter: true };
       applyRecordToState(state, guess, data);
       state.design.nameAsked = true;
       state.design.business = cleanBusiness(state.design.business, lib);
@@ -614,6 +619,13 @@ function createActions(ctx) {
   /* Coming back to the setting step with a setting chosen opens that setting's group, with it highlighted. */
   const withSettingGroup = (route) => {
     if (route.screen !== 'setting' || route.group) return route;
+    const w = worldOf(ctx.lib);
+    if (w) {
+      /* The tested lists: the group of the setting the creator picked (a guess opens the groups page, with the guesses on it). */
+      const id = state.design.confirmed && state.design.confirmed.setting ? state.design.worldSetting : null;
+      const g = id ? w.settingGroups.find((x) => x.settings.includes(id)) : null;
+      return g ? { ...route, group: g.id } : route;
+    }
     const group = settingGroupOf(ctx.lib, state.design.setting);
     return group ? { ...route, group: group.id } : route;
   };
@@ -750,7 +762,7 @@ function createActions(ctx) {
             if (current() && fromAi && fromAi.ok) {
               const live = routeAnswers(data, state) || a;
               if (fromAi.game) state.design.namedGame = String(fromAi.game).slice(0, 60);
-              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
+              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, kind: fromAi.kind || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
               settle();
             }
           }).catch(() => {}).then(() => {
@@ -758,6 +770,21 @@ function createActions(ctx) {
             return true;
           });
           waits.push(answered);
+          /* Where it is set, what it is about and how it looks (2026-12-21, server/describe-world.mjs): the sure ones become review
+           * tiles; every guess is offered first on its page. */
+          ctx.busy = (ctx.busy || 0) + 1;
+          const world = late(postJson('/api/describe-world', { text: words }), 30000).then((got) => {
+            if (current() && got && got.ok) {
+              const live = routeAnswers(data, state) || a;
+              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, sure: got.sure || {}, tiles: worldTiles(ctx.lib, got) };
+              state.design.worldGuess = { settings: got.settings || [], themes: got.themes || [], artStyles: got.styles || [], game: got.game || null };
+            }
+          }).catch(() => {}).then(() => {
+            ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
+            return true;
+          });
+          waits.push(world);
+          world.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
           /* Past the wait the page moves on; the answers still land when they come (the review screen redraws). */
           answered.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
         }
@@ -808,6 +835,8 @@ function createActions(ctx) {
       }
       if (state.gameTypeKey !== key) switchGameType(ctx, key);
       applyRouteToState(state, data, ctx.lib);
+      /* The setting, theme and look tiles left ticked on the review screen (2026-12-21, world-lists.js). */
+      applyWorldReview(state.design, a, ctx.lib);
       invalidateSignoff(ctx);
       goNext(ctx);
     },
@@ -1077,6 +1106,59 @@ function createActions(ctx) {
     chooseSetting(id, text = '') {
       state.design.setting = id;
       state.design.settingText = id === 'your-own' ? String(text || '').trim().slice(0, 80) : '';
+      state.design.worldSetting = settingOfPlace(ctx.lib, id);
+      state.design.confirmed = { ...state.design.confirmed, setting: true };
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** One of the tested settings (world-lists.js): it keeps the Forge place where one place is the whole setting. */
+    chooseWorldSetting(id) {
+      if (!setWorldSetting(state.design, ctx.lib, id)) return;
+      state.settingGroup = null;
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** "What is it about?": tick a theme on or off; a third one takes the place of the first. Drawn in place. */
+    toggleTheme(id) {
+      let list = themeList(state.design.themes);
+      if (list.includes(id)) list = list.filter((x) => x !== id);
+      else {
+        list.push(id);
+        if (list.length > MAX_THEMES) list = list.slice(-MAX_THEMES);
+      }
+      state.design.themes = list.join(',');
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    openThemeGroup(groupId) {
+      state.themeGroup = groupId;
+      renderScreen(ctx);
+    },
+
+    /** Continue (or "Not sure yet", which keeps no theme): the theme page is done. */
+    confirmThemes({ none = false } = {}) {
+      if (none) state.design.themes = '';
+      state.design.confirmed = { ...state.design.confirmed, theme: true };
+      invalidateSignoff(ctx);
+      goNext(ctx);
+    },
+
+    /** "Your starter pack": swap one piece for the next of its group (up to five swaps). Drawn in place. */
+    swapStarter(itemId) {
+      const pack = starterPack(ctx.lib, recordFromState(state));
+      const swap = nextSwap(pack, itemId);
+      const value = swap && addSwap(state.design.starterSwaps, swap);
+      if (value === null || value === undefined) return;
+      state.design.starterSwaps = value;
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    confirmStarter() {
+      state.design.confirmed = { ...state.design.confirmed, starter: true };
       invalidateSignoff(ctx);
       goNext(ctx);
     },

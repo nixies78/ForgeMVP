@@ -14,6 +14,7 @@ import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
 import { PURPOSES, TIMELINES, DEPTHS, skipsScreen, timelineOf } from './project-scope.js';
 import { BASE_IDS, SOURCE_IDS } from './assets-plan.js';
 import { parseOwn, parseMade } from './style/palette-logic.js';
+import { worldOf, settingById, themeById, themeList, swapList } from './world-lists.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
 /** The fields, in the record's own order. `answers` is `[{ qId, optionValue }]`. */
@@ -55,6 +56,12 @@ export function emptyRecord() {
     setting: null,
     /** The creator's own words for the setting, when they chose "Describe your own" (setting 'your-own'). */
     settingText: '',
+    /** The tested lists (world-lists.js, 2026-12-21): the setting (one of 50), what the game is about (one or two of 65 themes,
+     *  comma-joined) and the starter pack's swaps ("old>new" item ids, comma-joined, at most five). `setting` above stays the
+     *  Forge place where one place is the whole setting. */
+    worldSetting: null,
+    themes: '',
+    starterSwaps: '',
     tone: null,
     /** How it looks (design-looks.js, public/data/library/looks.json), Part 2 of the guide (2026-12-06). hudContents is a
      *  comma-separated list of HUD element ids. A real brand sets the style, colours and characters itself. */
@@ -110,7 +117,9 @@ export function emptyRecord() {
       artFamily: false, artStyle: false, palette: false, look: false, light: false, fog: false, outfit: false, characters: false,
       worldBuild: false, menus: false, hudAmount: false, hudContents: false, minimap: false, finish: false,
       /* The look direction pages (2026-12-14): what we pictured, references, the three looks, keep and never, the style guide. */
-      pictured: false, refs: false, lookPick: false, keepNever: false, styleGuide: false
+      pictured: false, refs: false, lookPick: false, keepNever: false, styleGuide: false,
+      /* The setting and theme pages and the starter pack (2026-12-21): picked on their page or ticked on the review screen. */
+      setting: false, theme: false, starter: false
     },
     /** Which tool started the record: guided, randomiser or chat. */
     source: 'guided',
@@ -569,20 +578,34 @@ export function lookPages(record, lib = null) {
   const pages = [];
   const add = (screen, field, done) => pages.push({ screen, field, done: Boolean(done) });
   if (record.desc && Object.keys(record.fromDesc || {}).length && asks('pictured')) add('pictured', 'pictured', c.pictured);
+  /* 2026-12-21 (the tested lists, ArtStyles_QuestionFlow): where it is set, then what it is about, come first; each is skipped
+   * when it was picked or ticked on the review screen. Colours are never asked: they stay a best-guess card on How it looks. */
+  if (!brand) add('setting', 'setting', settingDone(record, lib));
+  if (!brand && worldOf(lib)) add('theme', 'theme', c.theme);
   add('tone', 'tone', record.tone && c.tone);
   if (looksOf(lib) && !brand && asks('refs')) add('refs', 'refs', c.refs);
-  if (!brand) add('setting', 'setting', record.setting);
   if (looksOf(lib)) {
     if (!brand) {
       if (asks('lookpick')) add('lookpick', 'lookPick', c.lookPick || c.artStyle);
       const fixed = (lookEntry(lib, 'artStyle', record.artStyle) || {}).palette;
-      if (asks('colours') && !fixed) add('colours', 'palette', c.palette);
+      if (!worldOf(lib) && asks('colours') && !fixed) add('colours', 'palette', c.palette);
     }
     if (asks('keepnever')) add('keepnever', 'keepNever', c.keepNever);
     if (asks('look')) add('look', 'look', c.look);
     if (asks('styleguide')) add('styleguide', 'styleGuide', c.styleGuide);
   }
   return pages;
+}
+
+/**
+ * Is the setting settled: picked on its page or ticked on the review screen; a design from the randomiser or the chat keeps
+ * the place it came with; without the tested lists, any place counts (as before). A described guess alone does not.
+ */
+export function settingDone(record, lib = null) {
+  const c = record.confirmed || {};
+  if (c.setting) return true;
+  if (!worldOf(lib)) return Boolean(record.setting);
+  return Boolean(record.setting && record.source && record.source !== 'guided');
 }
 
 /** The screen that fills the first missing field, or the sign-off page when nothing is missing. */
@@ -600,7 +623,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -639,6 +662,9 @@ export function recordFromQuery(search, { dataset, lib }) {
     setting: (v) => Boolean((lib.setting || {})[v]),
     settingText: (v) => v.length <= 80,
     tone: (v) => Boolean((lib.tone || {})[v]),
+    worldSetting: (v) => Boolean(settingById(lib, v)),
+    themes: (v) => themeList(v).length <= 2 && themeList(v).every((id) => themeById(lib, id)),
+    starterSwaps: (v) => v.length <= 400 && swapList(v).length === v.split(',').length,
     players: (v) => vocab.players.includes(v),
     playerCount: (v) => vocab.playerCount.includes(v),
     world: (v) => vocab.world.includes(v),

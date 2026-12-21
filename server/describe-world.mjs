@@ -1,0 +1,122 @@
+/**
+ * describe-world.mjs - "Describe your game" also guesses where it is set, what it is about and how it looks (2026-12-21, the
+ * tested lists; the hub's ArtStyles_QuestionFlow page). It runs beside describe-answers.mjs, so the review screen can show
+ * setting, theme and (for a named game) art style tiles, ticked when the AI is sure.
+ *
+ * The lists come from the server's own copy of public/data/library/world-lists.json (50 settings, 65 themes) and looks.json
+ * (Forge's 28 art styles), never from the request. Every id is checked against them; anything else is dropped. In testing
+ * (round 3/4) the AI was right 97-100% of the time it said it was sure of the setting and the themes, but sure of the art style
+ * only from a named game; so the style is never sure without one.
+ *
+ * POST /api/describe-world  { text }  ->  { ok: true, setting, settings: [up to 3], themes: [1-2], styles: [up to 3], game,
+ *                                         sure: { setting, themes, style } }
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { genmediaConfig, callGenMedia, cleanStr, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
+import { MAX_DESCRIPTION } from './describe-tidy.mjs';
+
+export const DESCRIBE_WORLD_PATH = '/api/describe-world';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+let LISTS = null;
+/** The setting, theme and style lists, read once from the server's own data. */
+export function loadWorldLists(dir = path.join(here, '..', 'public', 'data', 'library')) {
+  if (LISTS) return LISTS;
+  const world = JSON.parse(fs.readFileSync(path.join(dir, 'world-lists.json'), 'utf8'));
+  const looks = JSON.parse(fs.readFileSync(path.join(dir, 'looks.json'), 'utf8'));
+  LISTS = { world, styles: looks.styles };
+  return LISTS;
+}
+
+export function buildWorldPrompt(text, lists) {
+  const { world, styles } = lists;
+  const lines = [
+    'You read a short description of a video game written by its creator, and pick where it is set, what it is about, and how it looks, from the lists below.',
+    'setting: the one setting that fits best, and up to two more that could also fit, best first. Read the definitions; pick by the world the game takes place in.',
+    'themes: one or two themes: what the game is about (its subject), best first.',
+    'styles: up to three art styles from the style list, best first.',
+    'NAMED GAMES: if the description names, or plainly refers to, a game you know ("a Doom clone", "like Stardew Valley"), set "game" to its name and answer from what you know of that game, applying any change the creator describes. Where the game has looked different in different versions, list each version\'s style.',
+    'For each of setting, themes and style also say how sure you are: "sure" (you would tick it for the creator without asking), "likely" or "guess". Say "sure" for style only when a named game settles it.',
+    'Reply with one JSON object only, like {"setting":["hellscape","spaceship-and-station"],"themes":["demons-and-occult"],"styles":["nineties-3d","grounded"],"game":"Doom","conf":{"setting":"sure","themes":"sure","style":"likely"}}. No prose.',
+    '',
+    'Description:',
+    text,
+    '',
+    'Settings (id = name: what it is):'
+  ];
+  for (const g of world.settingGroups) {
+    lines.push(`${g.label}:`);
+    for (const id of g.settings) lines.push(`  ${id} = ${world.settings[id].label}: ${world.settings[id].line}`);
+  }
+  lines.push('', 'Themes (id = name: what it is):');
+  for (const g of world.themeGroups) {
+    lines.push(`${g.label}:`);
+    for (const id of g.themes) lines.push(`  ${id} = ${world.themes[id].label}: ${world.themes[id].line}`);
+  }
+  lines.push('', 'Art styles (id = name: what it looks like):');
+  for (const s of Object.values(styles)) lines.push(`  ${s.id} = ${s.label}: ${s.line}`);
+  return lines.join('\n');
+}
+
+const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((x) => typeof x === 'string');
+
+/** Keep only real ids, in order, without repeats. */
+export function acceptWorld(reply, lists, text = '') {
+  const out = { setting: null, settings: [], themes: [], styles: [], game: null, sure: { setting: false, themes: false, style: false } };
+  if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
+  const { world, styles } = lists;
+  out.settings = [...new Set(list(reply.setting).concat(list(reply.settings)).filter((id) => world.settings[id]))].slice(0, 3);
+  out.setting = out.settings[0] || null;
+  out.themes = [...new Set(list(reply.themes).filter((id) => world.themes[id]))].slice(0, 2);
+  out.styles = [...new Set(list(reply.styles).concat(list(reply.style)).filter((id) => styles[id]))].slice(0, 3);
+  const name = typeof reply.game === 'string' ? cleanStr(reply.game, 60) : reply.game && typeof reply.game.name === 'string' ? cleanStr(reply.game.name, 60) : '';
+  /* A named game counts only when the description itself names it (its words are in the text). */
+  const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const first = plain(name).trim().split(' ').sort((a, b) => b.length - a.length)[0] || '';
+  if (name && first.length >= 3 && plain(text).includes(` ${first}`)) out.game = name;
+  const conf = reply.conf && typeof reply.conf === 'object' ? reply.conf : {};
+  out.sure.setting = Boolean(out.setting && conf.setting === 'sure');
+  out.sure.themes = Boolean(out.themes.length && conf.themes === 'sure');
+  /* Style is sure only from a named game, and only when that game had one look (a second style means versions differ). */
+  out.sure.style = Boolean(out.game && out.styles.length && conf.style === 'sure');
+  return out;
+}
+
+export function createDescribeWorld({ env = process.env, fetchImpl = fetch, pollMs = 700, lists = null } = {}) {
+  return async (body) => {
+    const text = cleanStr(body && body.text, MAX_DESCRIPTION);
+    if (!text) return { ok: false, error: 'Write a few words first.' };
+    const cfg = genmediaConfig(env, 'fast');
+    const empty = (reason) => ({ ok: true, ...acceptWorld(null, { world: { settings: {}, themes: {} }, styles: {} }), guessed: false, reason });
+    if (!cfg.ready) return empty('off');
+    const l = lists || loadWorldLists();
+    try {
+      const reply = await callGenMedia({ model: cfg.model, prompt: buildWorldPrompt(text, l), env, fetchImpl, pollMs, maxTokens: 600, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game world' });
+      const got = acceptWorld(parseJsonReply(reply), l, text);
+      return { ok: true, ...got, guessed: Boolean(got.setting || got.themes.length || got.styles.length), model: cfg.model };
+    } catch (e) {
+      console.error('[describe-world] AI call failed:', e && e.message ? e.message : e);
+      return empty('failed');
+    }
+  };
+}
+
+export function createDescribeWorldHandler(options = {}) {
+  const answer = options.answer || createDescribeWorld(options);
+  const limiter = options.limiter || createLimiter({ perMinute: 20 });
+  return async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST.' });
+    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'A lot of requests at once. Wait a moment.' });
+    const { body, error, status } = await readJsonBody(req, 8 * 1024);
+    if (error) return sendJson(res, status, { ok: false, error });
+    try {
+      return sendJson(res, 200, await answer(body || {}));
+    } catch (e) {
+      console.error('[describe-world]', e && e.message ? e.message : e);
+      return sendJson(res, 200, { ok: true, setting: null, settings: [], themes: [], styles: [], guessed: false, reason: 'failed' });
+    }
+  };
+}

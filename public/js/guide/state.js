@@ -18,6 +18,7 @@ import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, con
 import { DIRECTION_FIELDS, tidyRefs } from '../look-direction.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 import { ratingId } from '../age-rating.js';
+import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
@@ -39,6 +40,9 @@ export const SCREENS = [
   'brand',
   'restriction',
   'setting',
+  /* "What is it about?" (the themes) and "Your starter pack" (2026-12-21, world-lists.js). */
+  'theme',
+  'starter',
   'tone',
   /* The look direction pages (2026-12-14, the design council): what we pictured, references, three looks, keep and never,
    * and the style guide (screens/direction.js). */
@@ -91,9 +95,11 @@ export const PROGRESS = {
   brand: 42,
   restriction: 43,
   pictured: 43,
-  tone: 44,
-  refs: 45,
-  setting: 46,
+  /* 2026-12-21: where it is set and what it is about come before the feeling (the tested lists). */
+  setting: 44,
+  theme: 45,
+  tone: 46,
+  refs: 47,
   lookpick: 48,
   artfamily: 48,
   artstyle: 49,
@@ -109,6 +115,7 @@ export const PROGRESS = {
   team: 57,
   logic: 58,
   assets: 59,
+  starter: 59,
   business: 59,
   signoff: 60,
   downloads: 61,
@@ -182,6 +189,9 @@ export function createDesign() {
     paletteMade: r.paletteMade || null,
     setting: r.setting,
     settingText: r.settingText,
+    worldSetting: r.worldSetting,
+    themes: r.themes,
+    starterSwaps: r.starterSwaps,
     tone: r.tone,
     /* The creator's own direction for the look (look-direction.js). */
     ...Object.fromEntries(DIRECTION_FIELDS.map((f) => [f, r[f]])),
@@ -264,6 +274,9 @@ export function recordFromState(state) {
     paletteMade: d.paletteMade || null,
     setting: isRealBrand(state.brandKey) ? null : d.setting,
     settingText: isRealBrand(state.brandKey) ? '' : d.settingText || '',
+    worldSetting: isRealBrand(state.brandKey) ? null : d.worldSetting || null,
+    themes: isRealBrand(state.brandKey) ? '' : d.themes || '',
+    starterSwaps: d.starterSwaps || '',
     tone: d.tone,
     feelText: d.feelText || '',
     refs: tidyRefs(d.refs),
@@ -322,7 +335,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -364,6 +377,8 @@ export function nextDesignStep(dataset, state, lib = null) {
     if (!confirmed.team) return { screen: 'team', qId: null };
     if (!confirmed.logicBy && !skipsScreen(record, 'logic')) return { screen: 'logic', qId: null };
     if (!confirmed.assetsBy && !skipsScreen(record, 'assets')) return { screen: 'assets', qId: null };
+    /* "Your starter pack" (2026-12-21): shown to everyone once, right after Assets; quick to skip. A brand brings its own. */
+    if (!confirmed.starter && !isRealBrand(state.brandKey) && starterPack(lib, record).length) return { screen: 'starter', qId: null };
     /* The business case page is no longer a stop on the way (2026-12-09, Edward: "skip this page and go directly to the Game
      * Design document"). The document carries the business case chapter, and the page stays reachable from its side panel. */
   }
@@ -490,6 +505,10 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.restriction;
     case 'setting':
       return PROGRESS.setting;
+    case 'theme':
+      return PROGRESS.theme;
+    case 'starter':
+      return PROGRESS.starter;
     case 'tone':
     case 'pictured':
     case 'refs':
@@ -772,6 +791,12 @@ function baseTrail(dataset, state) {
     case 'tone':
       return [home, backTo(typeLabel, '#/gametype'), backTo('Brand template', '#/brand'), { label: 'Tone' }];
 
+    case 'theme':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Setting', '#/setting'), { label: 'What it is about' }];
+
+    case 'starter':
+      return [home, backTo(typeLabel, '#/gametype'), backTo('Assets', '#/assets'), { label: 'Starter pack' }];
+
     case 'name':
       return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: 'Name your game' }];
 
@@ -887,6 +912,7 @@ export function predecessor(dataset, state, lib = null) {
     case 'tone':
     case 'refs':
     case 'setting':
+    case 'theme':
     case 'lookpick':
     case 'colours':
     case 'keepnever':
@@ -927,8 +953,10 @@ export function predecessor(dataset, state, lib = null) {
       return { screen: 'logic' };
     case 'business':
       return { screen: 'assets' };
-    case 'signoff':
+    case 'starter':
       return { screen: 'assets' };
+    case 'signoff':
+      return { screen: lib && lib.worldLists ? 'starter' : 'assets' };
     case 'downloads':
       return { screen: 'signoff' };
     case 'walkthrough':

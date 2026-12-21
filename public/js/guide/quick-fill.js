@@ -80,7 +80,11 @@ export function settleAsGuesses(record) {
     refs: true,
     lookPick: true,
     keepNever: true,
-    styleGuide: true
+    styleGuide: true,
+    /* The setting, theme and starter pack pages (2026-12-21): the spin's place stands; no theme or pack is asked. */
+    setting: true,
+    theme: true,
+    starter: true
   };
   /* The two the creator is about to answer stay open. */
   record.confirmed.logicBy = false;

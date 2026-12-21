@@ -155,7 +155,7 @@ test('three games end with every field the document needs filled, and the guide 
     assert.ok(record.business && record.business.audience.length && record.business.pitch, `${game.key}: the business case is filled`);
     assert.equal(panelModel(record, ctx).enough, true);
     /* The guide's make-the-document route counts every page as settled by a guess (app.js, go=detailed). */
-    const settled = { ...record, confirmed: { ...record.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, artFamily: true, artStyle: true, palette: true, look: true, pictured: true, refs: true, lookPick: true, keepNever: true, styleGuide: true } };
+    const settled = { ...record, confirmed: { ...record.confirmed, shape: true, camera: true, controls: true, win: true, tone: true, artFamily: true, artStyle: true, palette: true, look: true, pictured: true, refs: true, lookPick: true, keepNever: true, styleGuide: true, setting: true, theme: true, starter: true } };
     assert.deepEqual(missingSteps(settled, dataset, lib).map((s) => s.field), [], `${game.key}: nothing for the guide to ask`);
     /* What the creator chose is theirs; everything else stays a guess. */
     assert.deepEqual(Object.keys(record.sure).sort(), ['artStyle', 'brandKey', 'experienceLevel', 'gameTypeKey', 'name', 'palette', 'playerCount', 'setting', 'team', 'tone'].sort(), game.key);

@@ -245,7 +245,7 @@ export function renderLookPick(ctx) {
   const d = state.design;
   const rec = asRecord(ctx);
   const allowed = familiesFor(lib, d.camera).flatMap((f) => stylesIn(lib, f, d.camera));
-  const looks = threeLooks(lib, rec, { guess: lookGuess(lib, rec), allowed });
+  const looks = threeLooks(lib, rec, { guess: { ...lookGuess(lib, rec), aiStyles: ((d.worldGuess || {}).artStyles) || [], aiGame: (d.worldGuess || {}).game || null }, allowed });
   const chosen = d.confirmed.artStyle ? d.artStyle : null;
   let leaving = false;
   const card = (look) =>

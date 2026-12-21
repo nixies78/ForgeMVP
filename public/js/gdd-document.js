@@ -35,6 +35,7 @@ import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
 import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers } from './design-record.js';
 import { artDirection, lookEntry } from './design-looks.js';
 import { routeSummary } from './route/apply.js';
+import { worldDocLines } from './world-lists.js';
 import { businessSummary } from './business/engine.js';
 
 /** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
@@ -211,6 +212,8 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       direction.guide && direction.guide.sections.some((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id))
         ? { type: 'titled', title: 'Your direction', items: direction.guide.sections.filter((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id)).map((x) => ({ title: x.title, line: x.text })) }
         : null,
+      /* The world and the starter pack (2026-12-21, world-lists.js): setting, theme, asset base, gameplay kit, the pack's pieces. */
+      !brand && worldDocLines(lib, record).length ? { type: 'titled', title: 'World and starter pack', items: worldDocLines(lib, record) } : null,
       { type: 'titled', title: 'The look, one choice at a time', items: direction.rows },
       { type: 'swatches', items: direction.colours },
       s.typeAndColour ? para(s.typeAndColour.colourRule, 'colourRule') : null,

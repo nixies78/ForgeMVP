@@ -161,9 +161,15 @@ test('the description answers the design questions v2: only real answers to real
   assert.match(prompt, /failure: What happens when a player fails or dies\?/);
   assert.ok(!/\nplatform: /.test(prompt), 'no question a Fortnite island has no choice about');
   const got = acceptAnswers({ failure: 'run-over', activity: ['cards', 'fight', 'nonsense'], session: 'forever', platform: 'pc', pack: 'card-game', bogus: 'x' }, qdata);
-  assert.deepEqual(got, { answers: { failure: 'run-over', activity: ['cards', 'fight'] }, pack: 'card-game', why: {}, sure: [], game: null, packSure: false });
+  assert.deepEqual(got, { answers: { failure: 'run-over', activity: ['cards', 'fight'] }, pack: 'card-game', kind: 'card-game', why: {}, sure: [], game: null, packSure: false });
+  /* 2026-12-21: the AI picks a kind of game (route/kinds.js), and its pack comes with it. */
+  assert.match(prompt, /soulslike = Soulslike: /);
+  const k = acceptAnswers({ kind: 'soulslike', pack: 'racing' }, qdata);
+  assert.equal(k.kind, 'soulslike');
+  assert.equal(k.pack, 'action-rpg');
+  assert.equal(acceptAnswers({ kind: 'no-such-kind' }, qdata).kind, null);
   const off = await createDescribeAnswers({ env: {} })({ text: 'A card game' });
-  assert.deepEqual(off, { ok: true, answers: {}, pack: null, guessed: false, reason: 'off' });
+  assert.deepEqual(off, { ok: true, answers: {}, pack: null, kind: null, guessed: false, reason: 'off' });
   assert.equal((await createDescribeAnswers({ env: {} })({ text: '' })).ok, false);
 });
 

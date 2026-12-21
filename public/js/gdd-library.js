@@ -18,7 +18,7 @@ import { article, endSentence } from '../concepts/randomiser-1-slots/randomiser.
 import { mergeStyle } from './style/style.js';
 
 /** The other library files loadLibrary reads, each in its own try block. */
-const OTHER_FILES = ['inferred-defaults.json', 'settings-drafted.json', 'setting-groups.json', 'tones-drafted.json', 'tone-families.json', 'play-defaults.json', 'win-conditions.json', 'looks.json', 'business.json', 'style.json', 'style-palettes.json'];
+const OTHER_FILES = ['inferred-defaults.json', 'settings-drafted.json', 'setting-groups.json', 'tones-drafted.json', 'tone-families.json', 'play-defaults.json', 'win-conditions.json', 'looks.json', 'business.json', 'style.json', 'style-palettes.json', 'world-lists.json'];
 
 /** Library kinds, the key a record uses to choose an entry, and the file each lives in. */
 export const KINDS = {
@@ -115,6 +115,12 @@ export async function loadLibrary(fetchOne) {
     mergeStyle(lib, style, palettes);
   } catch {
     lib.style = null;
+  }
+  /* The tested setting, theme, style and kit lists (2026-12-21, world-lists.js): the setting and theme pages and the starter pack. */
+  try {
+    lib.worldLists = await fetchJson('world-lists.json');
+  } catch {
+    lib.worldLists = null;
   }
   return lib;
 }

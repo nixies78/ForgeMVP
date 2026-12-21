@@ -11,13 +11,15 @@
  *
  * The provider is the same switch as the rest of Forge (server/genmedia.mjs). No key or address is in this file.
  *
- * POST /api/describe-answers  { text }  ->  { ok: true, answers: { key: id | [ids] }, pack: id | null, guessed: bool, reason? }
+ * POST /api/describe-answers  { text }  ->  { ok: true, answers: { key: id | [ids] }, kind: id | null, pack: id | null, guessed: bool, reason? }
+ * (the kind of game is one of public/js/route/kinds.js; its pack comes with it)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { genmediaConfig, callGenMedia, cleanStr, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { MAX_DESCRIPTION } from './describe-tidy.mjs';
+import { FAMILIES, KIND_BY_ID } from '../public/js/route/kinds.js';
 
 /** An answer that says the game lacks something. A description rarely proves that, so the game's usual answers never make it sure. */
 const NONE = /^(none|nothing)$/;
@@ -38,6 +40,19 @@ export function loadQuestions(file = path.join(here, '..', 'public', 'data', 'ar
 /** The questions the AI may answer: the basics, the shape and the systems (not one pack's own). */
 export const askable = (qdata) => qdata.questions.filter((q) => !SKIP.has(q.id));
 
+/** The kinds of game (public/js/route/kinds.js, 2026-12-21), by family, for the AI to pick from. */
+function kindLines() {
+  const out = ['', 'Kinds of game (pick "kind" from these ids):'];
+  for (const f of FAMILIES) {
+    out.push(`${f.name}:`);
+    for (const id of f.kinds) {
+      const k = KIND_BY_ID.get(id);
+      if (k) out.push(`  ${k.id} = ${k.name}: ${k.line} (like ${k.examples.slice(0, 3).join(', ')})`);
+    }
+  }
+  return out;
+}
+
 export function buildAnswersPrompt(text, qdata) {
   const lines = [
     'You read a short description of a video game written by its creator, and answer design questions about it.',
@@ -45,10 +60,10 @@ export function buildAnswersPrompt(text, qdata) {
     'Leave a question out when the words do not tell you. Do not answer from what is typical of that kind of game: only from what the creator wrote, or the rules of a game they name. Use only the ids listed.',
     'For a question marked (several), give a list of ids; otherwise one id.',
     'Say what the game has, not what it lacks: leave out a "nothing" or "none" answer unless the creator says the game has none, and never put "nothing" in a list beside something else.',
-    'Also pick "pack", the closest kind of game, from the pack list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
+    'Also pick "kind", the closest kind of game, from the kind list, or leave it out. Use the players the game really has: a single-player game is never a team game.',
     'NAMED GAMES: if the description names, or plainly refers to, a game you know (for example "a Doom clone", "like Minecraft", "Among Us but in space"), set "game" to {"name":"Doom","quote":"Doom clone"} (the quote is the exact words from the description) and answer every question you can from what you know of that game, applying any change the creator describes (a Doom clone with fishing instead of demons). List the ids of the questions you answered from your knowledge of the game in "fromGame". Those need no separate quote.',
     'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"pack":"solo-shooter","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
+    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"kind":"deckbuilder","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}, or for a named game {"view":"first-person","activity":["shoot"],"kind":"solo-shooter","game":{"name":"Doom","quote":"Doom clone"},"fromGame":["view","activity"]}. No prose.',
     '',
     'Description:',
     text,
@@ -58,7 +73,7 @@ export function buildAnswersPrompt(text, qdata) {
   for (const q of askable(qdata)) {
     lines.push(`${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}`);
   }
-  lines.push('', 'Packs:', ...(qdata.packs || []).map((p) => `${p.id} = ${p.name}: ${p.line}`));
+  lines.push(...kindLines());
   return lines.join('\n');
 }
 
@@ -71,13 +86,16 @@ const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace
  * description (the creator's own words back them); the rest are only the AI's best guess, and the guide asks about them.
  */
 export function acceptAnswers(reply, qdata, text = '') {
-  const out = { answers: {}, pack: null, why: {}, sure: [], game: null, packSure: false };
+  const out = { answers: {}, pack: null, kind: null, why: {}, sure: [], game: null, packSure: false };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const byId = new Map(askable(qdata).map((q) => [q.id, q]));
   for (const [key, value] of Object.entries(reply)) {
     if (key === 'why' || key === 'quote' || key === 'game' || key === 'fromGame') continue;
-    if (key === 'pack') {
-      if ((qdata.packs || []).some((p) => p.id === value)) out.pack = value;
+    /* The kind of game brings its pack; an older reply's "pack" (or a kind id given as one) still counts. */
+    if (key === 'kind' || key === 'pack') {
+      const k = KIND_BY_ID.get(value);
+      if (k && (key === 'kind' || !out.kind)) { out.kind = k.id; out.pack = k.pack; }
+      else if (key === 'pack' && !out.kind && (qdata.packs || []).some((p) => p.id === value)) out.pack = value;
       continue;
     }
     const q = byId.get(key);
@@ -125,13 +143,13 @@ export function buildGamePrompt(gameName, qdata) {
   const lines = [
     `You know the video game "${gameName}". For each question below, give the answer id that is true of ${gameName} itself (its own rules, not the typical game of its kind).`,
     'Answer every question you can, using only the ids listed. For a question marked (several), give a list of ids; otherwise one id. Never put "nothing" or "none" in a list beside something else. Leave a question out only if the game really has no answer to it.',
-    'Also give "pack": the closest kind of game from the pack list. A game for one player is never a team shooter or a battle royale.',
-    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"pack":"solo-shooter"}.',
+    'Also give "kind": the closest kind of game from the kind list. A game for one player is never a team shooter or a battle royale.',
+    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"kind":"solo-shooter"}.',
     '',
     'Questions:'
   ];
   for (const q of askable(qdata)) lines.push(`${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}`);
-  lines.push('', 'Packs:', ...(qdata.packs || []).map((p) => `${p.id} = ${p.name}: ${p.line}`));
+  lines.push(...kindLines());
   return lines.join('\n');
 }
 
@@ -143,7 +161,7 @@ export function mergeGameFacts(got, facts, gameName) {
     out.answers[k] = v;
     if (!allNone(v)) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
   }
-  if (facts.pack && !(got.pack && got.packSure && !TEAM.test(got.pack))) { out.pack = facts.pack; out.packSure = true; }
+  if (facts.pack && !(got.pack && got.packSure && !TEAM.test(got.pack))) { out.pack = facts.pack; out.kind = facts.kind || null; out.packSure = true; }
   return out;
 }
 const TEAM = /^(team-shooter|battle-royale)$/;
@@ -165,7 +183,7 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     const text = cleanStr(body && body.text, MAX_DESCRIPTION);
     if (!text) return { ok: false, error: 'Write a few words first.' };
     const cfg = genmediaConfig(env, 'fast');
-    const empty = (reason) => ({ ok: true, answers: {}, pack: null, guessed: false, reason });
+    const empty = (reason) => ({ ok: true, answers: {}, pack: null, kind: null, guessed: false, reason });
     if (!cfg.ready) return empty('off');
     const q = qdata || loadQuestions();
     try {

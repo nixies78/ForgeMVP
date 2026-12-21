@@ -11,17 +11,23 @@
  * The groups and their settings are public/data/library/setting-groups.json. Every setting has a library entry:
  * reviewed (settings.json) or drafted (settings-drafted.json, marked "Draft" in dev mode only). The randomiser
  * keeps its own short list and never reads the groups (offeredIds: `settings` vs `settingChoices`).
+ *
+ * 2026-12-21 (the tested lists, world-lists.js): the groups are the 7 groups of the 50 tested settings, each card reusing the
+ * picture of the Forge place that maps to it. The AI's best guesses (up to three) come first as cards of their own. Picking a
+ * setting keeps the Forge place where one place is the whole setting (world-lists.js placeForSetting).
  */
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, choice, eyebrow, lead, pageTitle } from '../render/ui.js';
 import { offeredIds, settingGroupOf } from '../../design-record.js';
 import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
+import { worldOf, worldSettingOf, settingById } from '../../world-lists.js';
 
 export const settingArt = (icon) => `concepts/_media/${icon}.webp`;
 
 export function renderSetting(ctx) {
   const { data, state, lib } = ctx;
+  if (worldOf(lib)) return renderWorld(ctx);
   const offered = offeredIds(lib, { devMode: state.devMode, dataset: data });
   const groups = (lib.settingGroups || [])
     .map((g) => ({ ...g, settings: g.settings.filter((s) => offered.settingChoices.has(s.id)) }))
@@ -168,4 +174,87 @@ function renderGroup(ctx, group) {
 export function firstSentence(text) {
   const match = String(text || '').match(/^.*?[.!?](\s|$)/);
   return match ? match[0].trim() : String(text || '');
+}
+
+/* ------------------------------ the tested settings (2026-12-21) ------------------------------ */
+
+/** The settings to suggest first: the AI's guesses, then the setting of the place the description pointed at. */
+export function settingGuesses(lib, design) {
+  const out = [];
+  const add = (id) => { if (id && settingById(lib, id) && !out.includes(id)) out.push(id); };
+  for (const id of ((design && design.worldGuess) || {}).settings || []) add(id);
+  add(worldSettingOf(lib, design));
+  return out.slice(0, 3);
+}
+
+const settingCard = (ctx, s, { selected }) =>
+  choice({
+    label: s.label,
+    description: s.line,
+    meta: s.examples.length ? `Like ${s.examples.slice(0, 2).join(', ')}` : undefined,
+    art: { src: settingArt(s.icon) },
+    selected,
+    onSelect: () => ctx.actions.chooseWorldSetting(s.id)
+  });
+
+function renderWorld(ctx) {
+  const { state, lib } = ctx;
+  const w = worldOf(lib);
+  const group = w.settingGroups.find((g) => g.id === state.settingGroup) || null;
+  state.settingGroupLabel = group ? group.label : null;
+  const chosen = state.design.confirmed && state.design.confirmed.setting ? worldSettingOf(lib, state.design) : null;
+  if (group) {
+    return frag(
+      eyebrow('Setting'),
+      pageTitle(group.label, { className: 'is-oneline g-setting-title' }),
+      lead('Pick the place your game is set in.'),
+      h('div', { class: 'g-setting-grid' }, ...group.settings.map((id) => settingCard(ctx, w.settings[id], { selected: chosen === id }))),
+      buttonRow([button({ label: 'All kinds of place', iconName: 'arrowLeft', onClick: () => ctx.actions.back() })], { sticky: true })
+    );
+  }
+  const guesses = settingGuesses(lib, state.design);
+  const chosenGroup = chosen ? w.settingGroups.find((g) => g.settings.includes(chosen)) : null;
+  const ownOpen = state.settingOwnOpen || state.design.setting === OWN_SETTING && !state.design.worldSetting;
+  const extras = h(
+    'div',
+    { class: 'g-setting-extras' },
+    extraTile({ label: 'Not sure yet', line: 'Decide later; build in the familiar look.', selected: state.design.setting === OPEN_SETTING, onSelect: () => ctx.actions.chooseSetting(OPEN_SETTING) }),
+    extraTile({
+      label: 'Describe your own',
+      line: 'A place not on the list.',
+      selected: state.design.setting === OWN_SETTING && !state.design.worldSetting,
+      expanded: ownOpen,
+      onSelect: () => {
+        state.settingOwnOpen = !ownOpen;
+        state.settingOwnFocus = state.settingOwnOpen;
+        ctx.actions.go({ screen: 'setting' }, { replace: true });
+      }
+    })
+  );
+  return frag(
+    eyebrow('Setting'),
+    pageTitle('Where is it set?', { className: 'is-oneline g-setting-title' }),
+    guesses.length
+      ? frag(
+          lead('Our best guesses from what you told us. Pick one, or pick a kind of place below.'),
+          h('div', { class: 'g-setting-grid g-setting-guesses', 'data-guesses': guesses.join(' ') }, ...guesses.map((id) => settingCard(ctx, w.settings[id], { selected: chosen === id }))),
+          h('h2', { class: 'g-world-section' }, 'Every kind of place')
+        )
+      : lead('Pick the kind of place, then the place. It sets the look, the colours, the sound and the starter pack.'),
+    h(
+      'div',
+      { class: 'g-setting-grid g-setting-groups' },
+      ...w.settingGroups.map((g) =>
+        choice({
+          label: g.label,
+          description: chosenGroup && g.id === chosenGroup.id ? `Chosen: ${w.settings[chosen].label}` : g.line,
+          art: { src: settingArt(g.icon) },
+          selected: Boolean(chosenGroup && g.id === chosenGroup.id),
+          onSelect: () => ctx.actions.openSettingGroup(g.id)
+        })
+      ),
+      extras
+    ),
+    h('div', { class: 'g-setting-foot is-sticky' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => ctx.actions.back() }), ownOpen ? ownForm(ctx) : null)
+  );
 }

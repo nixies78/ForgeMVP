@@ -10,7 +10,10 @@
  * the project is not asked; its default stands as a best guess. A game jam answers about ten questions, a production all
  * of them.
  *
- * The answers live on the route object as `route.v2 = { answers, pack }`, so the design record, a share link and a saved
+ * The kind of game (2026-12-21, route/kinds.js) is what the creator sees and picks: 110 kinds in 15 families, each on one of the
+ * packs, which brings its systems and Fortnite setups. `route.v2.kind` holds the kind picked or guessed; `kindOf` reads it.
+ *
+ * The answers live on the route object as `route.v2 = { answers, pack, kind }`, so the design record, a share link and a saved
  * game carry them with the rest of the route. `settleRoute` fills the route's older fields (the extras, the structure, the
  * progress, the session length, who plays with whom, how it is won) from them, so the game type, the rules page and the
  * document read them as before.
@@ -21,7 +24,8 @@
 import E from './engine.js';
 import D from './route-data.js';
 import { allQuestions, resolve } from '../architecture/questions.js';
-import { suggestAll } from './suggest.js';
+import { suggestAll, kindInPack, kindScores } from './suggest.js';
+import { KINDS, KIND_BY_ID, defaultKindOf, kindOfGame } from './kinds.js';
 
 /** The tier each project depth asks up to (project-scope.js DEPTHS). No scope yet: standard. */
 export const DEPTH_TIER = { sketch: 0, standard: 1, full: 2, production: 3 };
@@ -185,8 +189,8 @@ export function reviewExtras(arch, a) {
     if (ans) out.push({ key: 'players', label: 'How many play', answer: ans.label, why: (v.why || {}).players || '', iconKind: 'v2', id: ans.id });
   }
   if (v.sure.pack && v.pack && v.pack !== 'none') {
-    const pk = (arch.qdata.packs || []).find((x) => x.id === v.pack);
-    if (pk) out.push({ key: 'pack', label: 'Closest kind of game', answer: pk.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: pk.id });
+    const k = kindOf(a);
+    if (k) out.push({ key: 'pack', label: 'Closest kind of game', answer: k.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: k.id });
   }
   if (v.sure.type && a.type) {
     const t = setupOf(a.type);
@@ -329,11 +333,57 @@ export function packChoices(arch, a) {
   return { top: top.map(full), rest: rest.map(full).sort((x, y) => x.name.localeCompare(y.name)) };
 }
 
+/**
+ * The kinds of game to offer (2026-12-21), best first: each kind scores its pack's score from the answers so far, plus its own
+ * signals, plus what the creator's words say of it. { top: the three best that score, ranked: every kind }.
+ */
+export function kindChoices(arch, a) {
+  const base = new Map(v2Resolve(arch, a).packs.map((p) => [p.id, p.score]));
+  const answers = v2Answers(a);
+  const has = (q, id) => [].concat(answers[q] === undefined ? [] : answers[q]).includes(id);
+  const said = new Map(a && a.desc ? kindScores(a.desc).map((x) => [x.arch.id, x.score]) : []);
+  const scored = KINDS.map((k, i) => {
+    let score = base.get(k.pack) || 0;
+    if (score > 0) for (const s of k.signals) if (has(s.q, s.a)) score += s.w;
+    score += said.get(k.id) || 0;
+    return { kind: k, score, i };
+  }).sort((x, y) => y.score - x.score || x.i - y.i);
+  return { top: scored.filter((x) => x.score > 0).slice(0, 3).map((x) => x.kind), ranked: scored.map((x) => x.kind) };
+}
+
+/**
+ * The kind of game the route stands on: the one picked or guessed when it sits on the pack, else the pack's kind the words point
+ * at, else the pack's plainest. Null before a pack is picked, and for a mix.
+ */
+export function kindOf(a) {
+  const v = a && a.v2;
+  if (!v || !v.pack || v.pack === 'none') return null;
+  const own = v.kind && KIND_BY_ID.get(v.kind);
+  if (own && own.pack === v.pack) return own;
+  const said = a.desc ? kindInPack(a.desc, v.pack) : null;
+  return (said && KIND_BY_ID.get(said.id)) || defaultKindOf(v.pack);
+}
+
+/** Pick a kind of game ('none' for a mix): its pack comes with it (choosePack). */
+export function chooseKind(a, kindId) {
+  const v = v2Of(a);
+  if (kindId === 'none') {
+    choosePack(a, 'none');
+    v.kind = null;
+    return;
+  }
+  const k = KIND_BY_ID.get(kindId);
+  if (!k) return;
+  choosePack(a, k.pack);
+  v.kind = k.id;
+}
+
 /** Pick a pack ('none' for a mix). A change clears the setup, and the answers that belonged to the old pack. */
 export function choosePack(a, packId) {
   const v = v2Of(a);
   if (v.pack === packId) return;
   v.pack = packId;
+  if (v.kind && (KIND_BY_ID.get(v.kind) || {}).pack !== packId) v.kind = null;
   for (const k of Object.keys(v.answers)) if (k.includes('.')) delete v.answers[k];
   const keep = a.type && (PACK_SETUPS[packId] || []).includes(a.type);
   if (!keep) {
@@ -482,6 +532,7 @@ export function architectureOf(arch, route) {
     model: arch.core.version || null,
     questions: arch.qdata.version || null,
     pack: r.pack,
+    kind: (kindOf(route) || {}).id || null,
     settings: r.settings,
     spec: r.spec,
     modules: r.modules,
@@ -508,7 +559,9 @@ export function v2Sections(arch, route) {
         const labels = x.chosen.map((id) => (q.answers.find((o) => o.id === id) || {}).label).filter(Boolean);
         return `${q.prompt} ${labels.join('; ')}${x.defaulted ? ' (best guess)' : ''}.`.replace(/\.\.$/, '.');
       });
-  if (pack) out.push({ id: 'v2-pack', title: 'Kind of game', step: 'pack', lines: [`${pack.name}: ${pack.line}`] });
+  const kind = kindOf(route);
+  if (kind) out.push({ id: 'v2-pack', title: 'Kind of game', step: 'pack', lines: [`${kind.name}: ${kind.line}`] });
+  else if (pack) out.push({ id: 'v2-pack', title: 'Kind of game', step: 'pack', lines: [`${pack.name}: ${pack.line}`] });
   out.push({ id: 'v2-basics', title: 'The basics', step: null, lines: lines(['core']) });
   out.push({ id: 'v2-shape', title: 'The shape of the game', step: null, lines: lines(['shape']) });
   out.push({ id: 'v2-systems', title: 'Systems', step: null, lines: lines(['pack', 'systems']) });
@@ -609,8 +662,9 @@ function sheetGame(arch, id) {
     const ids = v.split('+').map((x) => x.trim()).filter(Boolean);
     answers[k] = multi.has(k) ? ids : ids[0];
   }
-  const pack = (arch.qdata.packs || []).find((p) => (p.like || []).includes(best.id));
-  return { id: best.id, answers, pack: pack ? pack.id : null, setup: GAME_SETUPS[best.id] || null, name: GAME_NAMES[best.id] || null };
+  const kind = kindOfGame(best.id);
+  const pack = kind ? { id: kind.pack } : (arch.qdata.packs || []).find((p) => (p.like || []).includes(best.id));
+  return { id: best.id, answers, pack: pack ? pack.id : null, kind: kind ? kind.id : null, setup: GAME_SETUPS[best.id] || null, name: GAME_NAMES[best.id] || null };
 }
 
 /** The band (route BANDS) for a v2 players answer. */
@@ -625,7 +679,7 @@ const TEAM_ONLY_PACKS = new Set(['team-shooter', 'battle-royale']);
  */
 const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
 
-export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
+export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
   const v = v2Of(a);
   v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
   const sureSet = new Set(Array.isArray(sure) ? sure : Object.keys(sure || {}));
@@ -668,9 +722,13 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
     taken.push(key);
   }
   /* Doom is one person walking through a game shooting things: a team shooter or a battle royale is never the match for one player. */
-  if (pack && TEAM_ONLY_PACKS.has(pack) && v.playersId === 'solo') pack = null;
+  /* A kind of game (route/kinds.js) brings its pack. */
+  let k = kind ? KIND_BY_ID.get(kind) || null : null;
+  if (k) pack = k.pack;
+  if (pack && TEAM_ONLY_PACKS.has(pack) && v.playersId === 'solo') { pack = null; k = null; }
   if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
     if (v.pack !== pack) choosePack(a, pack);
+    if (k) v.kind = k.id;
     v.guessed.pack = true;
     if (packSure) v.sure.pack = true;
     else delete v.sure.pack;
@@ -691,7 +749,7 @@ export function applySuggestions(arch, a, text = a && a.desc) {
   v.why = v.why && typeof v.why === 'object' ? v.why : {};
   v.suggested = v.suggested && typeof v.suggested === 'object' ? v.suggested : {};
   const questions = allQuestions(arch.qdata, null).filter((q) => !GUIDE_SKIP.has(q.key));
-  const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, answers: v.answers });
+  const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, kind: v.kind || null, answers: v.answers });
   const taken = [];
   for (const q of questions) {
     const key = q.key;

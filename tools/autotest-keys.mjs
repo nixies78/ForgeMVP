@@ -5,6 +5,7 @@
  * Drafted keys are drafts: the games marked `spot: true` should be checked by a person.
  */
 import fs from 'node:fs';
+import { kindOfGame } from '../public/js/route/kinds.js';
 import { callGenMedia, parseJsonReply } from '../server/genmedia.mjs';
 import { askable, loadQuestions, buildAnswersPrompt } from '../server/describe-answers.mjs';
 
@@ -90,6 +91,9 @@ ${(qdata.packs || []).map((p) => `${p.id} = ${p.name}`).join('\n')}`;
     }
     const pk = (qdata.packs || []).find((p) => (p.like || []).includes(id));
     if (pk) key.pack = pk.id;
+    /* 2026-12-21: the kind of game (route/kinds.js) the game is, and its pack. */
+    const kd = kindOfGame(id);
+    if (kd) { key.kind = kd.id; key.pack = kd.pack; }
     out.push({ id, name, description, named, spot, key, fromSheet, drafted: Object.keys(key).length - fromSheet });
     log(`${id}: ${Object.keys(key).length} answers (${fromSheet} from the hand-written sheet), pack ${key.pack}`);
   }

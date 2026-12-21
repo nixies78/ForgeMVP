@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { KIND_BY_ID, defaultKindOf } from '../public/js/route/kinds.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +52,9 @@ const PROBE = `(() => {
     options: [...f.querySelectorAll('input')].map((i, n) => ({ n, label: txt(i.nextElementSibling && i.nextElementSibling.querySelector('.g-option-label')), checked: i.checked, disabled: i.disabled }))
   }));
   const tiles = [...document.querySelectorAll('[data-tile]')].map((t) => ({ key: t.getAttribute('data-tile'), off: t.classList.contains('is-off'), title: txt(t.querySelector('.g-review-title')), answer: txt(t.querySelector('.g-review-answer')) }));
+  /* The kind of game has its own panel on the review screen (2026-12-21); it counts as a tile when it is not only a guess. */
+  const kp = document.querySelector('.g-kind-panel');
+  if (kp && kp.dataset.kind && !kp.classList.contains('is-guess')) tiles.unshift({ key: 'kind', off: false, title: 'Kind of game', answer: txt(kp.querySelector('.g-review-answer')), kind: kp.dataset.kind });
   const choices = [...document.querySelectorAll('button.g-choice, button.g-look3-card, .g-choice[role=button], [aria-pressed]')].filter((e) => e.offsetParent !== null && !e.classList.contains('g-review-chip'));
   const links = [...document.querySelectorAll('button.g-link-button')].map((b) => txt(b));
   return JSON.stringify({ hash: location.hash, h1: txt(document.querySelector('h1')), primary: prim ? { text: txt(prim), disabled: prim.disabled || prim.classList.contains('is-disabled') } : null, fields, tiles, choiceCount: choices.length, cards: document.querySelectorAll('main button:not(.g-btn):not(.g-link-button):not(.sh-footer-link):not(.g-setting-extra):not(.g-crumb)').length, choicesPressed: choices.filter((c) => c.getAttribute('aria-pressed') === 'true').length, links, inputs: [...document.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea')].filter((i) => i.offsetParent !== null && !i.value).length, ready: document.documentElement.dataset.appReady });
@@ -90,8 +94,17 @@ async function routeState(b) {
 export async function playGame(b, base, game, qdata, { maxPages = 120, log = () => {} } = {}) {
   const t0 = Date.now();
   const key = game.key;
+  /* The tested setting the game's place hint maps to (public/data/library/world-lists.json placeMap), or null. */
+  const worldWant = (g) => {
+    if (!g.settingHint) return null;
+    try {
+      const w = JSON.parse(fs.readFileSync(path.join(root, 'public', 'data', 'library', 'world-lists.json'), 'utf8'));
+      const sid = (w.placeMap[g.settingHint.split('/')[1]] || {}).setting;
+      const group = w.settingGroups.find((x) => x.settings.includes(sid));
+      return sid && group ? { setting: w.settings[sid], group } : null;
+    } catch { return null; }
+  };
   const askable = new Map(qdata.questions.map((q) => [q.prompt, q]));
-  const packs = new Map(qdata.packs.map((p) => [p.id, p]));
   const BANDS = ['solo', 'small', 'lobby', 'big'];
   const BAND_FOR = { solo: 'solo', couch: 'small', 'online-small': 'lobby', 'online-large': 'big', massive: 'big' };
   const res = { id: game.id, name: game.name, description: game.description, pages: [], clicks: 0, transcript: [], review: null, stuck: null, doc: null, changes: 0 };
@@ -121,6 +134,10 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
       /* The page did not move: it probably wants a pick (a card that is not a form control). Pick the first one. */
       await click("(document.querySelector('main button:not(.g-btn):not(.g-link-button):not(.sh-footer-link):not(.g-setting-extra):not(.g-crumb)') || { click() {} }).click(); 1");
       res.transcript.push({ page: p.hash, note: 'picked the first card (the page would not move on)' });
+      /* Read the page again: the card may have moved on, and a stale reading would press the next page's button unseen. */
+      same_n += 1;
+      await sleep(400);
+      continue;
     }
     if (p.hash === last) { same_n += 1; if (same_n > 6) {
         res.stuck = `stuck on ${p.hash} (${p.h1})`;
@@ -133,12 +150,29 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
     const note = [];
     // ---- Where is it set: a creator picks a place that fits the game (the hint in games.json), not the first card
     if (/^#\/setting/.test(p.hash) && game.settingHint && (res.settingTries = (res.settingTries || 0) + 1) < 5) {
-      const [gid, sid] = game.settingHint.split('/');
-      const lib = JSON.parse(fs.readFileSync(path.join(root, 'public', 'data', 'library', 'setting-groups.json'), 'utf8'));
-      const group = (lib.groups || lib).find((g) => g.id === gid);
-      const label = p.hash === '#/setting' ? group.label : (group.settings.find((s) => s.id === sid) || {}).label;
-      const hit = await b.ev(`(() => { const b = [...document.querySelectorAll('main button')].find((x) => x.textContent.includes(${JSON.stringify(label)})); if (!b) return 0; b.click(); return 1; })()`);
+      const want = worldWant(game);
+      let hit = 0;
+      let label = '';
+      if (want) {
+        /* The tested lists (2026-12-21): the setting's own card if it is on the page (a best guess, or its group's page), else its group. */
+        label = want.setting.label;
+        hit = await b.ev(`(() => { const b = [...document.querySelectorAll('main button.g-choice, main .g-choice')].find((x) => (x.querySelector('h3, .g-choice-label, strong') || x).textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) return 0; b.click(); return 1; })()`);
+        if (!hit && p.hash === '#/setting') { label = want.group.label; hit = await b.ev(`(() => { const b = [...document.querySelectorAll('main button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) return 0; b.click(); return 1; })()`); }
+      } else {
+        const [gid, sid] = game.settingHint.split('/');
+        const lib = JSON.parse(fs.readFileSync(path.join(root, 'public', 'data', 'library', 'setting-groups.json'), 'utf8'));
+        const group = (lib.groups || lib).find((g) => g.id === gid);
+        label = p.hash === '#/setting' ? group.label : (group.settings.find((s) => s.id === sid) || {}).label;
+        hit = await b.ev(`(() => { const b = [...document.querySelectorAll('main button')].find((x) => x.textContent.includes(${JSON.stringify(label)})); if (!b) return 0; b.click(); return 1; })()`);
+      }
       if (hit) { res.clicks += 1; res.transcript.push({ page, note: `picked the place that fits: ${label}` }); await sleep(350); continue; }
+    }
+    // ---- What is it about: the first best guess (the creator agrees with the top suggestion), then Continue
+    if (p.hash === '#/theme' && !res.themePicked) {
+      res.themePicked = await b.ev(`(() => { const c = document.querySelector('.g-theme-guesses button, .g-theme-cards button'); if (!c) return ''; c.click(); return (c.querySelector('h3, strong') || c).textContent.trim().slice(0, 60); })()`);
+      res.clicks += 1;
+      await sleep(300);
+      res.transcript.push({ page, note: `picked the theme ${res.themePicked}` });
     }
     // ---- the review screen: measure the guesses, then untick what the key says is wrong
     if (p.hash.includes('/review') && !res.review) {
@@ -147,16 +181,30 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
       const rows = [];
       for (const t of p.tiles) {
         let got; let want; let known = true;
-        if (t.key === 'pack') { got = v.pack; want = key.pack; } else if (t.key === 'players') { got = v.playersId; want = key.players; } else if (t.key === 'type') { rows.push({ key: t.key, got: t.answer, want: null, ok: null }); continue; } else { got = v.answers[t.key]; want = key[t.key]; }
+        if (t.key === 'world-setting') { const w = worldWant(game); const g = v.world && v.world.setting; rows.push({ key: t.key, got: g, want: w ? w.setting.id : null, ok: null, world: w ? g === w.setting.id : null }); continue; } else if (t.key === 'world-theme' || t.key === 'world-style') { rows.push({ key: t.key, got: t.answer, want: null, ok: null }); continue; } else if (t.key === 'kind') { got = t.kind; want = key.kind; } else if (t.key === 'pack') { got = v.pack; want = key.pack; } else if (t.key === 'players') { got = v.playersId; want = key.players; } else if (t.key === 'type') { rows.push({ key: t.key, got: t.answer, want: null, ok: null }); continue; } else { got = v.answers[t.key]; want = key[t.key]; }
         if (want === undefined) known = false;
         rows.push({ key: t.key, got, want: known ? want : null, ok: known ? compatible(got, want) : null, exact: known ? same(got, want) : null });
       }
       const right = rows.filter((r) => r.ok === true).length;
       const exactRight = rows.filter((r) => r.exact === true).length;
       const wrongRows = rows.filter((r) => r.ok === false);
-      const keyed = Object.keys(key).filter((k) => k !== 'pack' && k !== 'players').length + 2;
-      res.review = { tiles: rows.length, right, exactRight, wrong: wrongRows.length, notInKey: rows.filter((r) => r.ok === null).length, wrongList: wrongRows.map((r) => ({ key: r.key, got: r.got, want: r.want })), coverage: keyed ? right / keyed : 0, packGot: v.pack || null, packWant: key.pack || null, packMatch: key.pack ? v.pack === key.pack : null, playersGot: v.playersId || null, playersWant: key.players || null };
-      for (const w of wrongRows) { await click(`document.querySelector('[data-tile="${w.key}"] input').click(); 1`); res.changes += 1; note.push(`unticked ${w.key}`); }
+      const keyed = Object.keys(key).filter((k) => k !== 'pack' && k !== 'kind' && k !== 'players').length + 2;
+      const kindGot = await b.ev(`(() => { const k = document.querySelector('.g-kind-panel'); return k ? k.dataset.kind || null : null; })()`);
+      res.review = { tiles: rows.length, right, exactRight, wrong: wrongRows.length, notInKey: rows.filter((r) => r.ok === null).length, wrongList: wrongRows.map((r) => ({ key: r.key, got: r.got, want: r.want })), coverage: keyed ? right / keyed : 0, packGot: v.pack || null, packWant: key.pack || null, packMatch: key.pack ? v.pack === key.pack : null, kindGot: kindGot || null, kindWant: key.kind || null, kindMatch: key.kind ? kindGot === key.kind : null, world: v.world ? { setting: v.world.setting, themes: v.world.themes, styles: v.world.styles, sure: v.world.sure, tiles: (v.world.tiles || []).map((x) => x.key) } : null, worldSettingWant: worldWant(game) ? worldWant(game).setting.id : null, playersGot: v.playersId || null, playersWant: key.players || null };
+      /* A wrong setting tile (kept out of the precision counts, which compare like with like across runs) is unticked too. */
+      for (const w of rows.filter((r) => r.key === 'world-setting' && r.world === false)) { await click(`document.querySelector('[data-tile="${w.key}"] input').click(); 1`); res.changes += 1; note.push('unticked world-setting'); }
+      for (const w of wrongRows) {
+        if (w.key === 'kind') continue;
+        await click(`document.querySelector('[data-tile="${w.key}"] input').click(); 1`); res.changes += 1; note.push(`unticked ${w.key}`);
+      }
+      /* A wrong kind of game is changed the way a creator would: Change the kind, its family, its card. */
+      const want = key.kind && KIND_BY_ID.get(key.kind);
+      if (want && kindGot !== want.id) {
+        await click(`[...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Change the kind').click(); 1`);
+        await click(`document.querySelector('[data-family="${want.family}"]').click(); 1`);
+        const ok = await click(`(() => { const i = document.querySelector('.g-kind-browser input[value="${want.id}"]'); if (!i) return 0; document.querySelector('label[for="' + i.id + '"]').click(); return 1; })()`);
+        if (ok) { res.changes += 1; note.push(`changed the kind to ${want.id}`); }
+      }
       res.transcript.push({ page: 'review', note: `${rows.length} tiles, ${right} right, ${wrongRows.length} wrong${note.length ? '; ' + note.join(', ') : ''}` });
       await click(`[...document.querySelectorAll('button')].find((x) => /^Looks right/.test(x.textContent.trim())).click(); 1`);
       continue;
@@ -175,7 +223,7 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
         const question = askable.get(f.legend);
         if (question && key[question.id] !== undefined) want = { labels: norm(key[question.id]).map((id) => (question.answers.find((a) => a.id === id) || {}).label).filter(Boolean), q: question.id };
         else if (/How many players take part/.test(f.legend) && key.players) want = { index: BANDS.indexOf(BAND_FOR[key.players]), q: 'players' };
-        else if (/closest to/i.test(f.legend) && key.pack && packs.get(key.pack)) want = { labels: [packs.get(key.pack).name], q: 'pack' };
+        else if (/closest to/i.test(f.legend) && (key.kind || key.pack)) { const k = KIND_BY_ID.get(key.kind) || defaultKindOf(key.pack); if (k) want = { labels: [k.name], q: 'pack' }; }
         if (!want) continue;
         if (want.index !== undefined) { if (want.index >= 0 && f.options[want.index] && !f.options[want.index].checked) move = { fi, n: want.index, q: want.q }; continue; }
         const on = (o) => want.labels.includes(o.label);

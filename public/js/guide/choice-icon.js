@@ -188,3 +188,11 @@ export const v2AnswerIconPath = (qKey, answerId) => routeIconPath('u', `${qKey}-
 export function v2AnswerIcon(qKey, answerId, className) {
   return qKey && SAFE.test(qKey) && SAFE.test(String(answerId ?? '')) ? routeIcon('u', `${qKey}-${answerId}`, className) : null;
 }
+
+/**
+ * A setting's or a theme's picture as a corner icon (world-lists.js, 2026-12-21): `stem` is the path under concepts/_media/ without
+ * the extension, as world-lists.json gives it (a Forge place's picture, or choice-icons/world/<s|t>-<id>).
+ */
+export function worldIcon(stem, className) {
+  return stem && /^[a-z0-9_/-]+$/i.test(stem) ? cornerIcon(`concepts/_media/${stem}.webp`, className) : null;
+}

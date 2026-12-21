@@ -154,7 +154,7 @@ test('the flow: groups page, then a group page, then the next step; Back returns
   assert.match(screen, /Describe your own/);
   const app = await read('public/js/guide/app.js');
   assert.match(app, /state\.screen === 'setting' && state\.settingGroup\)[\s\S]{0,80}navigate\(ctx, \{ screen: 'setting' \}\)/, 'Back on a group page goes to the groups');
-  assert.match(app, /chooseSetting\(id, text = ''\) \{[\s\S]{0,300}goNext\(ctx\)/, 'choosing a setting moves on to the next step');
+  assert.match(app, /chooseSetting\(id, text = ''\) \{[\s\S]{0,500}goNext\(ctx\)/, 'choosing a setting moves on to the next step');
   assert.match(app, /withSettingGroup/, 'coming back with a setting chosen opens its group');
   /* One step on the progress bar: both pages are the setting screen. */
   const state = await read('public/js/guide/state.js');

@@ -30,6 +30,7 @@ import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_TIDY_PATH, createDescribeTidyHandler } from './server/describe-tidy.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
+import { DESCRIBE_WORLD_PATH, createDescribeWorldHandler } from './server/describe-world.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
@@ -45,6 +46,7 @@ let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeTidyHandler = null;
 let describeAnswersHandler = null;
+let describeWorldHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 let testRunsHandler = null;
@@ -355,6 +357,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === DESCRIBE_ANSWERS_PATH) {
       describeAnswersHandler = describeAnswersHandler || createDescribeAnswersHandler();
       describeAnswersHandler(req, res);
+      return;
+    }
+    /* Where it is set, what it is about and how it looks, guessed from the description (server/describe-world.mjs). */
+    if (pathname === DESCRIBE_WORLD_PATH) {
+      describeWorldHandler = describeWorldHandler || createDescribeWorldHandler();
+      describeWorldHandler(req, res);
       return;
     }
     /* The document's front page in the game's own terms (server/gdd-front.mjs): one short AI call at the end. */

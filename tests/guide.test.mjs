@@ -501,7 +501,7 @@ test('progress never goes backwards across a whole run, and ends at 100', () => 
       recordAnswer(state, { qId: question.id, qPrompt: question.prompt, optionValue: question.options[0].value, optionLabel: question.options[0].label });
     }
 
-    for (const screen of ['shape', 'brand', 'restriction', 'pictured', 'tone', 'refs', 'setting', 'lookpick', 'keepnever', 'styleguide', 'experience', 'signoff']) {
+    for (const screen of ['shape', 'brand', 'restriction', 'pictured', 'setting', 'theme', 'tone', 'refs', 'lookpick', 'keepnever', 'styleguide', 'experience', 'signoff']) {
       state.screen = screen;
       record();
     }
@@ -534,8 +534,8 @@ test('progress lands inside its documented band', () => {
   state.screen = 'question';
   state.qId = type.questions[0].id;
   assert.equal(progressFor(data, state), 16, 'the first question sits at the start of its band');
-  /* Part 1 ends with How it plays, then Brand, then Part 2 (2026-12-14: what we pictured, tone, references, setting, three looks, colours, keep and never, How it looks, the style guide). */
-  for (const [screen, at] of [['camera', 38], ['controls', 39], ['win', 40], ['shape', 41], ['brand', 42], ['restriction', 43], ['pictured', 43], ['tone', 44], ['refs', 45], ['setting', 46], ['lookpick', 48], ['artfamily', 48], ['artstyle', 49], ['colours', 50], ['keepnever', 51], ['look', 53], ['light', 53], ['finish', 53], ['styleguide', 54]]) {
+  /* Part 1 ends with How it plays, then Brand, then Part 2 (2026-12-21: what we pictured, setting, theme, tone, references, three looks, colours, keep and never, How it looks, the style guide). */
+  for (const [screen, at] of [['camera', 38], ['controls', 39], ['win', 40], ['shape', 41], ['brand', 42], ['restriction', 43], ['pictured', 43], ['setting', 44], ['theme', 45], ['tone', 46], ['refs', 47], ['lookpick', 48], ['artfamily', 48], ['artstyle', 49], ['colours', 50], ['keepnever', 51], ['look', 53], ['light', 53], ['finish', 53], ['styleguide', 54]]) {
     state.screen = screen;
     assert.equal(progressFor(data, state), at, screen);
   }
@@ -584,7 +584,7 @@ test('a game type with no questions never routes through the question screen', (
 test('predecessors are defined for every screen the router can reach', () => {
   const key = questionTypes[0];
   const state = sessionFor(key);
-  for (const screen of ['category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'signoff', 'summary', 'experience', 'walkthrough']) {
+  for (const screen of ['category', 'gametype', 'question', 'shape', 'brand', 'restriction', 'setting', 'theme', 'starter', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'signoff', 'summary', 'experience', 'walkthrough']) {
     state.screen = screen;
     const route = predecessor(data, state);
     assert.ok(route && route.screen, `${screen} has somewhere to go back to`);
@@ -1118,7 +1118,7 @@ test('the guide stays reachable without dev mode, and dev mode stays discoverabl
 test('the screen list in the router matches the screens that exist', async () => {
   const files = await readdir(path.join(GUIDE_DIR, 'screens'));
   const modules = files.filter((f) => f.endsWith('.js'));
-  assert.equal(modules.length, 27, 'twenty-seven screen modules (assets.js, the initial-build assets question, 2026-12-16; direction.js, the creator’s own direction for the look, 2026-12-14; scope.js, why the game is made, 2026-12-10; document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
+  assert.equal(modules.length, 29, 'twenty-nine screen modules (theme.js and starter.js, what it is about and the starter pack, 2026-12-21; assets.js, the initial-build assets question, 2026-12-16; direction.js, the creator’s own direction for the look, 2026-12-14; scope.js, why the game is made, 2026-12-10; document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
   for (const screen of ['home', 'scope', 'route', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {

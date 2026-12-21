@@ -16,10 +16,11 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
 import { routeSteps, routeStepOf, routeBatch, routeReviewTiles, routeReviewExtras } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon, worldIcon, lookPicture } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
-import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, isBatch, PACK_SETUPS } from '../../route/v2-route.js';
+import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseKind, chooseSetup, keyOf, kindChoices, kindOf, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, isBatch } from '../../route/v2-route.js';
+import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
 /** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
@@ -141,7 +142,6 @@ function cards({ name, options, multi = false, dense = false, advance = false })
           ? { change: (event) => o.onPick(event.target.checked) }
           : {
               click: (event) => {
-                if (answeredHere) return;
                 o.onPick(true, false);
               }
             }
@@ -297,17 +297,80 @@ function tileIcon(kind, key, id) {
   return null;
 }
 
+/* ------------------------------- the kind of game ------------------------------- */
+
+/** One kind of game (route/kinds.js) as a picture card. */
+const kindOption = (p, { checked = false, tags = [], onPick }) => ({ value: p.id, label: p.name, note: p.line, like: p.examples.slice(0, 3).join(', '), icon: packIcon(p.id), tags, checked, onPick });
+
+/**
+ * Every kind of game, by family (2026-12-21, Edward: "the ability to select between them"): a row of family buttons, and the
+ * picture cards of the family picked, on the page itself (no pop-up). Opens on the family of the kind chosen.
+ */
+function kindBrowser({ a, actions, chosenId, openOn = chosenId, onPick, name = 'Kinds of game' }) {
+  const chosen = KIND_BY_ID.get(openOn);
+  const famId = FAMILIES.some((f) => f.id === a.kindFamily) ? a.kindFamily : chosen ? chosen.family : FAMILIES[0].id;
+  const fam = FAMILIES.find((f) => f.id === famId);
+  return h(
+    'div',
+    { class: 'g-kind-browser' },
+    h('div', { class: 'g-chips g-kind-families', role: 'group', 'aria-label': 'Families of games' },
+      ...FAMILIES.map((f) => h('button', {
+        type: 'button',
+        class: `g-chip${f.id === famId ? ' is-on' : ''}`,
+        'aria-pressed': f.id === famId ? 'true' : 'false',
+        'data-family': f.id,
+        on: { click: () => actions.routeChange((r) => { r.kindFamily = f.id; }) }
+      }, f.name, h('span', { class: 'g-kind-count' }, ` ${f.kinds.length}`)))),
+    cards({ name: `${name}: ${fam.name}`, dense: true, options: fam.kinds.map((id) => KIND_BY_ID.get(id)).filter(Boolean).map((p) => kindOption(p, { checked: p.id === chosenId, onPick: () => onPick(p.id) })) })
+  );
+}
+
+/**
+ * The kind of game on the review screen: its picture, name and line, and "Change the kind" opens every kind by family right
+ * below (2026-12-21, Edward). Before anything is settled it shows the closest kind as a best guess; a kind picked here is the
+ * creator's own, so the kind-of-game page is not asked again.
+ */
+function kindPanel({ a, actions, arch }) {
+  const v = v2Of(a);
+  const rv = v.review || {};
+  const settled = kindOf(a);
+  const guess = settled || (arch ? kindChoices(arch, a).top[0] : null) || null;
+  const picked = Boolean(rv.kindPicked);
+  const sure = picked || Boolean(v.sure && v.sure.pack);
+  const open = Boolean(rv.kindOpen);
+  const pick = (id) => actions.routeChange((r) => {
+    const vv = v2Of(r);
+    unguess(r, 'pack');
+    chooseKind(r, id);
+    vv.review = { ...(vv.review || {}), kindPicked: true, kindOpen: false };
+  });
+  const toggle = button({ label: open ? 'Close the list' : 'Change the kind', variant: 'quiet', onClick: () => actions.routeChange((r) => { const vv = v2Of(r); vv.review = { ...(vv.review || {}), kindOpen: !open }; }) });
+  const head = h(
+    'div',
+    { class: `g-kind-panel${sure ? '' : ' is-guess'}`, 'data-kind': guess ? guess.id : '' },
+    guess ? packIcon(guess.id) : null,
+    h('div', { class: 'g-review-text' },
+      h('span', { class: 'g-review-title' }, sure ? 'Kind of game' : 'Kind of game: our best guess'),
+      h('b', { class: 'g-review-answer' }, guess ? guess.name : 'Not settled yet'),
+      guess ? h('span', { class: 'g-option-note' }, guess.line, ' ', h('span', { class: 'g-option-like' }, `Like: ${guess.examples.slice(0, 3).join(', ')}`)) : null,
+      !sure && guess ? h('span', { class: 'g-meta-line' }, 'We will check this with you later, or change it now.') : null),
+    h('div', { class: 'g-kind-panel-actions' }, toggle)
+  );
+  return h('section', { class: 'g-kind-section', 'aria-label': 'Kind of game' }, head, open ? kindBrowser({ a, actions, chosenId: guess && sure ? guess.id : null, openOn: guess ? guess.id : null, onPick: pick }) : null);
+}
+
 /**
  * "Here's your game" (2026-12-21, Edward): a grid of picture tiles, one per choice the creator's own words settled (or a game they
  * named), each ticked and each tickable off. The description is at the top, editable, and re-runs the match. Continue keeps the
  * ticked ones and asks only the rest (the unticked tiles and every question the words did not settle).
  */
-function review({ a, actions, data, state }) {
+function review({ a, actions, data, state, arch }) {
   const v = v2Of(a);
   const rv = (v.review = v.review && typeof v.review === 'object' ? v.review : { done: false, off: {}, skip: {} });
   rv.off = rv.off || {};
   const qTiles = routeReviewTiles(data, state);
-  const extras = routeReviewExtras(data, state);
+  /* The kind of game has its own panel above the tiles (kindPanel), so it is not a tile too. */
+  const extras = routeReviewExtras(data, state).filter((x) => x.key !== 'pack');
   const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
   box.value = a.desc || '';
   const update = button({ label: 'Update from my description', variant: 'quiet', onClick: () => {
@@ -331,6 +394,9 @@ function review({ a, actions, data, state }) {
     );
   };
   const extraTile = (x) => shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer);
+  /* Where it is set, what it is about and (from a named game) how it looks: the AI's sure guesses (2026-12-21, world-lists.js). */
+  const worldList = (v.world && Array.isArray(v.world.tiles) ? v.world.tiles : []);
+  const worldTile = (x) => shell(x.key, x.look ? h('span', { class: 'g-review-pic' }, lookPicture('styles', x.look, 'g-review-look')) : worldIcon(x.icon), x.label, x.answer);
   const qTile = (q) => {
     const value = v.answers[q.key];
     const first = Array.isArray(value) ? value[0] : value;
@@ -341,17 +407,21 @@ function review({ a, actions, data, state }) {
     const st = (vv.review = vv.review || { done: false, off: {}, skip: {} });
     st.skip = {};
     for (const q of qTiles) if (!st.off[q.key]) { st.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
-    for (const x of extras) if (!st.off[x.key]) { st.skip[x.key] = true; if (vv.guessed && x.key === 'pack') delete vv.guessed.pack; }
+    for (const x of extras) if (!st.off[x.key]) st.skip[x.key] = true;
+    for (const x of worldList) if (!st.off[x.key]) st.skip[x.key] = true;
+    /* A kind the words settled (a named game), or one picked on this page, is not asked again. */
+    if (st.kindPicked || (vv.sure && vv.sure.pack && vv.pack)) { st.skip.pack = true; if (vv.guessed) delete vv.guessed.pack; }
     st.done = true;
     st.pending = false;
   }, { advance: true });
-  const any = qTiles.length + extras.length;
+  const any = qTiles.length + extras.length + worldList.length;
   return {
     title: "Here's your game",
     help: any ? 'This is what we understood from your words. Untick anything that is wrong and we will ask you about it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
     nodes: [
       h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'Your description: change it, then update'), box, h('div', { class: 'g-review-actions' }, update)),
-      any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...qTiles.map(qTile)) : null
+      kindPanel({ a, actions, arch }),
+      any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...worldList.map(worldTile), ...qTiles.map(qTile)) : null
     ],
     ready: true,
     footer: [button({ label: 'Looks right, continue', variant: 'primary', iconName: 'arrow', onClick: keep })]
@@ -509,45 +579,34 @@ const STEPS = {
     };
   },
 
-  /* The kind of game (2026-12-14): the three genre packs closest to the answers so far, then the rest, then "a mix". */
+  /* The kind of game (2026-12-14; kinds 2026-12-21): the three kinds closest to the answers so far, every kind by family on
+   * the page, and "a mix". The kind brings its pack (route/kinds.js). */
   pack({ a, actions, arch }) {
-    const { top, rest } = packChoices(arch, a);
-    const chosen = (a.v2 || {}).pack;
-    const def = top[0] ? top[0].id : 'none';
-    const pending = !chosen;
-    const shown = chosen || def;
-    const option = (p, tags = []) => ({
-      value: p.id,
-      label: p.name,
-      note: p.line,
-      icon: packIcon(p.id),
-      like: (PACK_SETUPS[p.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', '),
-      tags,
-      checked: shown === p.id,
-      onPick: () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, p.id); })
-    });
-    const showRest = Boolean(a.showPacks) || (chosen && chosen !== 'none' && !top.some((p) => p.id === chosen));
-    const restTags = (p) => (fromWords && p.id === chosen ? ['Suggested'] : []);
+    const { top } = kindChoices(arch, a);
+    const v = a.v2 || {};
+    const chosen = v.pack ? (v.pack === 'none' ? 'none' : (kindOf(a) || {}).id || null) : null;
     const fromWords = isGuessed(a, 'pack') && chosen && chosen !== 'none';
-    const nodes = [
-      cards({ name: 'Closest kinds of game', options: top.map((p, i) => option(p, fromWords ? (p.id === chosen ? ['Suggested'] : []) : i === 0 ? ['Suggested'] : [])) })
-    ];
-    if (showRest) {
-      nodes.push(sectionHeading('Every other kind', { small: true }), cards({ name: 'Other kinds of game', dense: true, options: rest.map((p) => option(p, restTags(p))) }));
-    } else {
-      nodes.push(h('p', { class: 'g-meta-line' }, link('Show every kind of game', () => actions.routeChange((r) => (r.showPacks = true)))));
-    }
+    const def = fromWords ? chosen : top[0] ? top[0].id : 'none';
+    const pending = !v.pack;
+    const shown = chosen || def;
+    const pick = (id) => actions.routeChange((r) => { unguess(r, 'pack'); chooseKind(r, id); });
+    const shortlist = top.some((p) => p.id === shown) || shown === 'none' || !KIND_BY_ID.get(shown) ? top : [KIND_BY_ID.get(shown), ...top].slice(0, 3);
+    const option = (p, i) => kindOption(p, { checked: shown === p.id, tags: p.id === def ? ['Suggested'] : [], onPick: () => pick(p.id) });
+    const nodes = [cards({ name: 'Closest kinds of game', options: shortlist.map(option) })];
+    const showAll = Boolean(a.showPacks);
+    if (showAll) nodes.push(sectionHeading('Every kind of game, by family', { small: true }), kindBrowser({ a, actions, chosenId: shown, onPick: pick, name: 'Every kind of game' }));
+    else nodes.push(h('p', { class: 'g-meta-line' }, link('Show every kind of game, by family', () => actions.routeChange((r) => (r.showPacks = true)))));
     nodes.push(
       cards({
         name: 'None of these',
-        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: shown === 'none', tags: def === 'none' && !fromWords ? ['Suggested'] : [], onPick: () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }) }]
+        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: shown === 'none', tags: def === 'none' ? ['Suggested'] : [], onPick: () => pick('none') }]
       })
     );
     return {
       ready: true,
-      commit: pending ? () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, def); }, { advance: true }) : null,
+      commit: pending ? () => actions.routeChange((r) => { unguess(r, 'pack'); chooseKind(r, def); }, { advance: true }) : null,
       title: 'Which kind of game is it closest to?',
-      help: top.length ? 'These fit your answers best. The kind you pick adds its own few questions and its usual starting numbers.' : 'Pick the closest, or a mix.',
+      help: top.length ? 'These fit your answers best, or look through every kind. The kind you pick adds its own few questions and its usual starting numbers.' : 'Pick the closest, or a mix.',
       nodes
     };
   },
@@ -854,7 +913,9 @@ const STEPS = {
 function packSetups({ a, actions, arch }) {
   const { list, all, ownCount, fitCount } = setupChoices(a);
   const packId = a.v2.pack;
-  const pack = packId !== 'none' ? arch.qdata.packs.find((p) => p.id === packId) : null;
+  const packRow = packId !== 'none' ? arch.qdata.packs.find((p) => p.id === packId) : null;
+  /* Named as the kind of game the creator picked (route/kinds.js); the setups are still the pack's. */
+  const pack = packRow ? { ...packRow, name: (kindOf(a) || packRow).name } : null;
   const b = E.bandObj(a);
   const first = list.find((s) => !b || E.typeBandOk(s.t, a.band)) || list[0];
   const def = first ? first.t.id : null;

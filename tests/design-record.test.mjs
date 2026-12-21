@@ -40,7 +40,7 @@ function propHunt(extra = {}) {
 test('an empty record starts at the gameplay question route, and steps follow the guided order', () => {
   assert.deepEqual(nextStep(emptyRecord(), dataset), { screen: 'route', qId: null });
   const r = applyDefaults({ ...emptyRecord(), gameTypeKey: 'party_prop_hunt' }, lib);
-  assert.deepEqual(missingSteps(r, dataset).map((m) => m.screen), ['question', 'question', 'question', 'camera', 'controls', 'shape', 'brand', 'tone', 'setting', 'experience']);
+  assert.deepEqual(missingSteps(r, dataset).map((m) => m.screen), ['question', 'question', 'question', 'camera', 'controls', 'shape', 'brand', 'setting', 'tone', 'experience']);
 });
 
 test('defaults fill the shape and tone but never overwrite a choice', () => {
@@ -167,10 +167,11 @@ test('back from each record screen goes to the step before it', () => {
   assert.equal(back('logic'), 'team');
   assert.equal(back('team'), 'experience');
   assert.equal(back('experience'), 'name');
-  /* 2026-12-14: the feeling comes before the place (the design council); without the look data there are no other look pages. */
-  assert.equal(back('name'), 'setting');
-  assert.equal(back('setting'), 'tone');
-  assert.equal(back('tone'), 'brand');
+  /* 2026-12-21 (the tested lists): where it is set comes first again, then the feeling; without the look data there are no
+   * other look pages. */
+  assert.equal(back('name'), 'tone');
+  assert.equal(back('tone'), 'setting');
+  assert.equal(back('setting'), 'brand');
   assert.equal(back('brand'), 'shape');
   state.brandKey = 'lego';
   assert.equal(back('tone'), 'restriction', 'a brand game came to the tone from its usage rules');

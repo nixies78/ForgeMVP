@@ -363,6 +363,8 @@ export function threeLooks(lib, record, { guess = {}, allowed = [] } = {}) {
     picks.push({ id, why });
   };
   if (hints.artStyle) add(hints.artStyle, record.lookText ? 'From your own words' : tidyRefs(record.refs).length ? 'From your references' : 'From your description');
+  /* The AI's style guesses from the description (2026-12-21, server/describe-world.mjs): after the creator's own words. */
+  for (const id of guess.aiStyles || []) add(id, guess.aiGame ? `Like ${guess.aiGame}` : 'Our best guess');
   if (nudge.style) add(nudge.style, toneLabel ? `Suits “${toneLabel}”` : 'Suits the feeling');
   if (guess.artStyle) add(guess.artStyle, 'Usual for this kind of game');
   /* Variety: then a style from another family, nearest first in the camera's order. */
