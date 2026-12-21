@@ -99,7 +99,7 @@ function profileValue(record, field) {
   return (record.confirmed || {})[field] ? label : `${label} (best guess)`;
 }
 
-export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null }) {
+export function buildGddDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null }) {
   const type = dataset.gameTypes[record.gameTypeKey];
   if (!type) throw new Error(`buildGddDocument: no game type "${record.gameTypeKey}"`);
   const category = dataset.gameCategories.find((c) => c.id === type.category) || null;
@@ -109,7 +109,15 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   const s = asm.sections;
   const answers = guideAnswers(dataset, record);
   const plan = rebuildDevices(dataset, record.gameTypeKey, answers);
-  const loop = effectiveCoreLoop(dataset, record.gameTypeKey, answers);
+  const setupLoop = effectiveCoreLoop(dataset, record.gameTypeKey, answers);
+  /* The front page in the game's own terms (server/gdd-front.mjs, 2026-12-21): the AI's loop steps and how it is won and lost,
+   * over the setup's own; with none, the setup's loop stands. */
+  const fr = front && typeof front === 'object' ? front : null;
+  const frSteps = fr && Array.isArray(fr.loopSteps) && fr.loopSteps.length >= 3 ? fr.loopSteps : null;
+  const frOut = fr && fr.win ? [{ label: 'WIN', detail: fr.win }, ...(fr.lose ? [{ label: 'LOSE', detail: fr.lose }] : [])] : null;
+  const loop = setupLoop && fr && (frSteps || frOut)
+    ? { ...setupLoop, ...(frSteps ? { entry: frSteps[0], loop: frSteps.slice(1) } : {}), ...(frOut ? { outcomes: frOut } : {}), aiDraft: true }
+    : setupLoop || (frSteps ? { entry: frSteps[0], loop: frSteps.slice(1), outcomes: frOut || [], aiDraft: true } : null);
   const layoutTip = effectiveLayoutTip(dataset, record.gameTypeKey);
 
   const edited = (id, text) => (typeof edits[id] === 'string' && edits[id].trim() ? { text: edits[id].trim(), edited: true } : { text, edited: false });
@@ -135,7 +143,9 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   const winId = record.win || winFromAnswers(dataset, record.gameTypeKey, record.answers);
   const winEntry = winId && lib.winConditions ? lib.winConditions.conditions.find((c) => c.id === winId) : null;
   const clock = winEntry && winEntry.timed && record.session ? ` The match lasts as long as the session length chosen (${valueLabel('session', record.session).toLowerCase()}).` : '';
-  const winRows = winEntry
+  const winRows = frOut
+    ? [['Win (AI draft)', fr.win], ...(fr.lose ? [['Lose (AI draft)', fr.lose]] : [])]
+    : winEntry
     ? [[winId === 'no-win' ? 'How it ends' : 'Win', winEntry.win + clock], ...(lose.length && winId !== 'no-win' ? [['Lose', lose.map((o) => o.detail).join(' / ')]] : [])]
     : [
         ...(win.length ? [[win.some((o) => /endless|ongoing/i.test(o.label)) ? 'How it ends' : 'Win', win.map((o) => o.detail).join(' / ')]] : []),

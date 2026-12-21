@@ -129,3 +129,49 @@ test('"nothing" is dropped from a list that has something else, and a named game
   const names = defaultSimilar({ gameTypeKey: 'x', namedGame: 'Doom' }, dataset, { business: lib });
   assert.equal(names[0], 'Doom');
 });
+
+test('Doom as Edward typed it is the Doom sheet, the AI\'s "Doom" finds it too, and one player is never a team shooter', () => {
+  assert.equal((V.knownGame(arch, 'doom but with updated grpahics') || {}).id, 'doom-eternal');
+  assert.equal((V.knownGameByName(arch, 'Doom') || {}).id, 'doom-eternal');
+  assert.equal(V.knownGameByName(arch, 'Some Unknown Game'), null);
+  const a = RouteEngine.newState();
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { answers: { players: ['solo'] }, pack: 'team-shooter', sure: ['players'], packSure: true });
+  assert.notEqual(a.v2.pack, 'team-shooter');
+  const known = V.knownGame(arch, 'doom but with updated grpahics');
+  const b = RouteEngine.newState();
+  V.v2Of(b);
+  V.applyGuesses(arch, b, { ...known, sure: Object.keys(known.answers), keepSure: true, packSure: true });
+  assert.equal(b.v2.pack, 'action-rpg');
+  assert.ok(b.v2.sure.players && b.v2.playersId === 'solo', 'the player count is a tile, not a question');
+  assert.ok(V.reviewTiles(arch, b, { depth: 'full' }).length >= 8, 'a named game fills the review screen');
+});
+
+test('every review tile has a picture: setups, kinds of game and every core answer', async () => {
+  const fs = await import('node:fs');
+  const here = (p) => new URL(`../public/${p}`, import.meta.url);
+  for (const ids of Object.values(V.PACK_SETUPS)) for (const id of ids) {
+    const s = V.setupOf(id);
+    assert.ok(fs.existsSync(here(`concepts/_media/gametype-icons/types/t-${s.t.maps[0]}.webp`)), `setup ${id}`);
+  }
+  for (const p of arch.qdata.packs) assert.ok(fs.existsSync(here(`concepts/_media/choice-icons/route/q-${p.id}.webp`)), `pack ${p.id}`);
+  for (const q of arch.qdata.questions) for (const x of q.answers) assert.ok(fs.existsSync(here(`concepts/_media/choice-icons/route/u-${q.id}-${x.id}.webp`)), `${q.id}-${x.id}`);
+  const a = RouteEngine.newState();
+  a.band = 'solo';
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { answers: { players: ['solo'] }, pack: 'action-rpg', sure: ['players'], packSure: true });
+  V.autoSetup(a);
+  const type = V.reviewExtras(arch, a).find((x) => x.key === 'type');
+  assert.ok(type && type.iconKind === 'gametype' && type.id, 'the Fortnite setup tile has its game type picture');
+});
+
+test('Doom gets the solo fight-computer-enemies setup, not the quest RPG one', () => {
+  const known = V.knownGame(arch, 'doom but with updated grpahics');
+  assert.equal(known.setup, 'f_pve');
+  const a = RouteEngine.newState();
+  V.v2Of(a);
+  V.applyGuesses(arch, a, { ...known, sure: Object.keys(known.answers), keepSure: true, packSure: true });
+  RouteEngine.normalize(a);
+  V.autoSetup(a, known.setup);
+  assert.equal(a.type, 'f_pve');
+});

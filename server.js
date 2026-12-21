@@ -26,6 +26,7 @@ import { CHAT_PATH, createDesignChatHandler } from './server/design-chat.mjs';
 import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
+import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_TIDY_PATH, createDescribeTidyHandler } from './server/describe-tidy.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
@@ -40,6 +41,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let chatHandler = null;
 let businessHandler = null;
 let gddWriteHandler = null;
+let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeTidyHandler = null;
 let describeAnswersHandler = null;
@@ -353,6 +355,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === DESCRIBE_ANSWERS_PATH) {
       describeAnswersHandler = describeAnswersHandler || createDescribeAnswersHandler();
       describeAnswersHandler(req, res);
+      return;
+    }
+    /* The document's front page in the game's own terms (server/gdd-front.mjs): one short AI call at the end. */
+    if (pathname === GDD_FRONT_PATH) {
+      gddFrontHandler = gddFrontHandler || createGddFrontHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'gdd-front.json') });
+      gddFrontHandler(req, res);
       return;
     }
     if (pathname === GDD_WRITE_PATH) {

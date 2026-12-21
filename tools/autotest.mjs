@@ -14,20 +14,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, playGame } from './autotest-bot.mjs';
 import { callGenMedia, parseJsonReply } from '../server/genmedia.mjs';
+import { publishRuns } from '../server/test-runs.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** The hosted site, for the live check (override with FORGE_LIVE_URL). */
+export const LIVE_URL = process.env.FORGE_LIVE_URL || 'https://forgemvp-809636313428.us-central1.run.app';
 export const RUNS_DIR = path.join(root, '.local', 'test-runs');
 export const JUDGE_MODEL = process.env.AUTOTEST_JUDGE_MODEL || 'claude-opus-4-8';
-export const MAX_CALLS = Number(process.env.AUTOTEST_MAX_CALLS || 150);
+export const MAX_CALLS = Number(process.env.AUTOTEST_MAX_CALLS || 170);
 /** Assumed price in dollars per million tokens (in, out). GenMedia does not report a price per call, so the cost shown is an estimate. */
 export const PRICES = { 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], 'claude-haiku-4-5': [1, 5], default: [3, 15] };
 const price = (m) => PRICES[m] || PRICES.default;
 /** Rough tokens per call (in, out): the match call, the look call, the judge call. */
-const TOKENS = { match: [3800, 700], look: [6000, 1200], judge: [4500, 900] };
+/* facts: the second call for a named game the first reading answered thinly (server/describe-answers.mjs); counted for every game. */
+const TOKENS = { match: [3800, 700], facts: [3600, 900], front: [2500, 450], look: [6000, 1200], judge: [4500, 900] };
 export function estimateCost(model, judgeModel, games, judged = true) {
   const [mi, mo] = price(model);
   const [ji, jo] = price(judgeModel);
-  const per = ((TOKENS.match[0] + TOKENS.look[0]) * mi) / 1e6 + ((TOKENS.match[1] + TOKENS.look[1]) * mo) / 1e6 + (judged ? (TOKENS.judge[0] * ji) / 1e6 + (TOKENS.judge[1] * jo) / 1e6 : 0);
+  const per = ((TOKENS.match[0] + TOKENS.facts[0] + TOKENS.front[0] + TOKENS.look[0]) * mi) / 1e6 + ((TOKENS.match[1] + TOKENS.facts[1] + TOKENS.front[1] + TOKENS.look[1]) * mo) / 1e6 + (judged ? (TOKENS.judge[0] * ji) / 1e6 + (TOKENS.judge[1] * jo) / 1e6 : 0);
   return Math.round(per * games * 100) / 100;
 }
 
@@ -106,14 +110,16 @@ export async function main() {
   }
   const model = String(arg('model') || process.env.FORGE_AI_MODEL || 'claude-sonnet-4-6');
   const wanted = arg('games');
-  let games = bench.games;
-  if (typeof wanted === 'string' && wanted !== 'all') {
+  const live = Boolean(arg('live'));
+  let games = bench.games.filter((g) => !g.extra);
+  if (live && (!wanted || wanted === true || wanted === 'all')) games = bench.games.filter((g) => ['doom-typo', 'doom-eternal', 'hades', 'minecraft', 'fortnite-br', 'tetris'].includes(g.id));
+  else if (typeof wanted === 'string' && wanted !== 'all') {
     const set = new Set(wanted.split(','));
-    games = games.filter((g) => set.has(g.id));
+    games = bench.games.filter((g) => set.has(g.id));
   }
   const doJudge = !arg('no-judge');
   const est = estimateCost(model, JUDGE_MODEL, games.length, doJudge);
-  const calls = games.length * (doJudge ? 3 : 2);
+  const calls = games.length * (doJudge ? 5 : 4);
   if (calls > MAX_CALLS) {
     console.error(`This run would make about ${calls} AI calls, over the cap of ${MAX_CALLS} (AUTOTEST_MAX_CALLS).`);
     process.exit(3);
@@ -121,13 +127,29 @@ export async function main() {
   fs.mkdirSync(RUNS_DIR, { recursive: true });
   const runId = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const file = path.join(RUNS_DIR, `${runId}.json`);
-  const run = { id: runId, status: 'running', startedAt: new Date().toISOString(), model, judgeModel: doJudge ? JUDGE_MODEL : null, keyModel: bench.keyModel, provider: 'genmedia', gameCount: games.length, estimatedCostUsd: est, costNote: 'Estimate from assumed token counts and prices; GenMedia does not report a price per call.', aiCalls: 0, games: [], summary: null };
+  const run = { id: runId, status: 'running', startedAt: new Date().toISOString(), model, judgeModel: doJudge ? JUDGE_MODEL : null, keyModel: bench.keyModel, provider: live ? 'live' : 'genmedia', source: live ? 'live' : 'local', gameCount: games.length, estimatedCostUsd: est, costNote: 'Estimate from assumed token counts and prices; GenMedia does not report a price per call.', aiCalls: 0, games: [], summary: null };
   const save = () => fs.writeFileSync(file, `${JSON.stringify(run)}\n`);
   save();
   const port = 8990 + Math.floor(Math.random() * 20);
-  const server = startServer(port, model);
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 60; i += 1) {
+  const server = live ? null : startServer(port, model);
+  const base = live ? LIVE_URL : `http://127.0.0.1:${port}`;
+  let cookie = '';
+  if (live) {
+    /* The live site's PIN gate (a deterrent kept in the public repo, not a secret). The PIN and cookie stay in this process. */
+    const { DEFAULT_PIN, PIN_PATH } = await import('../server/pin-gate.mjs');
+    const r = await fetch(base + PIN_PATH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: process.env.SITE_PIN || DEFAULT_PIN }) });
+    cookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    try {
+      const probe = await (await fetch(base + '/api/describe-answers', { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify({ text: 'a small test game' }) })).json();
+      run.model = probe.model || 'unknown';
+      run.provider = 'live';
+    } catch { run.model = 'unknown'; }
+    run.judgeModel = doJudge ? JUDGE_MODEL : null;
+    run.costNote = 'Live check: the site answers with its own AI (billed to the live service); only the judge uses GenMedia.';
+    run.estimatedCostUsd = Number(((games.length * 3000 * 5 + games.length * 900 * 25) / 1e6).toFixed(2));
+    save();
+  }
+  for (let i = 0; i < 60 && !live; i += 1) {
     try {
       if ((await fetch(`${base}/healthz`)).ok) break;
     } catch {
@@ -136,6 +158,10 @@ export async function main() {
     await new Promise((r) => setTimeout(r, 500));
   }
   const browser = await Browser.launch(9390 + Math.floor(Math.random() * 20));
+  if (live && cookie) {
+    await browser.send('Network.enable');
+    for (const c of cookie.split('; ')) { const i = c.indexOf('='); await browser.send('Network.setCookie', { name: c.slice(0, i), value: c.slice(i + 1), url: base }); }
+  }
   const judges = [];
   try {
     for (const game of games) {
@@ -145,7 +171,7 @@ export async function main() {
       } catch (e) {
         res = { id: game.id, name: game.name, description: game.description, stuck: `the robot failed: ${e.message}`, pages: [], clicks: 0, transcript: [] };
       }
-      run.aiCalls += 2;
+      run.aiCalls += live ? 0 : 4;
       run.games.push(res);
       run.summary = summarise(run.games);
       save();
@@ -161,11 +187,12 @@ export async function main() {
     run.error = e.message;
   } finally {
     run.finishedAt = new Date().toISOString();
-    run.actualCostUsd = estimateCost(model, JUDGE_MODEL, run.games.filter((g) => g.pageCount).length, doJudge);
+    run.actualCostUsd = live ? run.estimatedCostUsd : estimateCost(model, JUDGE_MODEL, run.games.filter((g) => g.pageCount).length, doJudge);
     save();
     browser.close();
-    server.kill();
+    if (server) server.kill();
   }
+  try { publishRuns(); } catch (e) { console.error('could not publish the results file:', e.message); }
   console.log(JSON.stringify(run.summary, null, 1));
   console.log(`run saved: .local/test-runs/${runId}.json  (estimated cost about $${run.actualCostUsd})`);
   return run;

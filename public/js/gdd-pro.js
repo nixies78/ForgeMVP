@@ -50,8 +50,10 @@ export const THEMES = {
 
 const WORTH = { answers: 1, ai: 0.7, rules: 0.5, missing: 0 };
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null }) {
-  const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null });
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null }) {
+  const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
+  /* The front page in the game's own terms fills "what the game is" and the core loop in words when the detailed draft has not. */
+  if (front && (front.overview || front.coreLoop)) ai = { ...(front.overview ? { overview: front.overview } : {}), ...(front.coreLoop ? { coreLoop: front.coreLoop } : {}), ...(ai || {}) };
   const type = dataset.gameTypes[record.gameTypeKey];
   const category = type.category;
   const facts = describeGame(record, dataset, lib);
@@ -126,7 +128,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   const loopText = aiText('coreLoop') || `${type.description || ''} ${loopBlock ? `Each round: ${[loopBlock.entry, ...(loopBlock.steps || [])].filter(Boolean).join(', then ').toLowerCase()}.` : ''}`;
   const progressText = aiText('progression') || (record.progress ? `Progress: ${valueLabel('progress', record.progress)}.` : 'Nothing carries over between sessions unless the creator decides it should.');
   section('mechanics', 'Mechanics and the core loop', 'What a player does, over and over, and how a session ends.', [
-    loopBlock ? { ...loopBlock, title: 'The core game loop', diagram: true } : null,
+    loopBlock ? { ...loopBlock, title: front && front.loopSteps ? 'The core game loop (AI draft)' : 'The core game loop', diagram: true } : null,
     para('pro_mech_loop', 'The core loop in words', clip(loopText, 800), { ai: aiOn('coreLoop') }),
     ...rulesBlocks.filter((b) => b.type === 'table'),
     para('pro_mech_progress', 'Progression', clip(progressText, 600), { ai: aiOn('progression') }),

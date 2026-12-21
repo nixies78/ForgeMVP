@@ -80,6 +80,7 @@ export function createTestRunsHandler() {
       const games = typeof body.games === 'string' && /^[a-z0-9,-]+$/.test(body.games) ? body.games : 'all';
       const args = [path.join(root, 'tools', 'autotest.mjs'), '--games', games];
       if (body.judge === false) args.push('--no-judge');
+      if (body.live === true) args.push('--live');
       child = spawn(process.execPath, args, { cwd: root, stdio: 'ignore', windowsHide: true, env: process.env });
       startedAt = new Date().toISOString();
       child.on('exit', () => { child = null; });
@@ -88,4 +89,37 @@ export function createTestRunsHandler() {
     }
     return send(res, 405, { error: 'Not allowed.' });
   };
+}
+
+/** The published copy of the results (public/data/test-runs.json): what the hosted admin shows, read-only. Results only: no
+ *  document text, no robot transcript, nothing about keys or hosts. Rewritten after every run; it goes live when the site is synced. */
+export const PUBLISHED_FILE = path.join(root, 'public', 'data', 'test-runs.json');
+
+export function compactGame(g) {
+  const rv = g.review || null;
+  const j = g.judge && !g.judge.error ? g.judge : null;
+  return {
+    id: g.id, name: g.name, spot: g.spot || undefined, pageCount: g.pageCount, clicks: g.clicks, reached: g.reached, stuck: g.stuck || undefined,
+    questionPagesAfterReview: g.questionPagesAfterReview, aiWaitMs: g.aiWaitMs, totalMs: g.totalMs,
+    review: rv && { tiles: rv.tiles, right: rv.right, exactRight: rv.exactRight, wrong: rv.wrong, wrongList: (rv.wrongList || []).slice(0, 10), packGot: rv.packGot, packWant: rv.packWant, packMatch: rv.packMatch, playersGot: rv.playersGot, playersWant: rv.playersWant },
+    judge: j && { docFit: j.docFit, matchOk: j.matchOk, summary: j.summary, docNote: j.docNote, questionIdeas: (j.questionIdeas || []).slice(0, 4), confusing: (j.confusing || []).slice(0, 4) }
+  };
+}
+
+export function publishRuns({ dir = RUNS_DIR, file = PUBLISHED_FILE, keep = 14 } = {}) {
+  const runs = [];
+  let names = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.endsWith('.json')); } catch { names = []; }
+  for (const f of names) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (r.status !== 'done' || !Array.isArray(r.games) || r.games.length < 3) continue;
+      runs.push({ ...r, games: r.games.map(compactGame) });
+    } catch { /* a half-written file */ }
+  }
+  runs.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  const out = { publishedAt: new Date().toISOString(), note: 'Results from runs on the developer computer, copied here when the site is synced. Read-only.', runs: runs.slice(0, keep) };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(out)}\n`);
+  return out;
 }

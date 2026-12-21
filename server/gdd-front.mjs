@@ -1,0 +1,101 @@
+/**
+ * gdd-front.mjs - the design document's front page in the game's own terms (POST /api/gdd-front), 2026-12-21.
+ *
+ * The auto-test showed the document's first pages reading as the closest Fortnite setup, not the creator's game (Hollow Knight as a
+ * parkour course, Candy Crush as an escape room). Edward agreed one short AI call at the end: from the creator's own words, the game
+ * they named and the answers, write "what the game is", the core loop (in words, plus three or four short steps) and how a game is
+ * won and lost. The page marks all of it as AI-written; with no AI, or a reply that cannot be read, the setup's own text stays.
+ */
+
+import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { describeGame } from '../public/js/business/engine.js';
+import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
+
+export const GDD_FRONT_PATH = '/api/gdd-front';
+
+export function buildFrontPrompt(facts, { desc = '', namedGame = '', answersText = '' } = {}) {
+  const line = (label, value) => (value ? `- ${label}: ${value}` : '');
+  return [
+    'You write the first page of a game design document for a Fortnite (UEFN) island a hobby creator is planning. Plain, concrete words; no hype.',
+    'Describe THIS game as the creator described it. If they name a game they are copying (for example "Doom but..."), describe the game they mean in its own terms (its core actions, its enemies, how a run or match goes), adapted to a Fortnite island.',
+    'Do not contradict the answers below (players, camera, how it ends). Do not invent features the answers rule out. Everything you write is a draft the creator will check.',
+    '',
+    'THE GAME',
+    line('In the creator\'s own words', desc),
+    line('The game they named', namedGame),
+    line('Closest Fortnite setup (only a starting point, not the game itself)', facts.type),
+    line('Players', [facts.playerCount, facts.players].filter(Boolean).join(', ')),
+    line('Session length', facts.session),
+    line('Camera', facts.camera),
+    line('How it is won (the creator\'s pick)', facts.win),
+    line('Tone', facts.tone),
+    line('Set in', facts.brand ? `the world of ${facts.brand}` : facts.setting),
+    answersText ? `\nTHE CREATOR'S ANSWERS\n${answersText}` : '',
+    '',
+    'Reply with ONE JSON object only, no markdown, with exactly these keys:',
+    '"overview": 2 to 3 sentences: what the game is and why it is fun;',
+    '"coreLoop": 2 to 3 sentences: what a player does over and over, and what changes;',
+    '"loopSteps": an array of 3 or 4 steps of the loop, each 1 to 4 words (for example "Enter the arena");',
+    '"win": one sentence: how a game, run or match is won or finished;',
+    '"lose": one sentence: how a player loses or fails, or "" if they cannot.'
+  ].filter((x) => x !== '').join('\n');
+}
+
+export function checkFront(obj) {
+  const out = {};
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [k, n] of [['overview', 600], ['coreLoop', 700], ['win', 220], ['lose', 220]]) {
+    const t = cleanStr(obj[k], n);
+    if (t) out[k] = t;
+  }
+  const steps = (Array.isArray(obj.loopSteps) ? obj.loopSteps : []).map((s) => cleanStr(s, 40)).filter(Boolean).slice(0, 4);
+  if (steps.length >= 3) out.loopSteps = steps;
+  return out;
+}
+
+export function createGddFront({ env = process.env, fetchImpl = fetch, contextPromise = loadChatContext(), cacheFile = null, pollMs = 700 } = {}) {
+  const cache = createCache(cacheFile);
+  return async function front(body) {
+    const cfg = genmediaConfig(env, 'fast');
+    if (!cfg.ready) return { ok: true, source: 'rules', data: null };
+    const context = await contextPromise;
+    const record = sanitizeRecord(context, body && body.record);
+    if (!record.gameTypeKey) return { ok: false, error: 'No game type yet.' };
+    const facts = describeGame(record, context.dataset, context.lib);
+    const extra = { desc: cleanStr(body.desc || record.desc, 600), namedGame: cleanStr(body.namedGame, 60), answersText: cleanStr(body.answersText, 3500) };
+    const prompt = buildFrontPrompt(facts, extra);
+    const key = hashKey([cfg.model, prompt]);
+    const hit = cache.get(key);
+    if (hit) return { ok: true, source: 'ai', cached: true, model: cfg.model, data: hit };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const raw = await callGenMedia({ model: cfg.model, prompt, env, fetchImpl, pollMs, maxTokens: 900, temperature: attempt ? 0.2 : 0.5, timeoutMs: 30000, reasoning: 'off', application: 'ForgeMVP document front page' });
+        const data = checkFront(parseJsonReply(raw));
+        if (!data.overview || !data.coreLoop) throw new Error('the reply had no overview or core loop');
+        cache.set(key, data);
+        return { ok: true, source: 'ai', cached: false, model: cfg.model, data };
+      } catch (e) {
+        if (attempt) console.error('[gdd-front]', e && e.message ? e.message : e);
+      }
+    }
+    return { ok: true, source: 'rules', model: cfg.model, data: null };
+  };
+}
+
+export function createGddFrontHandler(options = {}) {
+  const front = options.front || createGddFront(options);
+  const limiter = options.limiter || createLimiter({ perMinute: 12 });
+  return async (req, res) => {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST.' });
+    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'Too many AI calls this minute. Wait a moment.' });
+    const { body, error, status } = await readJsonBody(req, 48 * 1024);
+    if (error) return sendJson(res, status, { ok: false, error });
+    try {
+      return sendJson(res, 200, await front(body || {}));
+    } catch (e) {
+      console.error('[gdd-front]', e && e.message ? e.message : e);
+      return sendJson(res, 200, { ok: true, source: 'rules', data: null });
+    }
+  };
+}

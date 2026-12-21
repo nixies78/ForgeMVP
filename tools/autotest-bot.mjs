@@ -223,6 +223,11 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
   }
   if (res.reached) {
     await sleep(1200);
+    /* The document's front page is written by one more AI call (server/gdd-front.mjs): wait for it, as a creator would see it. */
+    const tf = Date.now();
+    for (let i = 0; i < 80; i += 1) { const st = await b.ev('document.documentElement.dataset.gddFront || ""'); if (st && st !== 'working') { res.front = st; break; } await sleep(500); }
+    res.frontMs = Date.now() - tf;
+    await sleep(400);
     const doc = await b.ev("(document.querySelector('main') || document.body).innerText");
     res.doc = { chars: String(doc || '').length, text: String(doc || '').replace(/\n{3,}/g, '\n\n').slice(0, 6000) };
   } else if (!res.stuck) res.stuck = `no design document after ${maxPages} pages`;

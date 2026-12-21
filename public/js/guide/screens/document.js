@@ -24,7 +24,7 @@ import { describeMissing } from './signoff.js';
 export const docOf = (ctx) => {
   const { data, state, lib } = ctx;
   const d = state.design;
-  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
+  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null });
 };
 
 export function renderDocument(ctx) {

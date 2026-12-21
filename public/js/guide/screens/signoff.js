@@ -42,7 +42,7 @@ export function renderSignoff(ctx) {
   }
 
   const d = state.design;
-  const doc = buildGddDocument({ dataset: data, lib, record, edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
+  const doc = buildGddDocument({ dataset: data, lib, record, edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null });
   const signed = Boolean(d.signoff);
 
   return frag(

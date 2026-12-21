@@ -120,6 +120,46 @@ export function acceptAnswers(reply, qdata, text = '') {
   return out;
 }
 
+/** The second, narrower question for a named game: how does THIS game play, for every design question. */
+export function buildGamePrompt(gameName, qdata) {
+  const lines = [
+    `You know the video game "${gameName}". For each question below, give the answer id that is true of ${gameName} itself (its own rules, not the typical game of its kind).`,
+    'Answer every question you can, using only the ids listed. For a question marked (several), give a list of ids; otherwise one id. Never put "nothing" or "none" in a list beside something else. Leave a question out only if the game really has no answer to it.',
+    'Also give "pack": the closest kind of game from the pack list. A game for one player is never a team shooter or a battle royale.',
+    'Reply with one JSON object only, like {"view":"first-person","activity":["shoot"],"pack":"action-rpg"}.',
+    '',
+    'Questions:'
+  ];
+  for (const q of askable(qdata)) lines.push(`${q.id}${q.multi ? ' (several)' : ''}: ${q.prompt} ${q.answers.map((a) => `${a.id} = ${a.label}`).join('; ')}`);
+  lines.push('', 'Packs:', ...(qdata.packs || []).map((p) => `${p.id} = ${p.name}: ${p.line}`));
+  return lines.join('\n');
+}
+
+/** Fold what the AI knows of a named game into a first reading: its answers count as known where the words did not already say. */
+export function mergeGameFacts(got, facts, gameName) {
+  const out = { ...got, answers: { ...got.answers }, why: { ...got.why }, sure: [...got.sure] };
+  for (const [k, v] of Object.entries(facts.answers || {})) {
+    if (k in out.answers) continue;
+    out.answers[k] = v;
+    if (!allNone(v)) { out.sure.push(k); out.why[k] = `Known from ${gameName}`; }
+  }
+  if (facts.pack && !(got.pack && got.packSure && !TEAM.test(got.pack))) { out.pack = facts.pack; out.packSure = true; }
+  return out;
+}
+const TEAM = /^(team-shooter|battle-royale)$/;
+
+/** Does the guide have a hand-written sheet for this game? Then the page uses it, and no second AI call is needed. */
+let SHEETS = null;
+async function hasSheet(name, qdata) {
+  try {
+    if (!SHEETS) SHEETS = JSON.parse(fs.readFileSync(path.join(here, '..', 'public', 'data', 'architecture', 'question-answers.json'), 'utf8'));
+    const { knownGameByName } = await import('../public/js/route/v2-route.js');
+    return Boolean(knownGameByName({ sheets: SHEETS, qdata }, name));
+  } catch {
+    return false;
+  }
+}
+
 export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, pollMs = 700, qdata = null } = {}) {
   return async (body) => {
     const text = cleanStr(body && body.text, MAX_DESCRIPTION);
@@ -130,7 +170,17 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     const q = qdata || loadQuestions();
     try {
       const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
-      const got = acceptAnswers(parseJsonReply(reply), q, text);
+      let got = acceptAnswers(parseJsonReply(reply), q, text);
+      /* A named game the first reading answered thinly (a small model often gives two answers): ask once, narrowly, how that game plays. */
+      if (got.game && got.sure.length < 10 && !(await hasSheet(got.game, q))) {
+        try {
+          const more = await callGenMedia({ model: cfg.model, prompt: buildGamePrompt(got.game, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP game facts' });
+          const facts = acceptAnswers(parseJsonReply(more), q, '');
+          got = mergeGameFacts(got, facts, got.game);
+        } catch (e) {
+          console.error('[describe-answers] game facts call failed:', e && e.message ? e.message : e);
+        }
+      }
       return { ok: true, ...got, guessed: Boolean(got.pack || Object.keys(got.answers).length), model: cfg.model };
     } catch (e) {
       console.error('[describe-answers] AI call failed:', e && e.message ? e.message : e);

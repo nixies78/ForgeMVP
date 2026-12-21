@@ -294,6 +294,7 @@ function matching() {
 function tileIcon(kind, key, id) {
   try {
     if (kind === 'pack') return packIcon(id);
+    if (kind === 'gametype') return gameTypeIcon(id);
     if (kind === 'v2') return v2AnswerIcon(key, id);
   } catch { /* no picture for this one */ }
   return null;

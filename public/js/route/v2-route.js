@@ -189,7 +189,7 @@ export function reviewExtras(arch, a) {
   }
   if (v.sure.type && a.type) {
     const t = setupOf(a.type);
-    if (t) out.push({ key: 'type', label: 'Closest Fortnite setup', answer: t.t.label, why: (v.why || {}).type || '', iconKind: 'none', id: a.type });
+    if (t) out.push({ key: 'type', label: 'Closest Fortnite setup', answer: t.t.label, why: (v.why || {}).type || '', iconKind: 'gametype', id: (t.t.maps || [])[0] || a.type });
   }
   return out;
 }
@@ -198,10 +198,11 @@ export function reviewExtras(arch, a) {
  * When the kind of game is backed by a named game and no setup is picked yet, pick the pack's first setup that fits the player
  * count, so the setup does not need a page of its own (the creator can untick it on the review screen).
  */
-export function autoSetup(a) {
+export function autoSetup(a, prefer = null) {
   const v = a && a.v2;
   if (!v || !v.sure || !v.sure.pack || !v.pack || v.pack === 'none' || a.type) return;
-  const first = setupChoices(a).list.find((x) => (PACK_SETUPS[v.pack] || []).includes(x.t.id)) || null;
+  const list = setupChoices(a).list;
+  const first = (prefer && list.find((x) => x.t.id === prefer)) || list.find((x) => (PACK_SETUPS[v.pack] || []).includes(x.t.id)) || null;
   if (!first) return;
   chooseSetup(a, first.t.id);
   v.sure.type = true;
@@ -539,7 +540,7 @@ const GAME_ALIASES = {
   'baldurs-gate-3': ['baldurs gate', 'baldur s gate'],
   'kerbal-space-program': ['kerbal'],
   'among-us': ['among us'],
-  'doom-eternal': ['doom clone', 'doom like', 'doomlike', 'doom style', 'like doom', 'doom 2016', 'doom 1993', 'classic doom', 'doom eternal']
+  'doom-eternal': ['doom clone', 'doom but', 'doom with', 'doom except', 'doom meets', 'doom in space', 'doom like', 'doomlike', 'doom style', 'like doom', 'doom 2016', 'doom 1993', 'classic doom', 'doom eternal']
 };
 const NEEDS_NUMBER = new Set(['portal-2', 'doom-eternal', 'fortnite-br']);
 const words = (text) => ` ${String(text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
@@ -571,7 +572,34 @@ export function knownGame(arch, text) {
       break;
     }
   }
-  if (!best) return null;
+  return best ? sheetGame(arch, best.id) : null;
+}
+
+/** The closest Fortnite setup for a named game where the kind of game's first setup is wrong for it (Doom is a solo shooter against
+ * computer enemies, not a quest RPG). */
+const GAME_SETUPS = { 'doom-eternal': 'f_pve' };
+/** How a game is called on a tile when its sheet id says more than the creator did ("doom" is Doom, not Doom Eternal). */
+const GAME_NAMES = { 'doom-eternal': 'Doom', 'fortnite-br': 'Fortnite', 'portal-2': 'Portal 2', 'zelda-botw': 'Zelda: Breath of the Wild' };
+
+/** Names the AI may give a game that the description-reading alone would not match (they are everyday words in a sentence). */
+const EXACT_NAMES = { 'doom-eternal': ['doom', 'doom 2016', 'doom 1993', 'doom ii'], 'portal-2': ['portal', 'portal 1'], 'fortnite-br': ['fortnite'], 'minecraft': ['minecraft java'], 'hades': ['hades 2'], 'tetris': ['tetris effect'] };
+
+/** A game the AI named ("Doom"), looked up among the hand-written sheets by its whole name. Null when there is no sheet for it. */
+export function knownGameByName(arch, name) {
+  const sheets = arch && arch.sheets;
+  const n = words(name).trim();
+  if (!sheets || n.length < 3) return null;
+  for (const id of Object.keys(sheets)) {
+    if (id.startsWith('_') || id.endsWith('-claude')) continue;
+    const all = [...namesOf(id), ...(EXACT_NAMES[id] || [])];
+    if (all.some((x) => x === n)) return sheetGame(arch, id);
+  }
+  return null;
+}
+
+function sheetGame(arch, id) {
+  const sheets = arch.sheets;
+  const best = { id };
   const answers = {};
   const multi = new Set(arch.qdata.questions.filter((q) => q.multi).map((q) => q.id));
   for (const part of String(sheets[best.id]).split(';')) {
@@ -581,11 +609,13 @@ export function knownGame(arch, text) {
     answers[k] = multi.has(k) ? ids : ids[0];
   }
   const pack = (arch.qdata.packs || []).find((p) => (p.like || []).includes(best.id));
-  return { id: best.id, answers, pack: pack ? pack.id : null };
+  return { id: best.id, answers, pack: pack ? pack.id : null, setup: GAME_SETUPS[best.id] || null, name: GAME_NAMES[best.id] || null };
 }
 
 /** The band (route BANDS) for a v2 players answer. */
 const BAND_FOR_PLAYERS = { solo: 'solo', couch: 'small', 'online-small': 'lobby', 'online-large': 'big', massive: 'big' };
+
+const TEAM_ONLY_PACKS = new Set(['team-shooter', 'battle-royale']);
 
 /**
  * Put guessed answers on the route: each one only where the creator has not answered, and marked as guessed (route.v2.guessed)
@@ -614,8 +644,9 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
     const q = all.get(key);
     if (!q || GUIDE_SKIP.has(key)) continue;
     if (v.answers[key] !== undefined && !v.guessed[key]) continue;
-    /* An answer the creator's own words already backed (a quote) is not replaced by a named game's usual one. */
-    if (keepSure && v.guessed[key] && v.sure[key]) continue;
+    /* An answer the creator's own words already backed (a quote) is not replaced by a named game's usual one; what an AI
+     * remembers of the game is (the hand-written sheet is the better source). */
+    if (keepSure && v.guessed[key] && v.sure[key] && /^You wrote/.test((v.why && v.why[key]) || '')) continue;
     const ids = new Set(q.answers.map((x) => x.id));
     let picked = (Array.isArray(value) ? value : [value]).filter((x) => ids.has(x));
     /* "Nothing" never sits beside something. */
@@ -630,6 +661,8 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sur
     if (v.suggested) delete v.suggested[key];
     taken.push(key);
   }
+  /* Doom is one person walking through a game shooting things: a team shooter or a battle royale is never the match for one player. */
+  if (pack && TEAM_ONLY_PACKS.has(pack) && v.playersId === 'solo') pack = null;
   if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
     if (v.pack !== pack) choosePack(a, pack);
     v.guessed.pack = true;

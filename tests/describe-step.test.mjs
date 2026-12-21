@@ -178,3 +178,15 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
   assert.match(screen, /describeUse\(words, \{ skip: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
   assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
 });
+
+test('a named game the first reading answered thinly is filled from what the AI knows of it', async () => {
+  const D = await import('../server/describe-answers.mjs');
+  const got = { answers: { view: 'first-person' }, pack: 'team-shooter', why: { view: 'Known from Doom' }, sure: ['view'], game: 'Doom', packSure: true };
+  const merged = D.mergeGameFacts(got, { answers: { players: ['solo'], carry: ['nothing'], view: 'third-person', enemies: ['chase'] }, pack: 'action-rpg' }, 'Doom');
+  assert.equal(merged.answers.view, 'first-person', 'the first reading stands');
+  assert.deepEqual(merged.answers.players, ['solo']);
+  assert.ok(merged.sure.includes('players') && merged.sure.includes('enemies'));
+  assert.ok(!merged.sure.includes('carry'), 'a "nothing" answer is never sure');
+  assert.equal(merged.pack, 'action-rpg', 'a team shooter guess gives way to the game\'s own kind');
+  assert.match(D.buildGamePrompt('Doom', D.loadQuestions()), /never a team shooter/);
+});

@@ -44,7 +44,7 @@ test('summarise averages pages and scores confident answers', () => {
 test('a full run stays inside the cost and call caps', () => {
   const cost = estimateCost('claude-sonnet-4-6', 'claude-opus-4-8', bench.games.length, true);
   assert.ok(cost > 0 && cost < 5, `estimated ${cost}`);
-  assert.ok(bench.games.length * 3 <= MAX_CALLS);
+  assert.ok(bench.games.filter((g) => !g.extra).length * 5 <= MAX_CALLS);
 });
 
 test('the test-runs list reads saved runs newest first and refuses odd ids', () => {
@@ -74,4 +74,15 @@ test('a list answer is compatible when one holds the other, and "nothing" never 
   assert.equal(compatible(['nothing'], ['unlocks']), false);
   assert.equal(compatible(['race', 'collect'], ['score']), false);
   assert.equal(compatible('lives', 'checkpoint'), false);
+});
+
+test('the published results hold no document text, transcript or host', async () => {
+  const { publishRuns } = await import('../server/test-runs.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tp-'));
+  const file = path.join(dir, 'out.json');
+  fs.writeFileSync(path.join(dir, 'r.json'), JSON.stringify({ id: 'r', status: 'done', startedAt: '2026-01-01', games: [1, 2, 3].map((i) => ({ id: `g${i}`, pageCount: 9, doc: { text: 'SECRET DOC' }, transcript: [{ note: 'x' }], review: { tiles: 2, right: 1, wrong: 1, wrongList: [] }, judge: { docFit: 'poor', summary: 's' } })) }));
+  const out = publishRuns({ dir, file });
+  const text = fs.readFileSync(file, 'utf8');
+  assert.equal(out.runs.length, 1);
+  assert.ok(!text.includes('SECRET DOC') && !text.includes('transcript') && !/internal\.epicgames/.test(text));
 });

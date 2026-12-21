@@ -14,8 +14,8 @@
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
-import { RouteEngine, applyRouteToState } from '../route/apply.js';
-import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, knownGame, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
+import { RouteEngine, applyRouteToState, routeSummary } from '../route/apply.js';
+import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, knownGame, knownGameByName, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
 import { writeBackCamera } from '../route/topics.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
@@ -712,9 +712,10 @@ function createActions(ctx) {
         const settle = () => {
           if (!arch) return;
           const live = routeAnswers(data, state) || a;
-          const known = knownGame(arch, words);
+          /* A game the words name outright, or one the AI recognised ("doom but with updated graphics"): its hand-written sheet settles it. */
+          const known = knownGame(arch, words) || (state.design.namedGame ? knownGameByName(arch, state.design.namedGame) : null);
           if (known) {
-            const name = String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            const name = known.name || String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
             if (!state.design.namedGame) state.design.namedGame = name;
             const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
             applyGuesses(arch, live, { ...known, why: { ...why, pack: `You named ${name}` }, sure: Object.keys(known.answers || {}), keepSure: true, packSure: Boolean(known.pack) });
@@ -725,7 +726,7 @@ function createActions(ctx) {
           /* A kind of game nothing backs follows the answers (a solo game is never a team shooter); one a named game backs gets
            * its closest setup too, so neither needs a page. */
           settlePack(arch, live);
-          autoSetup(live);
+          autoSetup(live, known && known.setup);
           RouteEngine.normalize(live);
           settleRoute(arch, live);
         };
@@ -1377,7 +1378,7 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null };
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null };
         let doc;
         let images = {};
         if (structure === 'pro') {
@@ -1403,7 +1404,7 @@ function createActions(ctx) {
     async downloadMarkdown() {
       const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
       const d = state.design;
-      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null });
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null });
       saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
     },
 
@@ -2154,8 +2155,46 @@ function navigate(ctx, route, options = {}) {
  * reading, which is where a reader editing the middle of a long document will be. */
 let drawnAt = null;
 
+/**
+ * The document's front page in the game's own terms (server/gdd-front.mjs, 2026-12-21, Edward: "Yes, add it"): once the document is
+ * reached, one short AI call writes what the game is, the core loop and how it is won and lost from the creator's words, the game
+ * they named and the answers. Kept in design.front with a stamp of what it was written from; asked again only when those change.
+ * The page shows the setup's own text until it comes, and keeps it if the AI does not answer. <html data-gdd-front> says where it is.
+ */
+function frontStamp(state, data) {
+  const r = recordFromState(state);
+  const v2 = r.route && r.route.v2 ? { a: r.route.v2.answers, p: r.route.v2.pack } : null;
+  return stampOf({ desc: r.desc, namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
+}
+
+function ensureFront(ctx) {
+  const { data, state } = ctx;
+  if (!state.gameTypeKey || !['signoff', 'document'].includes(state.screen)) return;
+  const stamp = frontStamp(state, data);
+  const have = state.design.front;
+  const mark = (v) => { if (typeof document !== 'undefined') document.documentElement.dataset.gddFront = v; };
+  if (have && have.stamp === stamp) { mark(have.data ? 'done' : 'none'); return; }
+  if (ctx.frontPending === stamp) { mark('working'); return; }
+  ctx.frontPending = stamp;
+  mark('working');
+  const record = recordFromState(state);
+  let answersText = '';
+  try { answersText = String(routeSummary(record.route, data).text || '').slice(0, 3500); } catch { answersText = ''; }
+  postJson('/api/gdd-front', { record, desc: record.desc, namedGame: record.namedGame, answersText })
+    .catch(() => null)
+    .then((result) => {
+      if (ctx.frontPending !== stamp) return;
+      ctx.frontPending = null;
+      state.design.front = { stamp, data: result && result.source === 'ai' && result.data ? result.data : null, model: (result && result.model) || '' };
+      mark(state.design.front.data ? 'done' : 'none');
+      invalidateSignoff(ctx);
+      if (['signoff', 'document'].includes(state.screen)) renderScreen(ctx);
+    });
+}
+
 function renderScreen(ctx) {
   const { data, state } = ctx;
+  ensureFront(ctx);
   const renderer = SCREENS[state.screen] || SCREENS.home;
   /* The business case page is not a stop any more, so the document makes its own rough one from the answers (guesses, marked as such). */
   if (state.screen === 'signoff' && ctx.lib && ctx.lib.business && state.gameTypeKey && !state.design.business) {

@@ -3,7 +3,10 @@ const body = document.getElementById('trBody');
 const statusEl = document.getElementById('trStatus');
 const runBtn = document.getElementById('trRun');
 const judgeBox = document.getElementById('trJudge');
+const liveBtn = document.getElementById('trLive');
 let picked = new URLSearchParams(location.search).get('run') || '';
+/* Read-only mode: the hosted site has no runs of its own, so it shows the copy published from the developer computer. */
+let published = null;
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = (n, suffix = '') => (n === null || n === undefined ? '-' : `${n}${suffix}`);
@@ -50,9 +53,10 @@ function gameRows(games) {
 
 async function showRun(id) {
   picked = id;
-  const r = await getJson(`/api/test-runs/${encodeURIComponent(id)}`);
+  const r = published ? (published.runs.find((x) => x.id === id) || null) : await getJson(`/api/test-runs/${encodeURIComponent(id)}`);
+  if (!r) throw new Error('No such run.');
   const el = document.getElementById('trDetail');
-  el.innerHTML = `<h2>Run ${esc(r.id)}</h2><p class="tr-small">${esc(when(r.startedAt))} - model ${esc(r.model)}, judge ${esc(r.judgeModel)}, via ${esc(r.provider)} - estimated cost ${money(r.estimatedCostUsd)} (${esc(r.costNote || '')})</p>${summaryCards(r.summary)}${gameRows(r.games || [])}`;
+  el.innerHTML = `<h2>Run ${esc(r.id)}</h2><p class="tr-small">${esc(when(r.startedAt))} - ${r.source === 'live' ? '<b>live check</b> on the hosted site, ' : ''}model ${esc(r.model)}, judge ${esc(r.judgeModel)}, via ${esc(r.provider)} - estimated cost ${money(r.estimatedCostUsd)} (${esc(r.costNote || '')})</p>${summaryCards(r.summary)}${gameRows(r.games || [])}`;
   el.scrollIntoView({ block: 'start' });
 }
 
@@ -63,13 +67,24 @@ function trend(runs) {
 }
 
 async function render() {
-  const data = await getJson('/api/test-runs');
+  let data;
+  if (published) data = { runs: published.runs, running: false };
+  else {
+    try { data = await getJson('/api/test-runs'); } catch (e) {
+      /* Not this computer: show the published copy, read-only. */
+      try { published = await getJson('data/test-runs.json'); } catch { throw e; }
+      data = { runs: published.runs, running: false };
+    }
+  }
   const runs = data.runs || [];
-  runBtn.disabled = !!data.running;
-  statusEl.textContent = data.running ? `A run is going (started ${when(data.startedAt)}). This page refreshes itself.` : '';
-  body.innerHTML = `${runs.length ? `${trend(runs)}<h2>All runs</h2><table class="tr-table"><thead><tr><th>When</th><th>Model</th><th>Games</th><th>Avg pages</th><th>Avg clicks</th><th>Right</th><th>Wrong</th><th>Est. cost</th><th></th></tr></thead><tbody>${runs.map((r) => {
+  const readOnly = Boolean(published);
+  runBtn.hidden = readOnly; judgeBox.parentElement.hidden = readOnly; liveBtn.hidden = readOnly;
+  if (readOnly) statusEl.textContent = `Read-only. These results come from runs on the developer computer, published ${when(published.publishedAt)}. A live check plays the hosted site's own AI; the other runs use a local copy.`;
+  runBtn.disabled = !!data.running; liveBtn.disabled = !!data.running;
+  if (!readOnly) statusEl.textContent = data.running ? `A run is going (started ${when(data.startedAt)}). This page refreshes itself.` : '';
+  body.innerHTML = `${runs.length ? `${trend(runs)}<h2>All runs</h2><table class="tr-table"><thead><tr><th>When</th><th>Where and model</th><th>Games</th><th>Avg pages</th><th>Avg clicks</th><th>Right</th><th>Wrong</th><th>Est. cost</th><th></th></tr></thead><tbody>${runs.map((r) => {
     const s = r.summary || {};
-    return `<tr class="${r.id === picked ? 'is-pick' : ''}"><td>${esc(when(r.startedAt))}${r.status && r.status !== 'done' ? `<div class="tr-small">${esc(r.status)}</div>` : ''}</td><td>${esc(r.model)}</td><td>${num(s.games)}</td><td>${num(s.avgPages)}</td><td>${num(s.avgClicks)}</td><td>${num(s.precision, '%')}</td><td>${num(s.confidentWrong)}</td><td>${money(r.estimatedCostUsd)}</td><td><button class="tr-link" data-run="${esc(r.id)}" type="button">Open</button></td></tr>`;
+    return `<tr class="${r.id === picked ? 'is-pick' : ''}"><td>${esc(when(r.startedAt))}${r.status && r.status !== 'done' ? `<div class="tr-small">${esc(r.status)}</div>` : ''}</td><td>${r.source === 'live' ? 'live: ' : 'local: '}${esc(r.model)}</td><td>${num(s.games)}</td><td>${num(s.avgPages)}</td><td>${num(s.avgClicks)}</td><td>${num(s.precision, '%')}</td><td>${num(s.confidentWrong)}</td><td>${money(r.estimatedCostUsd)}</td><td><button class="tr-link" data-run="${esc(r.id)}" type="button">Open</button></td></tr>`;
   }).join('')}</tbody></table>` : '<p class="tr-small">No runs yet. Press Run tests.</p>'}<div id="trDetail"></div>`;
   body.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', () => showRun(b.dataset.run).catch((e) => { statusEl.textContent = e.message; })));
   if (picked) showRun(picked).catch(() => {});
@@ -85,6 +100,14 @@ runBtn.addEventListener('click', async () => {
     statusEl.textContent = e.message;
     runBtn.disabled = false;
   }
+});
+
+liveBtn.addEventListener('click', async () => {
+  liveBtn.disabled = true;
+  try {
+    await getJson('/api/test-runs/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ games: 'all', judge: judgeBox.checked, live: true }) });
+    statusEl.textContent = 'Live check started: six games through the hosted site. It takes about five minutes.';
+  } catch (e) { statusEl.textContent = e.message; liveBtn.disabled = false; }
 });
 
 let timer = null;
