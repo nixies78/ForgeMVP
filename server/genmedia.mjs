@@ -55,16 +55,31 @@ function logUse(entry) {
   }
 }
 
-async function callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temperature, timeoutMs, application }) {
+/**
+ * How much a thinking model may think before it answers. Quick jobs (picking answers from a description) get 'off': a model
+ * that thinks first used its whole budget thinking and sent nothing, after 15 seconds or more (live, 2026-12-21: 8 of 10 calls).
+ * FORGE_AI_REASONING overrides it for a comparison run. A provider that rejects the setting is retried without it.
+ */
+export function reasoningBody(level) {
+  const v = String(level == null || level === '' ? 'low' : level).toLowerCase();
+  if (v === 'off' || v === 'none' || v === 'false') return { enabled: false };
+  if (v === 'default') return undefined;
+  return { effort: ['minimal', 'low', 'medium', 'high'].includes(v) ? v : 'low' };
+}
+
+async function callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temperature, timeoutMs, application, reasoning }) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const r = await fetchImpl(OPENROUTER_URL, {
+    const level = env.FORGE_AI_REASONING || reasoning;
+    const send = (rb) => fetchImpl(OPENROUTER_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${String(env.OPENROUTER_API_KEY || '').trim()}`, 'X-Title': application },
-      body: JSON.stringify({ model, temperature, max_tokens: maxTokens + 3000, reasoning: { effort: 'low' }, messages: [{ role: 'user', content: prompt }] }),
+      body: JSON.stringify({ model, temperature, max_tokens: maxTokens + (rb && rb.enabled === false ? 300 : 3000), ...(rb ? { reasoning: rb } : {}), messages: [{ role: 'user', content: prompt }] }),
       signal: ctl.signal
     });
+    let r = await send(reasoningBody(level));
+    if (r.status === 400 && level && level !== 'low') r = await send(reasoningBody('low'));
     if (!r.ok) throw new Error(`OpenRouter answered ${r.status}${r.status === 401 || r.status === 403 ? ' (key missing or not allowed)' : ''}`);
     const data = await r.json();
     const choice = data && data.choices && data.choices[0];
@@ -79,8 +94,8 @@ async function callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temper
 }
 
 /** One text job: submit, poll, read the text. Throws a plain Error on any failure (the callers fall back to the rules). */
-export async function callGenMedia({ model, prompt, env = process.env, fetchImpl = fetch, maxTokens = 1500, temperature = 0.7, timeoutMs = 60000, pollMs = 700, application = 'ForgeMVP' }) {
-  if (providerOf(env) === 'openrouter-deepseek') return callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temperature, timeoutMs, application });
+export async function callGenMedia({ model, prompt, env = process.env, fetchImpl = fetch, maxTokens = 1500, temperature = 0.7, timeoutMs = 60000, pollMs = 700, application = 'ForgeMVP', reasoning }) {
+  if (providerOf(env) === 'openrouter-deepseek') return callOpenRouter({ model, prompt, env, fetchImpl, maxTokens, temperature, timeoutMs, application, reasoning });
   const GM_BASE = genmediaBase(env);
   if (!GM_BASE) throw new Error('GenMedia is not set up (GENMEDIA_BASE_URL)');
   const headers = { 'X-API-Key': String(env.GENMEDIA_API_KEY || '').trim(), 'Content-Type': 'application/json' };

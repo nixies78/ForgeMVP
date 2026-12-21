@@ -694,43 +694,64 @@ function createActions(ctx) {
         a.desc = words;
         state.design.desc = words;
         invalidateSignoff(ctx);
-        let ai = null;
         /* The design questions v2 (2026-12-14, Edward): the description also picks their answers, as guesses the creator
          * sees ticked on each page. An AI call answers what the words say; a game it names from the 61 laid out by hand
-         * (Slay the Spire, Hades...) gives its own answers, which win. */
+         * (Slay the Spire, Hades...) gives its own answers, which win.
+         * 2026-12-21 (Edward: "it takes a long time"): the guide no longer waits for the AI. What the words say outright (the
+         * rules layer, a named game, the look) is applied now and the creator moves on at once; the two AI calls run in the
+         * background and their guesses arrive on the page as they land (a question the creator already answered is never
+         * touched). Meanwhile a spinner with changing words shows something is happening (ctx.busy). */
         const arch = archOf(data);
-        const answersCall = arch
-          ? Promise.race([postJson('/api/describe-answers', { text: words }), new Promise((resolve) => setTimeout(() => resolve(null), 30000))]).catch(() => null)
-          : Promise.resolve(null);
-        try {
-          const result = await Promise.race([
-            postJson('/api/design-chat', {
-              messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
-              record: recordFromState(state)
-            }),
-            new Promise((resolve) => setTimeout(() => resolve(null), 25000))
-          ]);
-          ai = result && result.record;
-        } catch {
-          ai = null;
-        }
-        const toneBefore = state.design.tone;
-        applyDescribedGuesses(state.design, ai, a);
-        /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
-         * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
-        if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
-        applyLookGuesses(state.design, readLookWords(words), ctx.lib);
-        if (arch) {
-          const fromAi = await answersCall;
+        const settle = () => {
+          if (!arch) return;
           const live = routeAnswers(data, state) || a;
-          if (fromAi && fromAi.ok) applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {} });
           const known = knownGame(arch, words);
           if (known) applyGuesses(arch, live, known);
           /* What the AI and a named game left: the rules layer (route/suggest.js) fills the rest from the words, with a reason each. */
           applySuggestions(arch, live, words);
           RouteEngine.normalize(live);
           settleRoute(arch, live);
+        };
+        applyLookGuesses(state.design, readLookWords(words), ctx.lib);
+        settle();
+        const run = (ctx.describeRun = (ctx.describeRun || 0) + 1);
+        const current = () => ctx.describeRun === run && state.design.desc === words;
+        const refresh = () => {
+          saveSession(sessionStore(), state);
+          const el = typeof document !== 'undefined' && document.activeElement;
+          const typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+          if (state.screen === 'route' && !typing) renderScreen(ctx);
+        };
+        const track = (promise, apply) => {
+          ctx.busy = (ctx.busy || 0) + 1;
+          promise.then((result) => { if (current() && result) apply(result); }).catch(() => {}).then(() => {
+            ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
+            if (current()) refresh();
+          });
+        };
+        const late = (call, ms) => Promise.race([call, new Promise((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
+        if (arch) {
+          track(late(postJson('/api/describe-answers', { text: words }), 30000), (fromAi) => {
+            if (!fromAi.ok) return;
+            const live = routeAnswers(data, state) || a;
+            applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {} });
+            settle();
+          });
         }
+        track(
+          late(postJson('/api/design-chat', {
+            messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
+            record: recordFromState(state)
+          }), 25000),
+          (result) => {
+            const toneBefore = state.design.tone;
+            applyDescribedGuesses(state.design, result.record, routeAnswers(data, state) || a);
+            /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
+             * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
+            if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
+            settle();
+          }
+        );
       }
       actions.routeNext();
     },

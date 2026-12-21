@@ -91,7 +91,7 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     if (!cfg.ready) return empty('off');
     const q = qdata || loadQuestions();
     try {
-      const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 900, temperature: 0.1, timeoutMs: 25000, application: 'ForgeMVP describe your game answers' });
+      const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 900, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
       const got = acceptAnswers(parseJsonReply(reply), q);
       return { ok: true, ...got, guessed: Boolean(got.pack || Object.keys(got.answers).length), model: cfg.model };
     } catch (e) {

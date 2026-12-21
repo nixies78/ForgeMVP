@@ -69,5 +69,5 @@ test('the age page is a slider with the rating box, the market share and the rul
   assert.match(src, /g-rating-box/);
   assert.match(src, /too young for it \(best guess\)/);
   assert.match(src, /g-rating-rules/);
-  assert.match(src, /const AUTO_ADVANCE = new Set\(\[(?![^\]]*'age')[^\]]*\]\)/, 'the age page does not move on by itself');
+  assert.doesNotMatch(src, /AUTO_ADVANCE|advance: true, options/, 'no route page moves on by itself: a click only selects, Next moves on');
 });

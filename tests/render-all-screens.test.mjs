@@ -243,3 +243,43 @@ test('every design question: the suggested answer is already selected and marked
 
 function RouteEngineOf() { return routeEngine; }
 const { RouteEngine: routeEngine } = await import('../public/js/route/apply.js');
+
+test('every gate step (players, age, kind of game, setup, who, big match, rules) pre-selects a suggestion, marks it Suggested and has Next on', async () => {
+  const { routeSteps } = await import('../public/js/guide/state.js');
+  const V = await import('../public/js/route/v2-route.js');
+  const qdata = await readJson('public/data/architecture/questions.json'), core = await readJson('public/data/architecture/core.json'), sheets = await readJson('public/data/architecture/question-answers.json');
+  dataset.arch = { qdata, core, sheets };
+  const seenSteps = new Set();
+  try {
+    for (const band of ['solo', 'small', 'big']) for (const packId of [null, 'none', 'platformer', 'racing']) {
+      const ctx = session(story, 'route');
+      ctx.state.design.route = Object.assign(RouteEngineOf().newState(), ctx.state.design.route || {});
+      ctx.state.design.depth = 'full';
+      if (packId) V.v2Of(ctx.state.design.route).pack = packId;
+      const seen = new Set();
+      for (let i = 0; i < 40; i++) {
+        const step = routeSteps(dataset, ctx.state).find((s) => !V.keyOf(s) && !seen.has(s));
+        if (!step) break;
+        seen.add(step); seenSteps.add(step);
+        ctx.state.routeStep = step;
+        const out = renderers.find((r) => r.name === 'renderRoute').fn(ctx);
+        const nodes = allNodes(out), text = textOf(out);
+        const btns = nodes.filter((n) => n.tagName === 'BUTTON' && /^(Next|Continue)$/.test(textOf(n).trim()));
+        assert.ok(btns.length && btns.every((b) => !b.disabled), `${step} (${band}, ${packId}): Next is on before anything is clicked`);
+        assert.doesNotMatch(text, /\bUsual\b|Closest\b(?! kinds| setups)/, `${step}: one badge word, Suggested`);
+        const cards = nodes.filter((n) => n.tagName === 'INPUT' && (n.attrs.type === 'radio' || n.attrs.type === 'checkbox'));
+        if (cards.length) {
+          assert.ok(cards.some((n) => n.checked || (n.attrs && n.attrs.checked !== undefined)), `${step} (${band}, ${packId}): something is already selected`);
+          assert.match(text, /Suggested/, `${step}: the suggestion is marked Suggested`);
+        }
+        /* as if Next had been pressed, so the steps after it appear (the screen replaces the route object each time it draws) */
+        const a = ctx.state.design.route;
+        if (step === 'players') a.band = band;
+        else if (step === 'pack') V.choosePack(a, (V.packChoices(dataset.arch, a).top[0] || { id: 'none' }).id);
+        else if (step === 'type') { const first = V.setupChoices(a).list[0]; if (first) V.chooseSetup(a, first.t.id); }
+        else if (step === 'who' && !a.mode) a.mode = (RouteEngineOf().allowedModes(a) || [])[0] || a.mode;
+      }
+    }
+    for (const s of ['players', 'age', 'pack', 'type', 'rules']) assert.ok(seenSteps.has(s), `the walk reached ${s}`);
+  } finally { dataset.arch = null; }
+});

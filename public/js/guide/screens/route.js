@@ -7,7 +7,7 @@
  * count, the tick-list, locked progress choices, the age limits on scariness) is route/engine.js, taken as it was in
  * the lab; this file only draws it in the guide's own cards and buttons.
  *
- * Every choice is a picture card. A single choice moves on by itself (as the guide's questions do); a list (what else is
+ * Every choice is a picture card. A suggestion is already selected (Suggested), a click only changes it, and Next moves on; a list (what else is
  * in the game, how players progress) and the pages with two questions on them wait for Continue. Nothing here asks
  * "not sure": where the logic needs a number it picks the most sensible one itself.
  */
@@ -46,15 +46,17 @@ export function renderRoute(ctx) {
   const last = at === steps.length - 1;
   const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
   const missing = complete ? [] : key || step === 'pack' ? [] : E.missing(a, step);
-  const single = key && arch ? !(v2Question(arch, a, key) || {}).multi : AUTO_ADVANCE.has(step);
+  /* One rule on every question (2026-12-21, Edward): a suggestion is already selected and Next is always on; a step that still
+   * has only its suggestion saves it when Next is pressed (body.commit). */
   const ready = body.ready !== undefined ? body.ready : complete;
-  const needsButton = step === 'describe' ? false : key ? true : !single || complete;
+  const needsButton = step !== 'describe';
   const depth = depthOf(depthFor(state.design));
 
   return frag(
     eyebrow(`Part 1 · How it plays · Question ${at + 1}${depth ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
+    thinkingChip(ctx),
     ...body.nodes,
     buttonRow(
       [
@@ -77,8 +79,24 @@ export function renderRoute(ctx) {
   );
 }
 
-/** Steps whose single choice moves on by itself; the others have a list, two questions, or a pick that can be left alone. */
-const AUTO_ADVANCE = new Set(['verb', 'describe', 'players', 'type', 'structure', 'phases', 'pack']);
+
+/** Words the chip cycles through while the AI reads the description in the background (2026-12-21, Edward). */
+export const THINKING_WORDS = ['Reading your idea', 'Planning', 'Combobulating', 'Picking suggestions', 'Matching your game'];
+
+/** A spinner with changing words, shown while ctx.busy says an AI call is still working; it stops itself once the page is replaced. */
+function thinkingChip(ctx) {
+  if (!ctx.busy) return null;
+  const word = h('span', { class: 'g-thinking-word' }, `${THINKING_WORDS[0]}...`);
+  const chip = h('p', { class: 'g-thinking', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'g-spinner', 'aria-hidden': 'true' }), word, h('span', { class: 'g-thinking-note' }, ' your suggestions are filling in as they arrive'));
+  let i = 0;
+  const timer = setInterval(() => {
+    if (!chip.isConnected && i > 0) return clearInterval(timer);
+    i += 1;
+    word.textContent = `${THINKING_WORDS[i % THINKING_WORDS.length]}...`;
+    if (i > 400) clearInterval(timer);
+  }, 1400);
+  return chip;
+}
 
 /** What has been picked so far, each part a link back to its page. */
 function pathLine(a, actions) {
@@ -101,7 +119,6 @@ function pathLine(a, actions) {
  * (a click moves on when `advance`), checkboxes for a list. `onPick(checked)` does the work.
  */
 function cards({ name, options, multi = false, dense = false, advance = false }) {
-  let answeredHere = false;
   return h(
     'fieldset',
     { class: `g-options g-route-options${dense ? ' g-options-dense' : ''}${options.length === 2 ? ' g-options-2' : ''}` },
@@ -120,9 +137,7 @@ function cards({ name, options, multi = false, dense = false, advance = false })
           : {
               click: (event) => {
                 if (answeredHere) return;
-                const how = advance && event.detail > 0;
-                if (how) answeredHere = true;
-                o.onPick(true, how);
+                o.onPick(true, false);
               }
             }
       });
@@ -220,7 +235,12 @@ const EXCLUSIVE = new Set(['nothing', 'none']);
 
 const STEPS = {
   verb({ a, actions }) {
+    const def = D.VERBS[0].id;
+    const pending = !a.verb;
+    const setVerb = (r, id) => { if (r.verb !== id) { r.verb = id; r.type = null; r.q = {}; r.showAll = false; } };
     return {
+      ready: true,
+      commit: pending ? () => actions.routeChange((r) => setVerb(r, def), { advance: true }) : null,
       title: 'What will players mostly be doing in your game?',
       help: 'Pick the one that fits best. You can mix in the rest in a moment.',
       nodes: [
@@ -233,19 +253,9 @@ const STEPS = {
             note: v.line,
             like: v.like,
             icon: routeIcon('v', v.id),
-            checked: a.verb === v.id,
-            onPick: (_c, go) =>
-              actions.routeChange(
-                (r) => {
-                  if (r.verb !== v.id) {
-                    r.verb = v.id;
-                    r.type = null;
-                    r.q = {};
-                    r.showAll = false;
-                  }
-                },
-                { advance: go }
-              )
+            checked: (a.verb || def) === v.id,
+            tags: v.id === def ? ['Suggested'] : [],
+            onPick: () => actions.routeChange((r) => setVerb(r, v.id))
           }))
         })
       ]
@@ -283,7 +293,12 @@ const STEPS = {
 
   players({ a, actions }) {
     const v = E.verbObj(a);
+    const def = 'solo';
+    const pending = !a.band;
+    const setBand = (r, id) => { r.bandGuess = false; if (r.band !== id) { r.band = id; r.showAll = false; r.phases = null; } };
     return {
+      ready: true,
+      commit: pending ? () => actions.routeChange((r) => setBand(r, def), { advance: true }) : null,
       title: 'How many players take part at once?',
       help: `This trims the setups and questions that follow.${v ? ` You picked: ${v.label}.` : ''}${a.bandGuess ? ' The one ticked is a guess from your description: change it if it is wrong.' : ''}`,
       nodes: [
@@ -297,19 +312,9 @@ const STEPS = {
               label: b.label,
               note: `${b.sub} ${n === null ? '' : `${n} ${n === 1 ? 'setup fits' : 'setups fit'} for this activity${n < 3 ? ' (few)' : ''}.`}`.trim(),
               icon: routeIcon('b', b.id),
-              checked: a.band === b.id,
-              onPick: (_c, go) =>
-                actions.routeChange(
-                  (r) => {
-                    r.bandGuess = false;
-                    if (r.band !== b.id) {
-                      r.band = b.id;
-                      r.showAll = false;
-                      r.phases = null;
-                    }
-                  },
-                  { advance: go }
-                )
+              checked: (a.band || def) === b.id,
+              tags: (pending && b.id === def) || (a.bandGuess && a.band === b.id) ? ['Suggested'] : [],
+              onPick: () => actions.routeChange((r) => setBand(r, b.id))
             };
           })
         })
@@ -327,6 +332,7 @@ const STEPS = {
     const esrb = h('p', { class: 'g-rating-esrb' });
     const line = h('p', { class: 'g-rating-line' });
     const lostText = h('p', { class: 'g-rating-lost-text' });
+    const sug = h('span', { class: 'g-option-marker', style: 'margin-left:8px' }, 'Suggested');
     const lostBar = h('span', { class: 'g-rating-lost-fill' });
     const cells = Object.fromEntries(CATEGORIES.map(([k]) => [k, h('td')]));
     const save = (i) => { const id = RATINGS[i].id; if (id !== a.age) actions.routeChange((r) => (r.age = id)); };
@@ -346,6 +352,7 @@ const STEPS = {
       lostText.textContent = r.lost ? `About ${r.lost}% of players are too young for it (best guess).` : 'Nobody is too young for it.';
       lostBar.style.width = `${r.lost}%`;
       for (const [k] of CATEGORIES) cells[k].textContent = r.rules[k];
+      sug.hidden = r.id !== RATING_GUESS;
       slider.setAttribute('aria-valuetext', `${r.pegi}, about ESRB ${r.esrb}`);
       ticks.forEach((t, n) => t.classList.toggle('is-on', n === i));
     }
@@ -353,13 +360,14 @@ const STEPS = {
       h('button', { type: 'button', tabindex: '-1', class: 'g-rating-tick', on: { click: () => { slider.value = String(i); show(i); save(i); } } }, String(r.age)));
     show(start);
     return {
+      ready: true,
       title: 'What age rating is it aiming for?',
       help: 'Drag to the rating you want. It sets how far later pages can go with scares, fighting and flashing lights, and how many players are old enough to play.',
       nodes: [
         h('div', { class: 'g-rating' },
           h('div', { class: 'g-rating-top' },
             h('div', { class: 'g-rating-badges', 'aria-hidden': 'true' }, box, tag),
-            h('div', { class: 'g-rating-text' }, esrb, line,
+            h('div', { class: 'g-rating-text' }, h('div', {}, esrb, sug), line,
               h('div', { class: 'g-rating-lost' }, h('span', { class: 'g-rating-lost-track', 'aria-hidden': 'true' }, lostBar), lostText))),
           h('div', { class: 'g-rating-scale' }, slider, h('div', { class: 'g-rating-ticks', 'aria-hidden': 'true' }, ...ticks)),
           h('table', { class: 'g-rating-rules' },
@@ -375,6 +383,9 @@ const STEPS = {
   pack({ a, actions, arch }) {
     const { top, rest } = packChoices(arch, a);
     const chosen = (a.v2 || {}).pack;
+    const def = top[0] ? top[0].id : 'none';
+    const pending = !chosen;
+    const shown = chosen || def;
     const option = (p, tags = []) => ({
       value: p.id,
       label: p.name,
@@ -382,28 +393,29 @@ const STEPS = {
       icon: packIcon(p.id),
       like: (PACK_SETUPS[p.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', '),
       tags,
-      checked: chosen === p.id,
-      onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, p.id); }, { advance: go })
+      checked: shown === p.id,
+      onPick: () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, p.id); })
     });
     const showRest = Boolean(a.showPacks) || (chosen && chosen !== 'none' && !top.some((p) => p.id === chosen));
     const restTags = (p) => (fromWords && p.id === chosen ? ['Suggested'] : []);
     const fromWords = isGuessed(a, 'pack') && chosen && chosen !== 'none';
     const nodes = [
-      cards({ name: 'Closest kinds of game', advance: true, options: top.map((p, i) => option(p, fromWords && p.id === chosen ? ['Suggested'] : i === 0 && !fromWords ? ['Closest'] : [])) })
+      cards({ name: 'Closest kinds of game', options: top.map((p, i) => option(p, fromWords ? (p.id === chosen ? ['Suggested'] : []) : i === 0 ? ['Suggested'] : [])) })
     ];
     if (showRest) {
-      nodes.push(sectionHeading('Every other kind', { small: true }), cards({ name: 'Other kinds of game', dense: true, advance: true, options: rest.map((p) => option(p, restTags(p))) }));
+      nodes.push(sectionHeading('Every other kind', { small: true }), cards({ name: 'Other kinds of game', dense: true, options: rest.map((p) => option(p, restTags(p))) }));
     } else {
       nodes.push(h('p', { class: 'g-meta-line' }, link('Show every kind of game', () => actions.routeChange((r) => (r.showPacks = true)))));
     }
     nodes.push(
       cards({
         name: 'None of these',
-        advance: true,
-        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: chosen === 'none', onPick: (_c, go) => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }, { advance: go }) }]
+        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: shown === 'none', tags: def === 'none' && !fromWords ? ['Suggested'] : [], onPick: () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, 'none'); }) }]
       })
     );
     return {
+      ready: true,
+      commit: pending ? () => actions.routeChange((r) => { unguess(r, 'pack'); choosePack(r, def); }, { advance: true }) : null,
       title: 'Which kind of game is it closest to?',
       help: top.length ? 'These fit your answers best. The kind you pick adds its own few questions and its usual starting numbers.' : 'Pick the closest, or a mix.',
       nodes
@@ -459,21 +471,25 @@ const STEPS = {
 
   structure({ a, actions }) {
     const t = E.typeObj(a);
+    const opts = E.structureOptions(a);
+    const def = (opts.find((x) => x.id === t.st) || opts[0] || {}).id;
+    const pending = !a.structure && Boolean(def);
     return {
+      ready: true,
+      commit: pending ? () => actions.routeChange((r) => (r.structure = def), { advance: true }) : null,
       title: 'How is it structured?',
       help: 'Pick the one that is closest.',
       nodes: [
         cards({
           name: 'How it is structured',
-          advance: true,
-          options: E.structureOptions(a).map((s) => ({
+          options: opts.map((s) => ({
             value: s.id,
             label: s.label,
             note: `${s.line[0].toUpperCase()}${s.line.slice(1)}.`,
-            tags: t.st === s.id ? ['Suggested'] : [],
+            tags: s.id === def ? ['Suggested'] : [],
             icon: routeIcon('s', s.id),
-            checked: a.structure === s.id,
-            onPick: (_c, go) => actions.routeChange((r) => (r.structure = s.id), { advance: go })
+            checked: (a.structure || def) === s.id,
+            onPick: () => actions.routeChange((r) => (r.structure = s.id))
           }))
         })
       ]
@@ -525,6 +541,17 @@ const STEPS = {
     const t = E.typeObj(a);
     const modes = E.allowedModes(a);
     const nodes = [];
+    const defMode = modes.includes(t.mode) ? t.mode : modes[0];
+    const shownMode = a.mode || defMode;
+    /* Next keeps the suggested way of playing together and fills in any team or lobby size the page still needs. */
+    const commitWho = () => actions.routeChange((r) => {
+      if (!r.mode) r.mode = defMode;
+      const tc = E.teamChoices(r);
+      if (r.mode === 'teams') {
+        if (E.effBand(r) === 'big') { if (!r.teamSize) r.teamSize = tc.squads[0]; }
+        else { if (!r.numTeams) r.numTeams = tc.nums[0]; if (!r.teamSize) r.teamSize = tc.sFor(+r.numTeams)[0]; }
+      } else if (r.mode !== 'solo' && E.effBand(r) === 'any' && !r.size) r.size = D.SIZES[0][0];
+    }, { advance: true });
     if (modes.length > 1) {
       nodes.push(sectionHeading('Who plays with or against whom?', { small: true }));
       nodes.push(
@@ -535,9 +562,9 @@ const STEPS = {
             return {
               value: id,
               label: m.label,
-              tags: t.mode === id ? ['Suggested'] : [],
+              tags: id === defMode ? ['Suggested'] : [],
               icon: routeIcon('m', id),
-              checked: a.mode === id,
+              checked: shownMode === id,
               onPick: () => actions.routeChange((r) => (r.mode = id))
             };
           })
@@ -553,7 +580,7 @@ const STEPS = {
         h('span', { class: 'g-route-select-label' }, label),
         h('select', { on: { change: (event) => on(event.target.value) } }, ...opts.map(([v, l]) => h('option', { value: v, ...(v === value ? { selected: true } : {}) }, l)))
       );
-    if (a.mode === 'teams') {
+    if (shownMode === 'teams') {
       const tc = E.teamChoices(a);
       if (eb === 'big') {
         nodes.push(select('Squad size', a.teamSize, tc.squads.map((x) => [x, x === '1' ? 'Solos' : x === '2' ? 'Duos' : x === '3' ? 'Trios' : 'Squads of 4']), (v) => actions.routeChange((r) => (r.teamSize = v))));
@@ -563,31 +590,35 @@ const STEPS = {
             'div',
             { class: 'g-route-selects' },
             select('How many teams?', a.numTeams, tc.nums.map((x) => [x, `${x} teams`]), (v) => actions.routeChange((r) => (r.numTeams = v))),
-            select('Players per team', a.teamSize, tc.sFor(+a.numTeams).map((x) => [x, x]), (v) => actions.routeChange((r) => (r.teamSize = v)))
+            select('Players per team', a.teamSize, tc.sFor(+(a.numTeams || tc.nums[0])).map((x) => [x, x]), (v) => actions.routeChange((r) => (r.teamSize = v)))
           ),
-          note(`That makes ${E.teamsText(a)}, ${a.numTeams * a.teamSize} players. Only shapes that fit the player count are listed.`)
+          a.numTeams && a.teamSize ? note(`That makes ${E.teamsText(a)}, ${a.numTeams * a.teamSize} players. Only shapes that fit the player count are listed.`) : null
         );
       }
-    } else if (a.mode !== 'solo' && eb === 'any') {
+    } else if (shownMode !== 'solo' && eb === 'any') {
       nodes.push(select('How many players in a game?', a.size, D.SIZES.map((s) => [s[0], s[1]]), (v) => actions.routeChange((r) => (r.size = v))));
     }
-    return { title: 'How do players play together?', help: `Who is on whose side. Only the ways that fit ${E.bandObj(a).short.toLowerCase()} and this setup are offered.`, nodes };
+    return { ready: true, commit: E.stepComplete(a, 'who') ? null : commitWho, title: 'How do players play together?', help: `Who is on whose side. Only the ways that fit ${E.bandObj(a).short.toLowerCase()} and this setup are offered.`, nodes };
   },
 
   phases({ a, actions }) {
+    const def = D.PHASES[0][0];
+    const pending = !a.phases;
     return {
+      ready: true,
+      commit: pending ? () => actions.routeChange((r) => (r.phases = def), { advance: true }) : null,
       title: 'How does a big match play out?',
       help: 'With 17 or more players the match needs a shape. Pick the closest.',
       nodes: [
         cards({
           name: 'Big match flow',
-          advance: true,
           options: D.PHASES.map(([id, label]) => ({
             value: id,
             label,
             icon: routeIcon('h', id),
-            checked: a.phases === id,
-            onPick: (_c, go) => actions.routeChange((r) => (r.phases = id), { advance: go })
+            tags: id === def ? ['Suggested'] : [],
+            checked: (a.phases || def) === id,
+            onPick: () => actions.routeChange((r) => (r.phases = id))
           }))
         })
       ]
@@ -596,12 +627,16 @@ const STEPS = {
 
   session({ a, actions }) {
     const nodes = [];
+    const defVisit = D.VISITS[1][0];
+    const defRound = (E.roundLenOptions(a)[0] || [])[0];
+    const needVisit = E.sessionNeeded(a) && !a.visit;
+    const needRound = E.usesRoundLen(a) && !a.roundLen && defRound;
     if (!E.whoNeeded(a)) nodes.push(note(E.whoNote(a)));
     if (E.sessionNeeded(a)) {
       nodes.push(
         cards({
           name: 'Session length',
-          options: D.VISITS.map(([id, label]) => ({ value: id, label, icon: routeIcon('d', id), checked: a.visit === id, onPick: () => actions.routeChange((r) => (r.visit = id)) }))
+          options: D.VISITS.map(([id, label]) => ({ value: id, label, icon: routeIcon('d', id), tags: id === defVisit ? ['Suggested'] : [], checked: (a.visit || defVisit) === id, onPick: () => actions.routeChange((r) => (r.visit = id)) }))
         })
       );
     }
@@ -610,18 +645,24 @@ const STEPS = {
       nodes.push(
         cards({
           name: 'Match length',
-          options: E.roundLenOptions(a).map(([id, label]) => ({ value: id, label, icon: routeIcon('r', id), checked: a.roundLen === id, onPick: () => actions.routeChange((r) => (r.roundLen = id)) }))
+          options: E.roundLenOptions(a).map(([id, label], i) => ({ value: id, label, icon: routeIcon('r', id), tags: id === defRound ? ['Suggested'] : [], checked: (a.roundLen || defRound) === id, onPick: () => actions.routeChange((r) => (r.roundLen = id)) }))
         }),
         note('Only lengths that fit inside a visit are shown.')
       );
     }
+    const sessionGate = { ready: true, commit: needVisit || needRound ? () => actions.routeChange((r) => { if (E.sessionNeeded(r) && !r.visit) r.visit = defVisit; if (E.usesRoundLen(r) && !r.roundLen) r.roundLen = (E.roundLenOptions(r)[0] || [])[0] || null; }, { advance: true }) : null };
     return E.sessionNeeded(a)
-      ? { title: 'How long is a play session?', help: 'How long a player usually stays in one visit.', nodes }
-      : { title: a.structure === 'matches' ? 'How long is one match?' : 'How long is one mission?', help: 'The play session length is already fixed by this setup.', nodes };
+      ? { ...sessionGate, title: 'How long is a play session?', help: 'How long a player usually stays in one visit.', nodes }
+      : { ...sessionGate, title: a.structure === 'matches' ? 'How long is one match?' : 'How long is one mission?', help: 'The play session length is already fixed by this setup.', nodes };
   },
 
   rules({ a, actions, state }) {
     const nodes = [];
+    /* The suggestion for a rules question nobody has answered yet is its first option (the most common one is listed first). Next saves them. */
+    const askable = (q) => q.auto === undefined && !q.text && !q.optional && q.options && q.options.length;
+    const unanswered = (q) => (q.multi ? !(a.q[q.id] || []).length : a.q[q.id] === undefined);
+    const defOf = (q) => q.options[0].value;
+    const open = E.questions(a).filter((q) => askable(q) && unanswered(q));
     for (const q of E.questions(a)) {
       /* An answer already settled by earlier choices needs no choice, so it is not shown (it still goes in the document). */
       if (q.auto !== undefined) continue;
@@ -636,7 +677,8 @@ const STEPS = {
         input.addEventListener('input', () => actions.routeQuiet((r) => (r.q[q.id] = input.value)));
         block.push(input);
       } else {
-        const cur = q.multi ? a.q[q.id] || [] : [a.q[q.id]];
+        const def = askable(q) ? defOf(q) : null;
+        const cur = q.multi ? (unanswered(q) && def !== null ? [def] : a.q[q.id] || []) : [a.q[q.id] === undefined && def !== null ? def : a.q[q.id]];
         block.push(
           cards({
             name: q.prompt,
@@ -648,10 +690,11 @@ const STEPS = {
               like: o.like,
               icon: ruleIcon(q, o, a),
               checked: cur.includes(o.value),
+              tags: def !== null && o.value === def ? ['Suggested'] : [],
               onPick: (on) =>
                 actions.routeChange((r) => {
                   if (q.multi) {
-                    const set = new Set(r.q[q.id] || []);
+                    const set = new Set(cur);
                     if (on) set.add(o.value);
                     else set.delete(o.value);
                     r.q[q.id] = [...set];
@@ -665,6 +708,8 @@ const STEPS = {
       nodes.push(h('div', { class: 'g-route-question' }, ...block));
     }
     return {
+      ready: true,
+      commit: open.length ? () => actions.routeChange((r) => { for (const q of open) if (q.multi ? !(r.q[q.id] || []).length : r.q[q.id] === undefined) r.q[q.id] = q.multi ? [defOf(q)] : defOf(q); }, { advance: true }) : null,
       title: 'Rules and winning',
       help: 'The last questions: how it is arranged, what players earn, how rounds and winning work, and how scary or violent it gets. Anything your earlier answers already settled is shown as answered.',
       nodes
@@ -681,19 +726,22 @@ function packSetups({ a, actions, arch }) {
   const packId = a.v2.pack;
   const pack = packId !== 'none' ? arch.qdata.packs.find((p) => p.id === packId) : null;
   const b = E.bandObj(a);
-  const option = (s, i) => ({
+  const first = list.find((s) => !b || E.typeBandOk(s.t, a.band)) || list[0];
+  const def = first ? first.t.id : null;
+  const pending = !a.type && Boolean(def);
+  const option = (s) => ({
     value: s.t.id,
     label: s.t.label,
     note: s.t.setup,
     like: s.t.like,
-    tags: [...(!all && i === 0 ? ['Closest'] : []), ...(b && !E.typeBandOk(s.t, a.band) ? ['Does not fit'] : [])],
+    tags: [...(s.t.id === def ? ['Suggested'] : []), ...(b && !E.typeBandOk(s.t, a.band) ? ['Does not fit'] : [])],
     icon: gameTypeIcon(s.t.maps[0]),
-    checked: a.type === s.t.id,
-    onPick: (_c, go) => actions.routeChange((r) => chooseSetup(r, s.t.id), { advance: go })
+    checked: (a.type || def) === s.t.id,
+    onPick: () => actions.routeChange((r) => chooseSetup(r, s.t.id))
   });
   const nodes = [];
   if (!all) {
-    nodes.push(cards({ name: 'Closest setups', dense: true, advance: true, options: list.map(option) }));
+    nodes.push(cards({ name: 'Closest setups', dense: true, options: list.map(option) }));
     nodes.push(h('p', { class: 'g-meta-line' }, link('Show every setup instead', () => actions.routeChange((r) => (r.showAll = true)))));
   } else {
     if (pack && !fitCount) nodes.push(note(ownCount ? `None of the setups for ${pack.name.toLowerCase()} fit ${b ? b.short.toLowerCase() : 'this player count'}, so every setup is shown.` : 'Every setup is shown.'));
@@ -701,10 +749,12 @@ function packSetups({ a, actions, arch }) {
     for (const verb of D.VERBS) {
       const group = list.filter((s) => s.verb === verb.id);
       if (!group.length) continue;
-      nodes.push(h('h2', { class: 'g-section is-small' }, verb.label), cards({ name: `Setups ${verb.label}`, dense: true, advance: true, options: group.map(option) }));
+      nodes.push(h('h2', { class: 'g-section is-small' }, verb.label), cards({ name: `Setups ${verb.label}`, dense: true, options: group.map(option) }));
     }
   }
   return {
+    ready: true,
+    commit: pending ? () => actions.routeChange((r) => chooseSetup(r, def), { advance: true }) : null,
     title: 'Which Fortnite setup fits closest?',
     help: `${pack ? `${pack.name}, ` : ''}${b ? b.short.toLowerCase() : ''}. This picks the island type the build starts from: the devices, the rules page and the document follow it.`,
     nodes
@@ -729,13 +779,16 @@ function verbSetups({ a, actions }) {
   } else bar.push(`${total} setups shown, including ones that do not fit ${b.short.toLowerCase()}. `, link('Only show the ones that fit', () => actions.routeChange((r) => (r.showAll = false))));
   const list = E.typeOptions(a).filter((t) => !t.basics);
   const noneFit = fit === 0;
+  const firstT = list.find((t) => noneFit || E.typeBandOk(t, a.band)) || list[0];
+  const def = firstT ? firstT.id : null;
+  const pending = !a.type && Boolean(def);
   const nodes = [h('p', { class: 'g-meta-line' }, ...bar)];
   let group = null;
   let bucket = [];
   const flush = () => {
     if (!bucket.length) return;
     if (group) nodes.push(h('h2', { class: 'g-section is-small' }, group));
-    nodes.push(cards({ name: `Setups${group ? ` ${group}` : ''}`, dense: true, advance: true, options: bucket }));
+    nodes.push(cards({ name: `Setups${group ? ` ${group}` : ''}`, dense: true, options: bucket }));
     bucket = [];
   };
   for (const t of list) {
@@ -749,14 +802,16 @@ function verbSetups({ a, actions }) {
       label: t.label,
       note: t.setup,
       like: t.like,
-      tags: [...(t.n ? ['New'] : []), ...(fits ? [] : ['Does not fit'])],
+      tags: [...(t.id === def ? ['Suggested'] : []), ...(t.n ? ['New'] : []), ...(fits ? [] : ['Does not fit'])],
       icon: gameTypeIcon(t.maps[0]),
-      checked: a.type === t.id,
-      onPick: (_c, go) => actions.routeChange((r) => E.selectType(r, r.verb, t.id), { advance: go })
+      checked: (a.type || def) === t.id,
+      onPick: () => actions.routeChange((r) => E.selectType(r, r.verb, t.id))
     });
   }
   flush();
   return {
+    ready: true,
+    commit: pending ? () => actions.routeChange((r) => E.selectType(r, r.verb, def), { advance: true }) : null,
     title: 'Which fits closest?',
     help: `You picked: ${v.label}, ${b.short.toLowerCase()}, ${ageText}. Pick the nearest setup.`,
     nodes
