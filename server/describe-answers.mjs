@@ -38,11 +38,11 @@ export function buildAnswersPrompt(text, qdata) {
   const lines = [
     'You read a short description of a video game written by its creator, and answer design questions about it.',
     'For each question below that the description answers, or that is plainly true of a game it names (for example "like Slay the Spire" means the rules of Slay the Spire), give the answer id that fits best.',
-    'Leave a question out when the words do not tell you. Do not guess wildly. Use only the ids listed.',
+    'Leave a question out when the words do not tell you. Do not answer from what is typical of that kind of game: only from what the creator wrote, or the rules of a game they name. Use only the ids listed.',
     'For a question marked (several), give a list of ids; otherwise one id.',
     'Also pick "pack", the closest kind of game, from the pack list, or leave it out.',
-    'Also add "why": an object giving, for each question you answered, a reason of at most 8 words (for example "Zelda-like: health hearts").',
-    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","why":{"session":"deck runs end when you lose"}}. No prose.',
+    'Also add "quote": an object giving, for each question you answered, the exact words (at most 8) copied from the description that tell you the answer, for example "like Slay the Spire". The quote must itself say the answer, not just mention something related to it, and one quote may back at most two questions. A question you cannot quote words for must be left out.',
+    'Reply with one JSON object only, like {"session":"run","activity":["cards","fight"],"pack":"card-game","quote":{"session":"a run ends when you lose","activity":"deck of cards"}}. No prose.',
     '',
     'Description:',
     text,
@@ -57,12 +57,19 @@ export function buildAnswersPrompt(text, qdata) {
 }
 
 /** Keep only real answers to real questions, and a real pack. */
-export function acceptAnswers(reply, qdata) {
-  const out = { answers: {}, pack: null, why: {} };
+/** Words as they are compared: lower case, letters and digits only, single spaces. */
+const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+/**
+ * Keep only real answers to real questions, and a real pack. `sure` lists the answers whose quoted words really are in the
+ * description (the creator's own words back them); the rest are only the AI's best guess, and the guide asks about them.
+ */
+export function acceptAnswers(reply, qdata, text = '') {
+  const out = { answers: {}, pack: null, why: {}, sure: [] };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const byId = new Map(askable(qdata).map((q) => [q.id, q]));
   for (const [key, value] of Object.entries(reply)) {
-    if (key === 'why') continue;
+    if (key === 'why' || key === 'quote') continue;
     if (key === 'pack') {
       if ((qdata.packs || []).some((p) => p.id === value)) out.pack = value;
       continue;
@@ -76,8 +83,23 @@ export function acceptAnswers(reply, qdata) {
     if (q.multi) out.answers[key] = q.max ? picked.slice(0, q.max) : picked;
     else out.answers[key] = picked[0];
   }
-  if (reply.why && typeof reply.why === 'object' && !Array.isArray(reply.why)) {
-    for (const [k, w] of Object.entries(reply.why)) if (k in out.answers && typeof w === 'string' && w.trim()) out.why[k] = cleanStr(w, 80);
+  const hay = plain(text);
+  const quotes = reply.quote && typeof reply.quote === 'object' && !Array.isArray(reply.quote) ? reply.quote : reply.why && typeof reply.why === 'object' && !Array.isArray(reply.why) ? reply.why : {};
+  const backed = new Map();
+  for (const [k, w] of Object.entries(quotes)) {
+    if (!(k in out.answers) || typeof w !== 'string') continue;
+    const words = plain(w);
+    if (words.trim().length < 3 || !hay || !hay.includes(words)) continue;
+    backed.set(k, { w, words });
+  }
+  /* A phrase that only points at a topic ("haunted house") is cited for everything; it settles none of it. One quote backs at
+   * most two answers. */
+  const uses = new Map();
+  for (const { words } of backed.values()) uses.set(words, (uses.get(words) || 0) + 1);
+  for (const [k, { w, words }] of backed) {
+    if (uses.get(words) > 2) continue;
+    out.sure.push(k);
+    out.why[k] = `You wrote "${cleanStr(w, 60)}"`;
   }
   return out;
 }
@@ -92,7 +114,7 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     const q = qdata || loadQuestions();
     try {
       const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 900, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
-      const got = acceptAnswers(parseJsonReply(reply), q);
+      const got = acceptAnswers(parseJsonReply(reply), q, text);
       return { ok: true, ...got, guessed: Boolean(got.pack || Object.keys(got.answers).length), model: cfg.model };
     } catch (e) {
       console.error('[describe-answers] AI call failed:', e && e.message ? e.message : e);

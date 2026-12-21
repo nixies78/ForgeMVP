@@ -148,26 +148,88 @@ export function askedQuestions(arch, a, { depth = null, light = false } = {}) {
 }
 
 /**
- * The route's steps in order. Before the pack: the description, the player count, the age rating, then the basics and the
- * shape. Then the pack and the closest Fortnite setup; once there is a setup, the pack's and the systems' questions, the
- * route's own pages that still have something to ask (teams, a big match's flow, the setup's rules), and the feel questions.
+ * Questions always asked on their own page, even when the description backs an answer (2026-12-21, the review screen): a wrong
+ * guess costs most here. (The player count, the age rating and the kind of game are their own steps and always asked too.)
  */
-export function guideSteps(arch, a, { depth = null, light = false } = {}) {
+export const MUST_ASK = new Set(['win', 'failure', 'business']);
+
+/** The most questions on one page of the unsure ones. */
+export const BATCH_SIZE = 6;
+
+export const batchStep = (firstKey) => `b.${firstKey}`;
+export const isBatch = (step) => typeof step === 'string' && step.startsWith('b.');
+
+/**
+ * The questions the review screen shows as ticked tiles: those the creator's own words back (the AI quoted them, a game was
+ * named, or a plain keyword said so), within the depth, never a must-ask and never a kind-of-game question.
+ */
+export function reviewTiles(arch, a, opts = {}) {
+  const v = a && a.v2;
+  if (!v || !v.sure || !v.answers) return [];
+  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !String(q.key).includes('.') && !MUST_ASK.has(q.key) && v.sure[q.key] && v.answers[q.key] !== undefined);
+}
+
+/** Does this game get the review screen: it has a description and something in it backs an answer. */
+export const hasReview = (arch, a, opts = {}) => Boolean(a && a.desc && (a.v2 && a.v2.review || reviewTiles(arch, a, opts).length));
+
+/**
+ * The steps and, after the review, the pages that hold several questions: { steps, batches: Map(step -> keys) }. Before the
+ * review is done every question is its own step (as before). After it, the questions the creator confirmed there are gone, the
+ * must-asks stay single, and the rest go up to BATCH_SIZE to a page.
+ */
+export function guidePlan(arch, a, { depth = null, light = false } = {}) {
   const qs = askedQuestions(arch, a, { depth, light });
-  const steps = ['describe', 'players'];
+  const rv = a.v2 && a.v2.review;
+  const done = Boolean(rv && rv.done);
+  const skip = done && rv.skip ? rv.skip : {};
+  const batches = new Map();
+  const group = (list) => {
+    const out = [];
+    let chunk = [];
+    const flush = () => {
+      if (chunk.length === 1) out.push(stepFor(chunk[0].key));
+      else if (chunk.length) {
+        const id = batchStep(chunk[0].key);
+        batches.set(id, chunk.map((q) => q.key));
+        out.push(id);
+      }
+      chunk = [];
+    };
+    for (const q of list) {
+      if (skip[q.key]) continue;
+      if (!done || MUST_ASK.has(q.key)) { flush(); out.push(stepFor(q.key)); continue; }
+      chunk.push(q);
+      if (chunk.length >= BATCH_SIZE) flush();
+    }
+    flush();
+    return out;
+  };
+  const steps = ['describe'];
+  if (hasReview(arch, a, { depth, light })) steps.push('review');
+  steps.push('players');
   if (!light) steps.push('age');
-  for (const q of qs) if (q.stage === 'core' || q.stage === 'shape') steps.push(stepFor(q.key));
+  steps.push(...group(qs.filter((q) => q.stage === 'core' || q.stage === 'shape')));
   steps.push('pack');
-  if (!a.v2 || !a.v2.pack) return steps;
+  if (!a.v2 || !a.v2.pack) return { steps, batches };
   steps.push('type');
-  if (!E.typeObj(a)) return steps;
-  for (const q of qs) if (q.stage === 'pack' || q.stage === 'systems') steps.push(stepFor(q.key));
+  if (!E.typeObj(a)) return { steps, batches };
+  steps.push(...group(qs.filter((q) => q.stage === 'pack' || q.stage === 'systems')));
   const own = E.stepsFor(a);
   if (own.includes('who') && whoStillAsks(a)) steps.push('who');
   if (own.includes('phases')) steps.push('phases');
   if (own.includes('rules')) steps.push('rules');
-  for (const q of qs) if (q.stage === 'feel') steps.push(stepFor(q.key));
-  return steps;
+  steps.push(...group(qs.filter((q) => q.stage === 'feel')));
+  return { steps, batches };
+}
+
+/**
+ * The route's steps in order. Before the pack: the description, the review of what the words back, the player count, the age
+ * rating, then the basics and the shape. Then the pack and the closest Fortnite setup; once there is a setup, the pack's and
+ * the systems' questions, the route's own pages that still have something to ask (teams, a big match's flow, the setup's
+ * rules), and the feel questions.
+ */
+export function guideSteps(arch, a, opts = {}) {
+  return guidePlan(arch, a, opts).steps;
 }
 
 /** "How do players play together?" is still a page when the sides answer did not settle it, or teams need a size. */
@@ -178,6 +240,11 @@ function whoStillAsks(a) {
 
 /** Is one step answered? */
 export function stepDone(arch, a, step) {
+  if (step === 'review') return Boolean(a.v2 && a.v2.review && a.v2.review.done);
+  if (isBatch(step)) {
+    const keys = (guidePlan(arch, a, {}).batches.get(step)) || [];
+    return keys.every((k) => stepDone(arch, a, stepFor(k)));
+  }
   const key = keyOf(step);
   if (key) {
     const got = (a.v2 && a.v2.answers || {})[key];
@@ -195,6 +262,8 @@ export function stepTitle(arch, a, step) {
     if (q) return q.trail || q.prompt.replace(/\?.*$/, '').split(/[,:]/)[0];
   }
   if (step === 'pack') return 'Kind of game';
+  if (step === 'review') return 'Your game';
+  if (isBatch(step)) return 'A few more';
   return E.STEP_TITLE[step] || 'How it plays';
 }
 
@@ -471,8 +540,10 @@ const BAND_FOR_PLAYERS = { solo: 'solo', couch: 'small', 'online-small': 'lobby'
  * so its page says it came from the description. A guessed answer is a real answer: the page shows it picked, and Next goes on.
  * `players` sets the player count when it is not chosen yet; a pack is taken only when none is picked. Returns the keys taken.
  */
-export function applyGuesses(arch, a, { answers = {}, pack = null, why = {} } = {}) {
+export function applyGuesses(arch, a, { answers = {}, pack = null, why = {}, sure = [], keepSure = false } = {}) {
   const v = v2Of(a);
+  v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
+  const sureSet = new Set(Array.isArray(sure) ? sure : Object.keys(sure || {}));
   v.guessed = v.guessed && typeof v.guessed === 'object' ? v.guessed : {};
   const taken = [];
   const all = new Map(allQuestions(arch.qdata, null).map((q) => [q.key, q]));
@@ -489,11 +560,15 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, why = {} } = 
     const q = all.get(key);
     if (!q || GUIDE_SKIP.has(key)) continue;
     if (v.answers[key] !== undefined && !v.guessed[key]) continue;
+    /* An answer the creator's own words already backed (a quote) is not replaced by a named game's usual one. */
+    if (keepSure && v.guessed[key] && v.sure[key]) continue;
     const ids = new Set(q.answers.map((x) => x.id));
     const picked = (Array.isArray(value) ? value : [value]).filter((x) => ids.has(x));
     if (!picked.length) continue;
     v.answers[key] = q.multi ? (q.max ? picked.slice(0, q.max) : picked) : picked[0];
     v.guessed[key] = true;
+    if (sureSet.has(key)) v.sure[key] = true;
+    else delete v.sure[key];
     if (typeof why[key] === 'string' && why[key].trim()) { v.why = v.why || {}; v.why[key] = why[key].trim().slice(0, 120); }
     else if (v.why) delete v.why[key];
     if (v.suggested) delete v.suggested[key];
@@ -527,13 +602,17 @@ export function applySuggestions(arch, a, text = a && a.desc) {
     if (v.answers[key] !== undefined && !(v.guessed[key] && mine)) continue; // the creator's, or another guess's
     const s = suggestions[key];
     if (!s) {
-      if (mine) { delete v.answers[key]; delete v.guessed[key]; delete v.why[key]; delete v.suggested[key]; }
+      if (mine) { delete v.answers[key]; delete v.guessed[key]; delete v.why[key]; delete v.suggested[key]; if (v.sure) delete v.sure[key]; }
       continue;
     }
     v.answers[key] = s.ids.length === 1 && !q.multi ? s.ids[0] : s.ids;
     v.guessed[key] = true;
     v.why[key] = s.why;
     v.suggested[key] = true;
+    /* A plain keyword in the words is evidence; "games like this usually..." is not, so that one is asked. */
+    v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
+    if (s.source === 'keyword') v.sure[key] = true;
+    else delete v.sure[key];
     taken.push(key);
   }
   return taken;

@@ -121,11 +121,14 @@ test('new words replace the old suggestions, and an AI guess is not overwritten 
   assert.equal(whyOf(b, 'health'), 'one touch kills');
 });
 
-test('the AI call may return a short reason per answer, kept only for answers that were accepted', () => {
-  const out = acceptAnswers({ health: 'health', tasks: 'bogus', why: { health: 'Zelda-like: hearts', tasks: 'nope', zzz: 'x' } }, qdata);
-  assert.deepEqual(out.answers, { health: 'health' });
-  assert.deepEqual(out.why, { health: 'Zelda-like: hearts' });
-  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {} });
+test('an AI answer counts as sure only when the words it quotes are really in the description', () => {
+  const text = 'A Zelda-like with hearts and quests.';
+  const out = acceptAnswers({ health: 'health', tasks: 'yes', hazards: 'yes', quote: { health: 'Hearts', tasks: 'a fishing minigame', zzz: 'x' } }, qdata, text);
+  assert.deepEqual(out.answers.health, 'health');
+  assert.deepEqual(out.sure, ['health'], 'the quote that is in the text counts; the invented one does not; no quote, not sure');
+  assert.match(out.why.health, /Hearts/);
+  assert.equal(out.why.tasks, undefined);
+  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, why: {}, sure: [] });
 });
 
 test('the guide shows one Suggested marker and the reason, with no separate "use the suggested answer" link', async () => {

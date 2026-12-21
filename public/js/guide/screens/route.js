@@ -15,11 +15,11 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
-import { routeSteps, routeStepOf } from '../state.js';
+import { routeSteps, routeStepOf, routeBatch, routeReviewTiles, routeUnsure } from '../state.js';
 import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
-import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, PACK_SETUPS } from '../../route/v2-route.js';
+import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseSetup, keyOf, packChoices, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, isBatch, PACK_SETUPS } from '../../route/v2-route.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
 /** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
@@ -40,8 +40,9 @@ export function renderRoute(ctx) {
   const steps = routeSteps(data, state);
   const arch = archOf(data);
   const key = keyOf(step);
-  const draw = key && arch ? (ctx2) => askV2(ctx2, key) : STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
-  const body = draw({ a, actions, data, state, arch });
+  const batchKeys = arch && isBatch(step) ? routeBatch(data, state, step) : [];
+  const draw = key && arch ? (ctx2) => askV2(ctx2, key) : batchKeys.length ? (ctx2) => batchPage(ctx2, batchKeys) : STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
+  const body = draw({ a, actions, data, state, arch, ctx });
   const at = steps.indexOf(step);
   const last = at === steps.length - 1;
   const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
@@ -49,14 +50,14 @@ export function renderRoute(ctx) {
   /* One rule on every question (2026-12-21, Edward): a suggestion is already selected and Next is always on; a step that still
    * has only its suggestion saves it when Next is pressed (body.commit). */
   const ready = body.ready !== undefined ? body.ready : complete;
-  const needsButton = step !== 'describe';
+  const needsButton = step !== 'describe' && step !== 'review';
   const depth = depthOf(depthFor(state.design));
 
   return frag(
-    eyebrow(`Part 1 · How it plays · Question ${at + 1}${depth ? ` · ${depth.label} depth` : ''}`),
+    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : `Question ${at + 1}`}${depth ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
-    thinkingChip(ctx),
+    step === 'review' ? null : thinkingChip(ctx),
     ...body.nodes,
     buttonRow(
       [
@@ -85,9 +86,13 @@ export const THINKING_WORDS = ['Reading your idea', 'Planning', 'Combobulating',
 
 /** A spinner with changing words, shown while ctx.busy says an AI call is still working; it stops itself once the page is replaced. */
 function thinkingChip(ctx) {
-  if (!ctx.busy) return null;
+  return ctx.busy ? waitingChip(' your answers are filling in as they arrive') : null;
+}
+
+/** The spinner with changing words (also shown on the Describe page and the review screen while the AI reads the description). */
+function waitingChip(noteText = ' reading your description, a few seconds') {
   const word = h('span', { class: 'g-thinking-word' }, `${THINKING_WORDS[0]}...`);
-  const chip = h('p', { class: 'g-thinking', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'g-spinner', 'aria-hidden': 'true' }), word, h('span', { class: 'g-thinking-note' }, ' your suggestions are filling in as they arrive'));
+  const chip = h('p', { class: 'g-thinking', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'g-spinner', 'aria-hidden': 'true' }), word, h('span', { class: 'g-thinking-note' }, noteText));
   let i = 0;
   const timer = setInterval(() => {
     if (!chip.isConnected && i > 0) return clearInterval(timer);
@@ -226,10 +231,121 @@ function askV2({ a, actions, arch }, key) {
   ];
   const help = [pending && usual ? 'The highlighted answer is a suggestion: change it, or press Next to keep it.' : guessed ? (reason ? 'Suggested from your description: change it if it is wrong.' : 'Picked from your description: change it if it is wrong.') : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
   /* Next takes what is selected; when it is only the suggestion, it is saved as the answer first. */
-  return { title: q.prompt, help, nodes, ready: cur.length > 0, commit: pending && cur.length ? () => actions.routeChange((r) => set(r, q.multi ? [...cur] : cur[0]), { advance: true }) : null };
+  const save = pending && cur.length ? (r) => set(r, q.multi ? [...cur] : cur[0]) : null;
+  return { title: q.prompt, help, nodes, ready: cur.length > 0, save, commit: save ? () => actions.routeChange(save, { advance: true }) : null };
 }
 
 const EXCLUSIVE = new Set(['nothing', 'none']);
+
+/**
+ * Several of the questions the words did not settle on one page (2026-12-21, Edward: ask only what the AI was unsure of): each
+ * one as on its own page, the suggestion highlighted, and Next takes what is selected on all of them.
+ */
+function batchPage(ctx, keys) {
+  const parts = keys.map((k) => ({ k, part: askV2(ctx, k) }));
+  const { actions } = ctx;
+  const nodes = [];
+  parts.forEach(({ part }, i) => {
+    nodes.push(sectionHeading(part.title, { small: i > 0 }));
+    if (part.help) nodes.push(h('p', { class: 'g-meta-line' }, part.help));
+    nodes.push(...part.nodes);
+  });
+  return {
+    title: 'A few quick questions',
+    help: 'Our best guess is highlighted on each one. Change what is wrong, then press Next.',
+    nodes,
+    ready: true,
+    commit: () => actions.routeChange((r) => parts.forEach(({ part }) => part.save && part.save(r)), { advance: true })
+  };
+}
+
+/** Which review tile has its answers open for changing (not saved with the game). */
+let openTile = null;
+
+const shortQuestion = (q) => String(q.trail || q.prompt || q.key).replace(/\?.*$/, '').trim();
+
+/** The words of one answer or a list of them. */
+const answerWords = (q, value) => (Array.isArray(value) ? value : [value]).map((id) => (q.answers.find((o) => o.id === id) || {}).label || id).join(', ');
+
+/**
+ * "Here's your game" (2026-12-21, Edward): after Describe, every answer the creator's own words back as a ticked tile; Continue
+ * keeps the ticked ones and asks only the rest (the unticked tiles, and every question the words did not settle).
+ */
+function review({ a, actions, data, state, arch, ctx }) {
+  const v = v2Of(a);
+  const rv = (v.review = v.review && typeof v.review === 'object' ? v.review : { done: false, off: {}, skip: {} });
+  rv.off = rv.off || {};
+  const tiles = routeReviewTiles(data, state);
+  const unsure = routeUnsure(data, state);
+  const pack = v.pack && v.pack !== 'none' ? (arch.qdata.packs || []).find((p) => p.id === v.pack) : null;
+  const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
+  box.value = a.desc || '';
+  const status = h('span', { class: 'g-review-status' });
+  const update = button({ label: 'Update from my description', variant: 'quiet', onClick: async () => {
+    const words = cleanWords(box.value);
+    if (!words) return;
+    update.disabled = true;
+    box.disabled = true;
+    status.replaceChildren(waitingChip());
+    await actions.describeUse(words, { again: true });
+  } });
+  const tile = (q) => {
+    const value = v.answers[q.key];
+    const off = Boolean(rv.off[q.key]);
+    const open = openTile === q.key;
+    const quote = whyOf(a, q.key);
+    const id = `rv-${q.key}`;
+    const first = Array.isArray(value) ? value[0] : value;
+    const card = h(
+      'div',
+      { class: `g-review-tile${off ? ' is-off' : ''}${open ? ' is-open' : ''}` },
+      h('input', { type: 'checkbox', id, class: 'g-review-check', ...(off ? {} : { checked: true }), 'aria-label': `${shortQuestion(q)}: ${answerWords(q, value)}. Tick means this is right`, on: { change: () => actions.routeChange(() => { rv.off[q.key] = !rv.off[q.key]; }) } }),
+      h('label', { for: id, class: 'g-review-body' },
+        v2AnswerIcon(q.key, first) || null,
+        h('span', { class: 'g-review-text' }, h('b', {}, shortQuestion(q)), h('span', { class: 'g-review-answer' }, answerWords(q, value)), quote ? h('span', { class: 'g-review-why' }, quote) : null)),
+      h('button', { type: 'button', class: 'g-link-button g-review-change', 'aria-expanded': String(open), on: { click: () => actions.routeChange(() => { openTile = open ? null : q.key; }) } }, open ? 'Done' : 'Change')
+    );
+    if (!open) return card;
+    const cur = Array.isArray(value) ? value : [value];
+    return frag(card, h('div', { class: 'g-review-picker' }, ...q.answers.map((o) =>
+      h('button', {
+        type: 'button', class: `g-review-chip${cur.includes(o.id) ? ' is-on' : ''}`, 'aria-pressed': String(cur.includes(o.id)),
+        on: { click: () => actions.routeChange((r) => {
+          const vv = v2Of(r);
+          if (!q.multi) vv.answers[q.key] = o.id;
+          else {
+            const next = new Set(cur);
+            if (next.has(o.id)) next.delete(o.id); else { next.add(o.id); if (EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); } else for (const x of EXCLUSIVE) next.delete(x); }
+            vv.answers[q.key] = next.size ? [...next] : [cur[0]];
+          }
+          if (vv.guessed) delete vv.guessed[q.key];
+        }) }
+      }, o.label)
+    )));
+  };
+  const keep = () => actions.routeChange((r) => {
+    const vv = v2Of(r);
+    const state2 = (vv.review = vv.review || { done: false, off: {}, skip: {} });
+    state2.skip = {};
+    for (const q of tiles) if (!state2.off[q.key]) { state2.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
+    state2.done = true;
+    openTile = null;
+  }, { advance: true });
+  const ticked = tiles.filter((q) => !rv.off[q.key]).length;
+  const toAsk = unsure.length + (tiles.length - ticked);
+  return {
+    title: "Here's your game",
+    help: tiles.length ? 'This is what we understood from your words. Tick means it is right; untick or change anything that is wrong. We only ask about the rest.' : 'Nothing in your words settled a question for certain, so we will ask them one by one with our best guess ready.',
+    nodes: [
+      h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'What you told us (edit it, then update)'), box, h('div', { class: 'g-review-actions' }, update, status)),
+      pack ? h('div', { class: 'g-review-pack' }, h('span', { class: 'g-meta-line' }, 'Your game is most like'), h('b', {}, pack.name), h('span', { class: 'g-meta-line' }, `like ${(PACK_SETUPS[pack.id] || []).slice(0, 3).map((id) => (setupOf(id) || { t: {} }).t.label).filter(Boolean).join(', ')}. You will confirm it, with the age rating, how many play, and how a game ends and makes money, on the next pages.`)) : h('p', { class: 'g-meta-line' }, 'You will pick the kind of game, the age rating, how many play, and how a game ends and makes money, on the next pages.'),
+      tiles.length ? h('div', { class: 'g-review-tiles' }, ...tiles.map(tile)) : null,
+      h('p', { class: 'g-review-ask g-meta-line' }, toAsk ? `${toAsk} more question${toAsk === 1 ? '' : 's'} to ask, a few to a page, with our best guess highlighted.` : 'Nothing else to ask here.')
+    ],
+    ready: true,
+    footer: [button({ label: toAsk ? 'Looks right, ask the rest' : 'Looks right, continue', variant: 'primary', iconName: 'arrow', onClick: keep })]
+  };
+}
 
 /* ----------------------------------- the steps ----------------------------------- */
 
@@ -265,6 +381,8 @@ const STEPS = {
   /* Describe your game (2026-12-11, Edward; simplified 2026-12-21, Edward): a text box, optional. The words are used exactly as typed
    * (the "Tidy it up" step confused people and is gone). Next saves them as the game's description and asks the AI once for a best
    * guess at later questions (never over anything chosen). An empty box on Next, or Skip, moves on and costs nothing. */
+  review,
+
   describe({ a, actions }) {
     const box = h('textarea', { id: 'describe-text', class: 'g-textarea g-describe-box', rows: '6', maxlength: String(MAX_WORDS), placeholder: 'For example: you run a tiny pizza shop with friends, the oven keeps breaking, and customers get angrier every minute.', 'aria-describedby': 'describe-hint' });
     box.value = a.desc || '';
@@ -274,7 +392,7 @@ const STEPS = {
     async function next() {
       const words = cleanWords(box.value);
       for (const el of [nextBtn, skipBtn, box]) el.disabled = true;
-      if (words) status.textContent = 'Reading your description to help with the next questions...';
+      if (words) status.replaceChildren(waitingChip());
       await actions.describeUse(words, { skip: !words });
     }
     return {

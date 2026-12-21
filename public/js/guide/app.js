@@ -665,7 +665,9 @@ function createActions(ctx) {
         actions.routeNext();
         return;
       }
+      const keepY = typeof window !== 'undefined' ? window.scrollY : 0;
       renderScreen(ctx);
+      if (keepY && typeof window !== 'undefined') window.scrollTo(0, keepY); /* a page of several questions stays where it was */
       if (hadFocus) {
         const again = document.getElementById(hadFocus);
         if (again) again.focus({ preventScroll: true });
@@ -686,7 +688,7 @@ function createActions(ctx) {
      * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
      * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
      */
-    async describeUse(text, { skip = false } = {}) {
+    async describeUse(text, { skip = false, again = false } = {}) {
       const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
       const words = skip ? '' : cleanWords(text);
       a.descDone = true;
@@ -694,19 +696,22 @@ function createActions(ctx) {
         a.desc = words;
         state.design.desc = words;
         invalidateSignoff(ctx);
-        /* The design questions v2 (2026-12-14, Edward): the description also picks their answers, as guesses the creator
-         * sees ticked on each page. An AI call answers what the words say; a game it names from the 61 laid out by hand
-         * (Slay the Spire, Hades...) gives its own answers, which win.
-         * 2026-12-21 (Edward: "it takes a long time"): the guide no longer waits for the AI. What the words say outright (the
-         * rules layer, a named game, the look) is applied now and the creator moves on at once; the two AI calls run in the
-         * background and their guesses arrive on the page as they land (a question the creator already answered is never
-         * touched). Meanwhile a spinner with changing words shows something is happening (ctx.busy). */
+        /* The design questions v2 (2026-12-14, Edward): the description also picks their answers. The AI call answers what the
+         * words say, each with the words that back it; a game it names from the 61 laid out by hand (Slay the Spire, Hades...)
+         * gives its own answers, which win; plain keywords add more. Only an answer the creator's own words back counts as sure
+         * (route.v2.sure): the review screen shows those, and every other question is asked (2026-12-21, Edward).
+         * The wait happens here, on the Describe page, behind a spinner (not on the question pages): this call is awaited for
+         * up to 20 s. The chat call that reads the look (tone, style...) is not: it fills in behind. */
         const arch = archOf(data);
         const settle = () => {
           if (!arch) return;
           const live = routeAnswers(data, state) || a;
           const known = knownGame(arch, words);
-          if (known) applyGuesses(arch, live, known);
+          if (known) {
+            const name = String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
+            applyGuesses(arch, live, { ...known, why, sure: Object.keys(known.answers || {}), keepSure: true });
+          }
           /* What the AI and a named game left: the rules layer (route/suggest.js) fills the rest from the words, with a reason each. */
           applySuggestions(arch, live, words);
           RouteEngine.normalize(live);
@@ -722,36 +727,51 @@ function createActions(ctx) {
           const typing = el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
           if (state.screen === 'route' && !typing) renderScreen(ctx);
         };
-        const track = (promise, apply) => {
-          ctx.busy = (ctx.busy || 0) + 1;
-          promise.then((result) => { if (current() && result) apply(result); }).catch(() => {}).then(() => {
-            ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
-            if (current()) refresh();
-          });
-        };
         const late = (call, ms) => Promise.race([call, new Promise((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
+        const waits = [];
+        const waited = { done: false };
         if (arch) {
-          track(late(postJson('/api/describe-answers', { text: words }), 30000), (fromAi) => {
-            if (!fromAi.ok) return;
-            const live = routeAnswers(data, state) || a;
-            applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {} });
-            settle();
+          ctx.busy = (ctx.busy || 0) + 1;
+          const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
+            if (current() && fromAi && fromAi.ok) {
+              const live = routeAnswers(data, state) || a;
+              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, why: fromAi.why || {}, sure: fromAi.sure || [] });
+              settle();
+            }
+          }).catch(() => {}).then(() => {
+            ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
+            return true;
           });
+          waits.push(answered);
+          /* Past the wait the page moves on; the answers still land when they come (the review screen redraws). */
+          answered.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
         }
-        track(
-          late(postJson('/api/design-chat', {
-            messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
-            record: recordFromState(state)
-          }), 25000),
-          (result) => {
-            const toneBefore = state.design.tone;
-            applyDescribedGuesses(state.design, result.record, routeAnswers(data, state) || a);
-            /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
-             * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
-            if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
-            settle();
-          }
-        );
+        late(postJson('/api/design-chat', {
+          messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
+          record: recordFromState(state)
+        }), 25000).then((result) => {
+          if (!current() || !result || !result.record) return;
+          const toneBefore = state.design.tone;
+          applyDescribedGuesses(state.design, result.record, routeAnswers(data, state) || a);
+          /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
+           * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
+          if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
+          settle();
+          saveSession(sessionStore(), state);
+        });
+        await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 20000))]);
+        waited.done = true;
+        const live = routeAnswers(data, state) || a;
+        if (arch && live.v2) {
+          const v = live.v2;
+          if (!again || !v.review) v.review = { done: false, off: {}, skip: {} };
+          else v.review.done = false;
+        }
+      }
+      if (again) {
+        saveSession(sessionStore(), state);
+        renderScreen(ctx);
+        return;
       }
       actions.routeNext();
     },

@@ -21,7 +21,7 @@ import { ratingId } from '../age-rating.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
-import { archOf, guideSteps, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
+import { archOf, askedQuestions, guideSteps, guidePlan, reviewTiles, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
 
 export const SCREENS = [
   'home',
@@ -565,6 +565,31 @@ export function routeSteps(dataset, state) {
   const arch = archOf(dataset);
   if (arch) return guideSteps(arch, a, { depth: depthFor(state.design), light });
   return RE.stepsFor(a).filter((s) => s !== 'summary' && !(light && s === 'age'));
+}
+
+/** The question keys on a page that holds several (a "b.<key>" step), or [] for any other step. */
+export function routeBatch(dataset, state, step) {
+  const arch = archOf(dataset);
+  const a = routeAnswers(dataset, state);
+  if (!arch || !a) return [];
+  return guidePlan(arch, a, { depth: depthFor(state.design), light: isLight(state.design) }).batches.get(step) || [];
+}
+
+/** The questions the review screen shows as ticked tiles. */
+export function routeReviewTiles(dataset, state) {
+  const arch = archOf(dataset);
+  const a = routeAnswers(dataset, state);
+  return arch && a ? reviewTiles(arch, a, { depth: depthFor(state.design), light: isLight(state.design) }) : [];
+}
+
+/** The questions still to ask after the review: asked, not a tile, not a must-ask (those have their own pages). Counts only. */
+export function routeUnsure(dataset, state) {
+  const arch = archOf(dataset);
+  const a = routeAnswers(dataset, state);
+  if (!arch || !a) return [];
+  const opts = { depth: depthFor(state.design), light: isLight(state.design) };
+  const tiles = new Set(reviewTiles(arch, a, opts).map((q) => q.key));
+  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !tiles.has(q.key));
 }
 
 /** Is one route step answered? */
