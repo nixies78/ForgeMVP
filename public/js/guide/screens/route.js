@@ -250,53 +250,21 @@ const STEPS = {
     };
   },
 
-  /* Describe your game (2026-12-11, Edward): a text box, optional. One small AI call tidies the words (the page shows the result,
-   * editable); with no AI the words stay as typed. Using them saves them as the game's description and asks the AI once for a
-   * best guess at later questions (never over anything chosen). Skipping is one click and costs nothing. */
+  /* Describe your game (2026-12-11, Edward; simplified 2026-12-21, Edward): a text box, optional. The words are used exactly as typed
+   * (the "Tidy it up" step confused people and is gone). Next saves them as the game's description and asks the AI once for a best
+   * guess at later questions (never over anything chosen). An empty box on Next, or Skip, moves on and costs nothing. */
   describe({ a, actions }) {
     const box = h('textarea', { id: 'describe-text', class: 'g-textarea g-describe-box', rows: '6', maxlength: String(MAX_WORDS), placeholder: 'For example: you run a tiny pizza shop with friends, the oven keeps breaking, and customers get angrier every minute.', 'aria-describedby': 'describe-hint' });
     box.value = a.desc || '';
     const status = h('p', { class: 'g-meta-line', role: 'status', 'aria-live': 'polite' });
-    const out = h('div', { class: 'g-describe-out' });
-    const tidyBtn = button({ label: 'Tidy it up', variant: 'primary', iconName: 'arrow', onClick: () => tidy() });
+    const nextBtn = button({ label: 'Next', variant: 'primary', iconName: 'arrow', onClick: () => next() });
     const skipBtn = button({ label: 'Skip this question', variant: 'quiet', onClick: () => actions.describeUse('', { skip: true }) });
-    const bar = h('div', { class: 'g-btnrow-inner' }, tidyBtn, skipBtn);
-    const setBusy = (on, text) => {
-      for (const el of [tidyBtn, skipBtn, box]) el.disabled = on;
-      status.textContent = text || '';
-    };
-    const sync = () => { tidyBtn.disabled = !cleanWords(box.value); };
-    box.addEventListener('input', sync);
-    sync();
-    async function tidy() {
+    const bar = h('div', { class: 'g-btnrow-inner' }, nextBtn, skipBtn);
+    async function next() {
       const words = cleanWords(box.value);
-      if (!words) return;
-      setBusy(true, 'Tidying your words...');
-      const result = await actions.describeTidy(words);
-      setBusy(false, '');
-      sync();
-      showResult(result.text || words, result.tidied, result.reason);
-    }
-    function showResult(text, tidied, reason) {
-      const edit = h('textarea', { id: 'describe-result', class: 'g-textarea g-describe-box', rows: '5', maxlength: String(MAX_WORDS), 'aria-label': 'Your description, tidied' });
-      edit.value = text;
-      const use = button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: async () => {
-        use.disabled = true;
-        status.textContent = 'Reading your description to help with the next questions...';
-        await actions.describeUse(edit.value);
-      } });
-      const again = button({ label: 'Edit my own words', variant: 'secondary', onClick: () => { out.replaceChildren(); bar.hidden = false; box.focus(); } });
-      bar.hidden = true;
-      out.replaceChildren(
-        h('p', { class: 'g-meta-line', role: tidied ? null : 'alert' }, tidied
-          ? 'Here it is, tidied. Change anything you like.'
-          : reason === 'off'
-            ? 'Tidying is not switched on here, so nothing was changed. Here are your words as you wrote them: fix anything you like, or use them as they are.'
-            : 'Tidying did not work this time, so nothing was changed. Here are your words as you wrote them: fix anything you like, use them as they are, or try again.'),
-        edit,
-        h('div', { class: 'g-btnrow-inner' }, use, again)
-      );
-      edit.focus();
+      for (const el of [nextBtn, skipBtn, box]) el.disabled = true;
+      if (words) status.textContent = 'Reading your description to help with the next questions...';
+      await actions.describeUse(words, { skip: !words });
     }
     return {
       title: 'Describe your game',
@@ -304,9 +272,8 @@ const STEPS = {
       nodes: [
         h('label', { class: 'g-sr-only', for: 'describe-text' }, 'Describe your game'),
         box,
-        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. You can skip it and answer the questions instead.'),
+        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. Your words are used just as you write them. Leave it empty and press Next to skip.'),
         bar,
-        out,
         status
       ]
     };

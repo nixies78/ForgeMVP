@@ -166,3 +166,14 @@ test('the description answers the design questions v2: only real answers to real
   assert.deepEqual(off, { ok: true, answers: {}, pack: null, guessed: false, reason: 'off' });
   assert.equal((await createDescribeAnswers({ env: {} })({ text: '' })).ok, false);
 });
+
+test('the describe screen has no "Tidy it up" step: Next uses the words as typed, an empty box skips', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const route = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../public/js/guide/app.js', import.meta.url), 'utf8');
+  const screen = route.slice(route.indexOf('  describe({ a, actions })'), route.indexOf('  players({ a, actions })'));
+  assert.doesNotMatch(screen, /tidy/i, 'the screen offers no tidy step');
+  assert.match(screen, /label: 'Next'/);
+  assert.match(screen, /describeUse\(words, \{ skip: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
+  assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
+});

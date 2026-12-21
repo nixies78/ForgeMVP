@@ -682,18 +682,6 @@ function createActions(ctx) {
 
     routeGo: (step) => navigate(ctx, { screen: 'route', step }),
 
-    /** Describe your game: one small AI call tidies the words. Never throws; with no AI the words come back as typed. */
-    async describeTidy(text) {
-      const words = cleanWords(text);
-      try {
-        const result = await Promise.race([postJson('/api/describe-tidy', { text: words }), new Promise((resolve) => setTimeout(() => resolve(null), 30000))]);
-        if (result && result.ok && result.text) return { text: cleanWords(result.text), tidied: Boolean(result.tidied), reason: result.tidied ? '' : result.reason || 'failed' };
-      } catch {
-        /* the words stay as typed */
-      }
-      return { text: words, tidied: false, reason: 'failed' };
-    },
-
     /**
      * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
      * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
