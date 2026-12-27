@@ -7,6 +7,7 @@
  *   team code (Authorization: Bearer <code>, or X-Team-Code):  /mcp, /api/builds, /api/games, /api/changes, /api/library*, /api/upgrades*
  *   view code (BUILDLOOP_VIEW_CODES, short and shared; or the team code): reading /api/builds, /api/upgrades and /api/library,
  *                                                      and adding to or updating the upgrades log from upgrades.html
+ *   reporting key (setup.html):  /mcp, and POST /api/run-pictures for runs reported with that same key (adds only, reads nothing)
  *   anyone with the build code:                                  /api/feedback/<code> (read the build's name, send feedback)
  *   dashboard sign-in (DASHBOARD_PIN or SITE_PIN, a session cookie; dash-auth.mjs): /api/dash/*, and the same reads as the view code
  *   anyone:                                                      /healthz, /kit/*, the pages (their data needs the code)
@@ -28,7 +29,7 @@ import { createDashAuth } from './dash-auth.mjs';
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.md': 'text/markdown; charset=utf-8' };
-const MAX_BODY = 256 * 1024;
+const MAX_BODY = 256 * 1024, MAX_PICTURE = 1100 * 1024;
 
 export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '', now, dashboardPin = '', authDelayMs, revokedKeys = [] } = {}) {
   const service = createService(store, { now });
@@ -40,6 +41,14 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
   const failures = new Map();
   const keys = createReportKeys({ secretParts: teamCodes.slice(0, 1), revoked: revokedKeys });
   const mints = new Map();
+  /* Pictures sent with a reporting key, per hour: each key, each address, and all of them together (anyone can make a key). */
+  const PICS = { key: 60, ip: 120, all: 300 }, pics = new Map();
+  const picsLeft = (who) => {
+    const t = Date.now(); if (pics.size > 5000) for (const [k, v] of pics) if (t - v.t >= 3600000) pics.delete(k);
+    const slots = who.map(([k, max]) => { let v = pics.get(k); if (!v || t - v.t >= 3600000) pics.set(k, v = { n: 0, t }); return [v, max]; });
+    if (slots.some(([v, max]) => v.n >= max)) return false;
+    for (const [v] of slots) v.n++; return true;
+  };
   const dashboard = createDashboard(store, { now });
   const earlierRuns = createEarlierRuns(store, { now, service });
   const shots = createScreenshots(store, { now, changed: () => dashboard.clear() });
@@ -108,6 +117,20 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         return json(res, out.status, out.body, out.headers);
       }
 
+      if (p === '/api/run-pictures') {
+        /* One picture for a run, from the reporting key that started that run. It can only add: listing, seeing and deleting stay with the PIN sign-in. */
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }, { Allow: 'POST' });
+        const who = keys.verify(givenCode(req).toString());
+        if (!who) return teamOk(req) ? json(res, 403, { error: 'Use the reporting key that started the run.' }) : void gate(req, res);
+        if (!picsLeft([['key ' + who.print, PICS.key], ['ip ' + clientKey(req), PICS.ip], ['all', PICS.all]])) return json(res, 429, { error: 'Too many pictures this hour. Try again later.' }, { 'Retry-After': '3600' });
+        if (Number(req.headers['content-length']) > MAX_PICTURE) return json(res, 413, { error: 'That picture is too big (the limit is 700 KB).' });
+        const body = await readBody(req, MAX_PICTURE), b = await store.get('builds', String((body && body.build_code) || ''));
+        /* The same answer for a run that is not there and for somebody else's, so a key cannot be used to find runs. */
+        if (!b || !b.versions || b.versions.reported_with !== who.print) return json(res, 404, { error: 'No run with that code was reported with this key.' });
+        try { await shots.add({ kind: 'run', target: b.build_code, caption: body.caption, taken_at: body.taken_at, mime: body.mime, data: body.data, once: true }); return json(res, 200, { saved: true }); }
+        catch (e) { if (e instanceof ShotError) return json(res, e.status, { error: e.message }); throw e; }
+      }
+
       let m;
       /* The dashboard: sign in with the Forge PIN (a session cookie), then read the overview and one run. */
       if (p === '/api/dash/login' && req.method === 'POST') { const body = await readBody(req).catch(() => ({})); const r = await auth.login(req, body && body.pin); return json(res, r.status, r.body, r.headers || {}); }
@@ -132,7 +155,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       if (p === '/api/dash/earlier-runs' && req.method === 'POST') {
         /* Adding runs changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
-        try { const out = await earlierRuns(await readBody(req)); if (out.saved) dashboard.clear(); return json(res, 200, out); } catch (e) { return json(res, 400, { error: e.message }); }
+        try { const out = await earlierRuns(await readBody(req, 1100 * 1024)); if (out.saved) dashboard.clear(); return json(res, 200, out); } catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (p === '/api/dash/game-merge' || p === '/api/dash/game-merge-undo') {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
@@ -148,7 +171,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
         try {
           if (p === '/api/dash/screenshots' && req.method === 'GET') return json(res, 200, { screenshots: await shots.list(url.searchParams.get('kind'), url.searchParams.get('target')) });
-          if (p === '/api/dash/screenshots' && req.method === 'POST') return json(res, 200, await shots.add(await readBody(req, 1100 * 1024)));
+          if (p === '/api/dash/screenshots' && req.method === 'POST') return json(res, 200, await shots.add(await readBody(req, MAX_PICTURE)));
           if ((m = p.match(/^\/api\/dash\/screenshot\/(SS-[A-F0-9]{12})$/)) && req.method === 'GET') {
             const img = await shots.image(m[1]); if (!img) return json(res, 404, { error: 'Unknown screenshot.' });
             res.writeHead(200, { 'Content-Type': img.mime, 'Content-Length': img.buf.length, 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });

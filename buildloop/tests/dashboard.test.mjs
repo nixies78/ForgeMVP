@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { createApp } from '../src/app.mjs';
 import { createMemoryStore } from '../src/memory-store.mjs';
 import { seedSample } from '../src/sample-data.mjs';
@@ -685,12 +686,107 @@ test('earlier runs: PIN only, shown before saving, real times and cost kept, and
   await s.close();
 });
 
+test('earlier runs: a Control run counts in control against test, and checks that do not apply never make it partial', async () => {
+  const s = await start(), cookie = s.cookieOf(await s.login(PIN));
+  const live = await mcp(s, 'start_run', { game_name: 'Sam - Live', engine: 'uefn', cohort: 'control' });
+  await mcp(s, 'report_problem', { build_code: live.build_code, stage: 'building', error: 'a real problem', minutes: 4 });
+  const run = { ...BENCH_FILE.runs[0], run: 'Own_R01', game: 'Own Game', group: 'Control', checks_passed: 2, checks_failed: 0, checks_unclear: 1, checks_not_applicable: 9, note: 'Control run, no Forge' };
+  const none = { ...run, run: 'Own_R02', started_at: '2026-12-17T15:00:00Z', ended_at: '2026-12-17T15:10:00Z', build_minutes: 8, checks_passed: 0, checks_unclear: 0 };
+  const send = async (confirm, runs = [run, none, BENCH_FILE.runs[1]]) => (await s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs, confirm } })).json;
+  const seen = await send(false), own = seen.runs.find((r) => r.run === 'Own_R01');
+  assert.deepEqual(seen.runs.map((r) => r.group).sort(), ['benchmark', 'control', 'control'], 'the group is shown before saving, Benchmark when the file says nothing');
+  assert.equal(own.note, 'Control run, no Forge'); assert.deepEqual(own.checks, { passed: 2, failed: 0, unclear: 1, not_applicable: 9, total: 3 });
+  assert.equal((await send(true)).added, 3); assert.equal((await send(true)).added, 0);
+  assert.equal((await send(false, [{ ...run, group: 'benchmark' }])).runs[0].group, 'control', 'a run already here shows the group it has');
+  const o = (await s.call('/api/dash/overview', { cookie })).json, rows = o.runs.filter((r) => r.game === 'Own Game');
+  assert.equal(rows.length, 2); for (const r of rows) { assert.equal(r.cohort, 'control'); assert.equal(r.outcome, 'shipped'); assert.equal(r.added_later, true); assert.match(r.what_building, /control build of Own Game on laptop-1\. Control run, no Forge/); }
+  assert.equal(o.compare.control.runs, 3); assert.equal(o.compare.control.avg_problems, 1, 'no problem log is not the same as no problems'); assert.equal(o.compare.control.avg_minutes_lost, 4);
+  assert.equal(o.kpis.people, 1, 'the computer is not a person');
+  const one = (await s.call('/api/dash/run/' + own.code, { cookie })).json;
+  assert.equal(one.reviews[0].gate, '2/3'); assert.match(one.reviews[0].note, /1 unclear\. 9 not applicable\. Control run, no Forge/); assert.equal(one.versions.checks.not_applicable, 9);
+  await s.close();
+});
+
+/* small stand-ins that pass the "is it really a picture" check; each number gives a different one */
+const pngOf = (n, size = 200) => { const b = Buffer.alloc(size, n); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b); return b; };
+const aboutOf = (b, more = {}) => ({ mime: 'image/png', bytes: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex'), ...more });
+
+test('earlier runs with pictures: the missing ones are named, a run already here gets only those, and nothing doubles', async () => {
+  const s = await start(), cookie = s.cookieOf(await s.login(PIN));
+  const [one, two, three] = [pngOf(1), pngOf(2), pngOf(3)], base = BENCH_FILE.runs[0];
+  const ask = async (run, confirm = false) => s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs: [run], confirm } });
+  const send = (target, b, more = {}) => s.call('/api/dash/screenshots', { method: 'POST', cookie, body: { kind: 'run', target, mime: 'image/png', data: b.toString('base64'), once: true, ...more } });
+  const list = async (target) => (await s.call('/api/dash/screenshots?kind=run&target=' + target, { cookie })).json.screenshots;
+  const run = { ...base, pictures: [aboutOf(one), aboutOf(two), aboutOf(one)] };
+  assert.deepEqual((await ask(run)).json.runs[0].pictures, { total: 3, missing: [0, 1], no_room: 0 }, 'the same picture twice counts once');
+  const code = (await ask(run, true)).json.runs[0].code;
+  assert.equal((await send(code, one, { caption: 'Start', taken_at: '2026-12-17T14:30:00Z' })).status, 200);
+  assert.deepEqual((await ask(run)).json.runs[0].pictures.missing, [1], 'a picture that did not arrive can be sent again');
+  await send(code, two); const again = await send(code, two); assert.equal(again.status, 200); assert.equal(again.json.already_there, true);
+  const now = await list(code); assert.equal(now.length, 2); assert.equal(now.find((x) => x.caption === 'Start').created_at, '2026-12-17T14:30:00.000Z');
+  assert.deepEqual((await ask(run, true)).json.runs[0].pictures.missing, []);
+  /* a live run, matched by its build code although the times differ */
+  await s.store.insert('games', { game_id: 'G-LIVE', name: 'Demo Mines' });
+  await s.store.insert('builds', { build_code: 'FB-LIVE1234', game_id: 'G-LIVE', started_at: '2026-12-17T18:00:00.000Z', status: 'finished', cohort: 'benchmark', versions: { run: 'Mines_R01' } });
+  const live = { ...base, run: 'Mines_R01', game: 'Demo Mines', build_code: 'FB-LIVE1234', pictures: [aboutOf(three)] }, before = await s.store.get('builds', 'FB-LIVE1234');
+  const seen = (await ask(live, true)).json; assert.equal(seen.added, 0); assert.equal(seen.runs[0].code, 'FB-LIVE1234'); assert.deepEqual(seen.runs[0].pictures.missing, [0]);
+  assert.equal((await send('FB-LIVE1234', three)).status, 200); assert.deepEqual((await ask(live)).json.runs[0].pictures.missing, []);
+  assert.equal((await s.store.list('builds')).length, 2); assert.deepEqual(await s.store.get('builds', 'FB-LIVE1234'), before, 'the live run itself is untouched');
+  /* a wrong build code or picture stops the file before anything is saved */
+  for (const [patch, why] of [[{ build_code: 'FB-NOPE1234' }, /not on this dashboard/], [{ run: 'Other_R01' }, /different run/], [{ pictures: 'x' }, /must be a list/], [{ pictures: [aboutOf(one, { mime: 'image/gif' })] }, /picture 1: only JPEG/], [{ pictures: [aboutOf(one, { bytes: 900 * 1024 })] }, /too big/], [{ pictures: [aboutOf(one, { sha256: '' })] }, /can't be read/], [{ pictures: [aboutOf(one, { taken_at: '2026-12-17 14:30' })] }, /time zone/], [{ pictures: Array.from({ length: 21 }, (_, i) => aboutOf(pngOf(i))) }, /limit is 20/]]) {
+    const r = await ask({ ...live, ...patch }, true); assert.equal(r.status, 400); assert.match(r.json.error, why);
+  }
+  /* room for only some of them */
+  for (let i = 0; i < 18; i++) await send('FB-LIVE1234', pngOf(100 + i));
+  assert.deepEqual((await ask({ ...live, pictures: [aboutOf(pngOf(50)), aboutOf(pngOf(51)), aboutOf(pngOf(52))] })).json.runs[0].pictures, { total: 3, missing: [0], no_room: 2 });
+  /* a picture whose data could not be stored leaves nothing behind */
+  const real = s.store.insert; s.store.insert = async (t, r) => { if (t === 'screenshot_blobs') throw new Error('disk'); return real(t, r); };
+  assert.equal((await send(code, three)).status, 500); s.store.insert = real; assert.equal((await list(code)).length, 2);
+  await s.close();
+});
+
+test('a reporting key adds pictures only to runs it reported, reads nothing, and is limited', async () => {
+  const s = await start(), cookie = s.cookieOf(await s.login(PIN));
+  const keyFor = async (name) => (await s.call(`/kit/mcp.json?name=${name}&group=benchmark`)).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  const begin = async (bearer, args = {}) => JSON.parse((await s.call('/mcp', { method: 'POST', bearer, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'start_run', arguments: { engine: 'unreal', game_name: 'Demo', ...args } } } })).json.result.content[0].text).build_code;
+  const send = (bearer, build_code, b = pngOf(1), more = {}, opts = {}) => s.call('/api/run-pictures', { method: 'POST', bearer, body: { build_code, mime: 'image/png', data: b.toString('base64'), ...more }, ...opts });
+  const mine = await keyFor('laptop-1'); await new Promise((r) => setTimeout(r, 1100)); const twin = await keyFor('laptop-1'), other = await keyFor('laptop-2');
+  assert.notEqual(mine, twin); const code = await begin(mine);
+  const ok = await send(mine, code, pngOf(1), { caption: 'Start', taken_at: '2026-12-18T09:00:00Z' });
+  assert.equal(ok.status, 200); assert.deepEqual(ok.json, { saved: true }, 'nothing is read back');
+  assert.deepEqual((await send(mine, code)).json, { saved: true }); assert.equal((await s.store.list('screenshots')).length, 1, 'sent twice, kept once');
+  /* another computer's key, and even a second key with the same name, are refused with the same words as a run that is not there */
+  const none = await send(mine, 'FB-NOPE1234'); assert.equal(none.status, 404);
+  for (const k of [other, twin]) { const r = await send(k, code, pngOf(2)); assert.equal(r.status, 404); assert.equal(r.text, none.text); }
+  /* a run started without a key belongs to no key, even if the caller claims otherwise */
+  const print = (await s.store.get('builds', code)).versions.reported_with; assert.ok(print && !mine.includes(print));
+  const teamRun = await begin(TEAM, { versions: { reported_with: print } }), claimed = await begin(other, { versions: { reported_with: print } });
+  for (const c of [teamRun, claimed]) assert.equal((await send(mine, c, pngOf(2))).status, 404);
+  assert.equal((await send(undefined, code)).status, 401); assert.equal((await send(mine.slice(0, -1) + (mine.endsWith('A') ? 'B' : 'A'), code)).status, 401); assert.equal((await send(TEAM, code)).status, 403);
+  assert.equal((await send(undefined, code, pngOf(2), {}, { cookie })).status, 401, 'the PIN sign-in has its own route');
+  /* write only */
+  const id = (await s.store.list('screenshots'))[0].id;
+  assert.equal((await s.call('/api/run-pictures', { bearer: mine })).status, 405);
+  assert.equal((await s.call('/api/dash/screenshots?kind=run&target=' + code, { bearer: mine })).status, 401);
+  assert.equal((await s.call('/api/dash/screenshot/' + id, { bearer: mine })).status, 401);
+  assert.equal((await s.call('/api/dash/screenshots/' + id, { method: 'DELETE', bearer: mine })).status, 401);
+  assert.equal((await s.call('/api/dash/screenshots', { method: 'POST', bearer: mine, body: { kind: 'run', target: code, mime: 'image/png', data: pngOf(9).toString('base64') } })).status, 401);
+  const view = (await s.call('/api/dash/run/' + code, { cookie })).json; assert.equal(view.versions.reported_with, undefined);
+  /* limits: type, size, twenty a run, sixty an hour */
+  assert.equal((await send(mine, code, Buffer.alloc(300, 7))).status, 400); assert.equal((await send(mine, code, pngOf(3, 800 * 1024))).status, 413); assert.equal((await send(mine, code, pngOf(3, 1200 * 1024))).status, 413);
+  for (let i = 0; i < 19; i++) assert.equal((await send(mine, code, pngOf(20 + i))).status, 200);
+  assert.equal((await send(mine, code, pngOf(99))).status, 409);
+  let last; for (let i = 0; i < 40; i++) last = await send(mine, code); assert.equal(last.status, 429);
+  assert.equal((await s.store.list('screenshots')).length, 20); assert.equal((await send(other, claimed)).status, 200, 'one busy key does not stop another');
+  await s.close();
+});
+
 test('earlier runs: one bad entry stops the whole file; a live run is never added again; a save cut short is completed', async () => {
   const s = await start();
   const cookie = s.cookieOf(await s.login(PIN));
   const send = (runs) => s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs, confirm: true } });
   const [a, b] = BENCH_FILE.runs;
-  for (const [patch, why] of [[{ ended_at: a.started_at }, /ends before/], [{ started_at: '2026-12-17 14:23:04' }, /time zone/], [{ ended_at: '2026-12-19T00:00:00Z' }, /future/], [{ group: 'control' }, /Only benchmark/], [{ cost_usd: -1 }, /cost_usd/], [{ run: '' }, /no run id/], [{ computer: '' }, /computer/]]) {
+  for (const [patch, why] of [[{ ended_at: a.started_at }, /ends before/], [{ started_at: '2026-12-17 14:23:04' }, /time zone/], [{ ended_at: '2026-12-19T00:00:00Z' }, /future/], [{ group: 'test' }, /benchmark or control/], [{ checks_na: 3 }, /checks_not_applicable/], [{ cost_usd: -1 }, /cost_usd/], [{ run: '' }, /no run id/], [{ computer: '' }, /computer/]]) {
     const r = await send([b, { ...a, ...patch }]); assert.equal(r.status, 400); assert.match(r.json.error, why);
   }
   assert.equal((await send([])).status, 400); assert.equal((await send([a, a])).status, 400);

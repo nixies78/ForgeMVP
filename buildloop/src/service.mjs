@@ -77,6 +77,8 @@ export function createService(store, { now = () => new Date() } = {}) {
         if (earlier.length) { parent = earlier.sort((x, y) => new Date(x.started_at) - new Date(y.started_at)).pop(); revisionNo = Number(parent.revision_no || 0) + 1; }
       }
       const versions = { ...(a.versions && typeof a.versions === 'object' ? Object.fromEntries(Object.entries(a.versions).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 80)])) : {}), tools: TOOLS_VERSION };
+      /* Which reporting key started this run (a fingerprint, not the key), so only that key can add pictures to it. Never taken from the caller. */
+      delete versions.reported_with; if (ctx.identity && ctx.identity.print) versions.reported_with = ctx.identity.print;
       const code = newCode('FB');
       await store.insert('builds', {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,

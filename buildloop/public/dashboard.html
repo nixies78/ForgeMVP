@@ -82,6 +82,7 @@
   .rank { background:#3b1f5c; color:#fff; border-radius:50%; width:20px; height:20px; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:none; } .ex { font-size:12px; word-break:break-word; margin:6px 0; padding:6px; background:#f7f5fa; border-radius:6px; }
   #runs tbody tr[data-game] { cursor:pointer; } #runs tbody tr[data-game]:hover { background:#f5effc; }
   .tag.c { background:#e3f1ec; color:#1f6b52; } .tag.b { background:#fde8d3; color:#8a4700; }
+  #earlier td .sub { max-width:340px; white-space:normal; }
   #earlier summary { cursor:pointer; font-weight:600; } #earlier table { margin:8px 0; } #earlier .err { color:#a3122a; }
   .gamecard { background:#f4ede4; border-radius:8px; padding:10px 12px; margin:10px 0; } .gamecard p { margin:2px 0; }
   .brow { display:flex; align-items:center; gap:8px; margin:3px 0; font-size:13px; } .brow .n { width:110px; } .brow .b { height:12px; border-radius:3px; } .brow .v { color:var(--mut); }
@@ -149,8 +150,8 @@
     <button class="more" id="more" hidden>Show more</button>
   </div>
   <details class="card" id="earlier">
-    <summary>Add earlier benchmark runs</summary>
-    <p class="mut">For ForgeBench runs that finished before their computer had a key. Choose the ForgeBench results file. You will see every run first, and nothing is added until you press the button. Runs already here are skipped.</p>
+    <summary>Add earlier runs</summary>
+    <p class="mut">For ForgeBench runs that weren't reported live. They go in Benchmark unless the file says Control. Choose the ForgeBench results file. You will see every run first, and nothing is added until you press the button. A run already here isn't added again, but it gets any pictures it is missing.</p>
     <input type="file" id="erFile" accept=".json,application/json" aria-label="ForgeBench results file">
     <div id="erOut" role="status"></div>
   </details>
@@ -703,20 +704,44 @@ async function openRun(code) {
   const hf = $('hideFollow'); const apply = () => $('ptable').querySelectorAll('tr[data-f]').forEach((tr) => { tr.hidden = hf.checked && tr.dataset.f === '1'; }); hf.addEventListener('change', apply); apply();
 }
 $('dbody').addEventListener('click', (e) => { const a = e.target.closest('a[data-run]'); if (a) { e.preventDefault(); openRun(a.dataset.run); } });
-/* ---------- earlier benchmark runs: check the file, show it, then add ---------- */
+/* ---------- earlier runs: check the file, show it, then add ---------- */
 let earlier = null;
 async function sendEarlier(confirm) {
-  const r = await api('api/dash/earlier-runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runs: earlier, confirm }) });
+  const r = await api('api/dash/earlier-runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runs: earlier.map((x) => (x && Array.isArray(x.pictures) ? { ...x, pictures: x.pictures.map((k) => k && k.about) } : x)), confirm }) });
   if (!r.ok) { $('erOut').innerHTML = '<p class="err">' + esc((r.j && r.j.error) || 'Could not check that file.') + ' ' + (confirm ? 'Choose the file again to see what was added.' : 'Nothing was added.') + '</p>'; return; }
-  const d = r.j, n = (k) => k + ' run' + (k === 1 ? '' : 's');
-  $('erOut').innerHTML = (d.saved ? '<p><b>Added ' + n(d.added) + '.</b></p>' : '<p>' + (d.to_add ? n(d.to_add) + ' to add' : 'Nothing new to add') + (d.already_there ? ', ' + n(d.already_there) + ' already here' : '') + '.</p>') +
-    '<div class="wrap"><table><tr><th>Started</th><th>Game</th><th>Computer</th><th>Model</th><th>Start to end</th><th>Cost</th><th>Checks</th><th>State</th><th></th></tr>' + d.runs.map((x) => '<tr><td>' + esc(when(x.started_at)) + '</td><td>' + esc(x.game) + '<div class="sub">' + esc(x.run) + '</div></td><td>' + esc(x.computer) + '</td><td>' + esc(x.model || 'not given') + '</td><td>' + esc(plain(x.minutes)) + '</td><td>' + (x.cost == null ? '–' : '$' + x.cost.toFixed(2)) + '</td><td>' + (x.checks ? x.checks.passed + ' of ' + x.checks.total : '–') + '</td><td>' + esc(x.outcome) + '</td><td>' + (x.already_there ? 'already here' : d.saved ? 'added' : 'new') + '</td></tr>').join('') + '</table></div>' +
-    (!d.saved && d.to_add ? '<button class="addbtn" id="erGo">Add ' + n(d.to_add) + ' as Benchmark</button>' : '');
+  const d = r.j, n = (k) => k + ' run' + (k === 1 ? '' : 's'), pn = (k) => k + ' picture' + (k === 1 ? '' : 's'), np = d.runs.reduce((k, x) => k + x.pictures.missing.length, 0), full = d.runs.filter((x) => x.pictures.no_room);
+  const fresh = (g) => d.runs.filter((x) => !x.already_there && x.group === g).length, nc = fresh('control'), nb = fresh('benchmark');
+  const checks = (c) => !c ? '–' : [c.total ? c.passed + ' of ' + c.total + ' passed' : '', c.failed ? c.failed + ' failed' : '', c.unclear ? c.unclear + ' unclear' : '', c.not_applicable ? c.not_applicable + ' not applicable' : ''].filter(Boolean).join('<br>') || '–';
+  $('erOut').innerHTML = (d.saved ? '<p><b>' + (d.added || !np ? 'Added ' + n(d.added) + '.' : '') + '</b> <span id="erPics"></span></p>' : '<p>' + ([d.to_add ? n(d.to_add) : '', np ? pn(np) : ''].filter(Boolean).join(' and ') + ' to add').replace(/^ to add$/, 'Nothing new to add') + (d.already_there ? ', ' + n(d.already_there) + ' already here' : '') + '.</p>') + (!d.saved && nc ? '<p><b>' + n(nc) + (nc === 1 ? ' is' : ' are') + ' marked Control and will count in control against test.</b></p>' : '') + full.map((x) => '<p class="err">' + esc(x.game) + ' can hold 20 pictures, so ' + pn(x.pictures.no_room) + ' won\'t be added.</p>').join('') +
+    '<div class="wrap"><table><tr><th>Group</th><th>Started</th><th>Game</th><th>Computer</th><th>Model</th><th>Start to end</th><th>Cost</th><th>Checks</th><th>Pictures</th><th>State</th><th></th></tr>' + d.runs.map((x) => '<tr><td><span class="tag ' + grpClass(x.group) + '">' + esc(x.group.toUpperCase()) + '</span></td><td>' + esc(when(x.started_at)) + '</td><td>' + esc(x.game) + '<div class="sub">' + esc(x.run) + (x.note ? '<br>' + esc(x.note) : '') + '</div></td><td>' + esc(x.computer) + '</td><td>' + esc(x.model || 'not given') + '</td><td>' + esc(plain(x.minutes)) + '</td><td>' + (x.cost == null ? '–' : '$' + x.cost.toFixed(2)) + '</td><td>' + checks(x.checks) + '</td><td>' + (!x.pictures.total ? '–' : x.pictures.missing.length === x.pictures.total ? x.pictures.total : x.pictures.total + ' <span class="sub">(' + x.pictures.missing.length + ' new)</span>') + '</td><td>' + esc(x.outcome) + '</td><td>' + (x.already_there ? 'already here' : d.saved ? 'added' : 'new') + '</td></tr>').join('') + '</table></div>' +
+    (!d.saved && (d.to_add || np) ? '<button class="addbtn" id="erGo">Add ' + [nb ? n(nb) + ' as Benchmark' : '', nc ? n(nc) + ' as Control' : '', np ? pn(np) : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') + '</button>' : '');
+  if (d.saved && np) await sendPictures(d, np);
   if ($('erGo')) $('erGo').addEventListener('click', async (e) => { e.target.disabled = true; await sendEarlier(true); load(); });
+}
+/* The pictures go one at a time through the same route as pictures added by hand. One that fails is named and the rest carry on. */
+async function sendPictures(d, all) {
+  let done = 0, i = 0; const bad = [], say = (t) => { $('erPics').textContent = t; };
+  send: for (const x of d.runs) for (const k of x.pictures.missing) {
+    say('Adding picture ' + (++i) + ' of ' + all + '...');
+    const src = earlier[x.from], pic = src.pictures[k];
+    const r = await api('api/dash/screenshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'run', target: x.code, caption: pic.caption, taken_at: pic.taken_at || src.ended_at, mime: pic.mime, data: pic.data, once: true }) }).catch(() => ({ ok: false }));
+    if (r.ok) { done++; continue; }
+    if (r.status === 401) { bad.push('You were signed out. Sign in and choose the file again.'); break send; }
+    bad.push(x.game + ', picture ' + (k + 1) + ': ' + ((r.j && r.j.error) || 'It could not be sent.'));
+  }
+  say('Added ' + done + ' of ' + all + ' picture' + (all === 1 ? '' : 's') + '.');
+  if (bad.length) $('erPics').insertAdjacentHTML('afterend', '<span class="err">' + bad.map((t) => '<br>' + esc(t)).join('') + '<br>To try again, choose the same file. Only the missing pictures are added.</span>');
+}
+/* What the server needs to know about each picture: its size and sha256, not the picture itself. */
+async function aboutPictures(runs) {
+  for (const r of runs) for (const x of (r && Array.isArray(r.pictures) ? r.pictures : [])) if (x && typeof x === 'object') {
+    let bytes = null; try { bytes = Uint8Array.from(atob(String(x.data || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0)); } catch {}
+    x.about = { mime: x.mime, taken_at: x.taken_at, bytes: bytes ? bytes.length : 0, sha256: bytes ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((c) => c.toString(16).padStart(2, '0')).join('') : '' };
+  }
 }
 $('erFile').addEventListener('change', async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { const j = JSON.parse(await f.text()); earlier = Array.isArray(j) ? j : j.runs; } catch { earlier = null; $('erOut').innerHTML = '<p class="err">That file is not a results file. Nothing was added.</p>'; e.target.value = ''; return; }
+  try { const j = JSON.parse(await f.text()); earlier = Array.isArray(j) ? j : j.runs; if (!Array.isArray(earlier)) throw 0; await aboutPictures(earlier); } catch { earlier = null; $('erOut').innerHTML = '<p class="err">That file is not a results file. Nothing was added.</p>'; e.target.value = ''; return; }
   await sendEarlier(false); e.target.value = '';
 });
 const closeDrawer = () => $('drawer').classList.remove('open');

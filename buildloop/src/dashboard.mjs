@@ -204,7 +204,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const elapsed = b.ended_at ? mins(b.started_at, b.ended_at) : soFar;
     /* With nothing logged between the start and the end there is no way to see idle time, so the whole length is used. */
     const [t0, t1] = [b.started_at, b.ended_at].map((x) => (x ? new Date(x).getTime() : null)); // the start_run and finish_run calls themselves land within a minute of these
-    /* A benchmark run added afterwards has a real start and end but no reports in between, and nobody to wait for: its whole length was work. */
+    /* A ForgeBench run added afterwards has a real start and end but no reports in between, and nobody to wait for: its whole length was work. */
     const later = Boolean(b.versions && b.versions.added_later && t1 != null);
     const rough = !later && t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
     const spans = rough || later ? [[t0, t1]] : activeSpans(ts);
@@ -393,7 +393,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
     return {
       as_of: iso(now()), filters: { ...q }, tests_hidden: !f.tests, tests_count: allRows.filter((r) => r.test).length, total_runs: visible.length,
-      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.filter((r) => r.cohort !== 'benchmark').map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
+      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.filter((r) => r.cohort !== 'benchmark' && !r.added_later).map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
         minutes: Math.round(sum('minutes')), working: round3(sum('working_in')), working_rough: rows.filter((r) => r.working_rough).length, problems: sum('problems'), minutes_lost: Math.round(sum('minutes_lost')), reports: sum('reports'), spend: sumSpend(rows) },
       activity: activity(d, f, rows, { bucket, by, tz: zoneOf(q.tz) }),
       models: [...visible.reduce((m, r) => m.set(groupLabel(r.model_label), (m.get(groupLabel(r.model_label)) || 0) + 1), new Map())].map(([name, runs]) => ({ name, runs, spend: sumSpend(visible.filter((r) => groupLabel(r.model_label) === name)) })).sort((a, b) => b.runs - a.runs),
@@ -421,10 +421,10 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const out = {};
     for (const c of COMPARED) {
       const rs = rows.filter((r) => r.cohort === c); if (!rs.length) continue;
-      const done = rs.filter((r) => r.minutes != null);
+      const done = rs.filter((r) => r.minutes != null), logged = rs.filter((r) => !r.added_later); // a run added afterwards kept no problem log, so it must not count as "no problems"
       const avgOf = (a, k) => { const v = a.filter((r) => r[k] != null); return v.length ? Math.round(v.reduce((n, r) => n + r[k], 0) / v.length * 10) / 10 : null; };
       const avg = (a, k) => (a.length ? Math.round(a.reduce((n, r) => n + (r[k] || 0), 0) / a.length * 10) / 10 : null);
-      out[c] = { runs: rs.length, games: new Set(rs.map((r) => r.game_id)).size, avg_minutes: avg(done, 'minutes'), avg_problems: avg(rs, 'problems'), avg_minutes_lost: avg(rs, 'minutes_lost'), shipped: rs.filter((r) => r.outcome === 'shipped').length,
+      out[c] = { runs: rs.length, games: new Set(rs.map((r) => r.game_id)).size, avg_minutes: avg(done, 'minutes'), avg_problems: avg(logged, 'problems'), avg_minutes_lost: avg(logged, 'minutes_lost'), shipped: rs.filter((r) => r.outcome === 'shipped').length,
         avg_prompts: avgOf(rs, 'prompts'), avg_corrections: avgOf(rs.filter((r) => r.corrections != null), 'corrections'), avg_prompts_to_working: avgOf(rs.filter((r) => r.prompts_to_working != null), 'prompts_to_working'), runs_with_prompt_counts: rs.filter((r) => r.prompts != null).length };
     }
     return Object.keys(out).length ? out : null;
@@ -518,7 +518,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       reviews: (d.reviews.get(code) || []).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate: r.gate_total ? `${r.gate_passed}/${r.gate_total}` : null, overall: r.overall == null ? null : Number(r.overall), scores: r.scores, note: clip(r.note, 600) })),
       feedback: fb ? { rating: fb.rating, went_wrong: clip(fb.went_wrong, 600), would_change: clip(fb.would_change, 600), keep_going: fb.keep_going } : null,
       game: { id: b.game_id, name: (g && g.name) || b.game_id, default_model: (g && g.default_model) || null, default_group: (g && g.default_group) || null, description: (g && g.description) || null, engine: (g && g.engine) || b.engine, runs: all, has_design: Boolean(g && g.gdd) },
-      versions: b.versions, revision_of: b.revision_of, change_reason: b.change_reason
+      versions: b.versions && Object.fromEntries(Object.entries(b.versions).filter(([k]) => k !== 'reported_with')), revision_of: b.revision_of, change_reason: b.change_reason
     };
   }
 

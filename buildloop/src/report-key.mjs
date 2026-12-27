@@ -4,6 +4,7 @@
  * attributed without any setup on the person's machine. Stateless: signed with a key derived from the team code, so rotating the team
  * code revokes every key, and one key can be switched off by id (BUILDLOOP_REVOKED_KEYS, a comma list of ids or "name:<Name>").
  * The key is not a secret worth much: the worst a leaked one does is add junk reports under a name; it reads nothing.
+ * It may also add pictures to the runs reported with it, and only those: start_run keeps the key's fingerprint (never the key) on the run.
  */
 import crypto from 'node:crypto';
 
@@ -35,7 +36,7 @@ export function createReportKeys({ secretParts = [], revoked = [], now = () => n
       if (!p || typeof p.n !== 'string') return null;
       const id = m[2].slice(0, 8);
       if (revokedSet.has(id) || revokedSet.has(`name:${p.n}`)) return null;
-      return { name: cleanName(p.n) || 'Unknown', group: GROUPS.includes(p.g) ? p.g : null, id };
+      return { name: cleanName(p.n) || 'Unknown', group: GROUPS.includes(p.g) ? p.g : null, id, print: crypto.createHash('sha256').update('print|' + m[0]).digest('hex').slice(0, 16) };
     }
   };
 }

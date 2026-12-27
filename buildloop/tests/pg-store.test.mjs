@@ -184,6 +184,11 @@ test('earlier benchmark runs save on Postgres, once, with their real times', { s
   assert.equal((await add({ runs, confirm: true })).added, 0);
   const o = await createDashboard(store, { now }).overview({});
   assert.equal(o.runs.length, 2); assert.equal(o.game_rows.length, 1); assert.equal(o.compare, null);
+  const { createScreenshots } = await import('../src/screenshots.mjs');
+  const shots = createScreenshots(store, { now }), png = Buffer.alloc(200, 1); Buffer.from([0x89, 0x50, 0x4e, 0x47]).copy(png);
+  const pic = { kind: 'run', target: o.runs[1].code, mime: 'image/png', data: png.toString('base64'), taken_at: '2026-12-17T14:30:00Z', once: true };
+  await Promise.all([shots.add(pic), shots.add(pic)]); const kept = await shots.list('run', o.runs[1].code);
+  assert.equal(kept.length, 1); assert.equal(kept[0].created_at, '2026-12-17T14:30:00.000Z'); assert.ok((await shots.image(kept[0].id)).buf.equals(png));
   assert.equal(o.runs[1].started_at, '2026-12-17T14:23:04.000Z'); assert.equal(o.runs[1].spend.usd, 3.78); assert.equal(o.runs[1].working, 18.967);
   await store.close();
 });
