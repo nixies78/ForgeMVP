@@ -7,7 +7,7 @@
  * won and lost. The page marks all of it as AI-written; with no AI, or a reply that cannot be read, the setup's own text stays.
  */
 
-import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
 import { describeGame } from '../public/js/business/engine.js';
 import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 
@@ -87,7 +87,7 @@ export function createGddFrontHandler(options = {}) {
   const limiter = options.limiter || createLimiter({ perMinute: 12 });
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'Too many AI calls this minute. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req, 48 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });

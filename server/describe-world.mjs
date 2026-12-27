@@ -14,8 +14,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { genmediaConfig, callGenMedia, cleanStr, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
-import { MAX_DESCRIPTION } from './describe-tidy.mjs';
+import { genmediaConfig, callGenMedia, cleanStr, clientAddress, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
+import { MAX_DESCRIPTION } from './describe-answers.mjs';
 
 export const DESCRIBE_WORLD_PATH = '/api/describe-world';
 
@@ -108,7 +108,7 @@ export function createDescribeWorldHandler(options = {}) {
   const limiter = options.limiter || createLimiter({ perMinute: 20 });
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'A lot of requests at once. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req, 8 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });

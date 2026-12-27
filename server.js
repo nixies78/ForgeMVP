@@ -28,7 +28,6 @@ import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
-import { DESCRIBE_TIDY_PATH, createDescribeTidyHandler } from './server/describe-tidy.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
 import { DESCRIBE_WORLD_PATH, createDescribeWorldHandler } from './server/describe-world.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
@@ -44,7 +43,6 @@ let businessHandler = null;
 let gddWriteHandler = null;
 let gddFrontHandler = null;
 let gddEditHandler = null;
-let describeTidyHandler = null;
 let describeAnswersHandler = null;
 let describeWorldHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
@@ -347,11 +345,6 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === GDD_EDIT_PATH) {
       gddEditHandler = gddEditHandler || createGddEditHandler();
       gddEditHandler(req, res);
-      return;
-    }
-    if (pathname === DESCRIBE_TIDY_PATH) {
-      describeTidyHandler = describeTidyHandler || createDescribeTidyHandler();
-      describeTidyHandler(req, res);
       return;
     }
     if (pathname === DESCRIBE_ANSWERS_PATH) {

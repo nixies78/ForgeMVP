@@ -32,7 +32,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const HOOKS_VERSION = '1.2.0';
+const HOOKS_VERSION = '1.2.1';
 const TIMEOUT_MS = 8000;
 
 const readStdin = () => new Promise((resolve) => {
@@ -270,6 +270,9 @@ export function transcriptMetrics(file) {
   let lastAssistantAt = null;
   let promptAt = null;
   const verse = new Set();
+  /* Claude Code writes one model message as several lines (thinking, text, each tool call), and every line repeats the whole message's
+     usage. So usage, the model and the message are counted once per message id. A line with no id counts as its own message. */
+  const messages = new Map();
   for (const line of lines) {
     if (!line.trim()) continue;
     let e;
@@ -279,13 +282,12 @@ export function transcriptMetrics(file) {
     const msg = e.message || {};
     if (e.version) m.claude_code_version = e.version;
     if (e.type === 'assistant') {
-      m.assistant_messages++;
-      if (msg.model && msg.model !== '<synthetic>') m.models[msg.model] = (m.models[msg.model] || 0) + 1;
+      const id = msg.id || messages.size;
+      const seen = messages.get(id) || { model: null, input: 0, output: 0, cache_write: 0, cache_read: 0 };
+      if (msg.model && msg.model !== '<synthetic>') seen.model = msg.model;
       const u = msg.usage || {};
-      m.tokens.input += u.input_tokens || 0;
-      m.tokens.output += u.output_tokens || 0;
-      m.tokens.cache_write += u.cache_creation_input_tokens || 0;
-      m.tokens.cache_read += u.cache_read_input_tokens || 0;
+      for (const [k, from] of [['input', 'input_tokens'], ['output', 'output_tokens'], ['cache_write', 'cache_creation_input_tokens'], ['cache_read', 'cache_read_input_tokens']]) seen[k] = Math.max(seen[k], u[from] || 0);
+      messages.set(id, seen);
       for (const c of Array.isArray(msg.content) ? msg.content : []) {
         if (c.type !== 'tool_use') continue;
         m.tool_calls[c.name] = (m.tool_calls[c.name] || 0) + 1;
@@ -308,6 +310,11 @@ export function transcriptMetrics(file) {
     }
   }
   if (promptAt != null && lastAssistantAt != null && lastAssistantAt > promptAt) m.working_seconds += (lastAssistantAt - promptAt) / 1000;
+  m.assistant_messages = messages.size;
+  for (const x of messages.values()) {
+    if (x.model) m.models[x.model] = (m.models[x.model] || 0) + 1;
+    for (const k of Object.keys(m.tokens)) m.tokens[k] += x[k];
+  }
   m.verse_files_written = [...verse];
   m.activity_minutes = Object.fromEntries(Object.entries(m.activity_minutes).map(([k, v]) => [k, Math.round(v)]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]));
   m.session_seconds = m.first != null ? Math.round((m.last - m.first) / 1000) : 0;

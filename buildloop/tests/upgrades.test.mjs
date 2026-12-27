@@ -173,6 +173,31 @@ test('hooks 1.2.0: tool calls are sorted by activity, minutes by activity, and l
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a message split over several transcript lines is counted once, in both kits', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-tokens-'));
+  const usage = { input_tokens: 3, output_tokens: 50, cache_creation_input_tokens: 200, cache_read_input_tokens: 1000 };
+  const line = (min, id, content, u = usage) => ({ type: 'assistant', timestamp: new Date(Date.UTC(2026, 11, 15, 10, min)).toISOString(), message: { id, model: 'claude-x', usage: u, content } });
+  try {
+    const file = path.join(dir, 't.jsonl');
+    fs.writeFileSync(file, [
+      { type: 'user', timestamp: new Date(Date.UTC(2026, 11, 15, 10, 0)).toISOString(), message: { content: 'build it' } },
+      line(1, 'msg_1', [{ type: 'thinking' }]), line(1, 'msg_1', [{ type: 'text' }]), line(1, 'msg_1', [{ type: 'tool_use', name: 'Read', input: {} }]),
+      { type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } },
+      line(2, 'msg_1', [{ type: 'tool_use', name: 'Write', input: { file_path: 'a/fg_ui.verse' } }]), // the same message again, after a tool result
+      line(3, 'msg_2', [{ type: 'text' }], { ...usage, output_tokens: 1 }), line(3, 'msg_2', [{ type: 'text' }]), // a part-way figure, then the full one
+      line(4, undefined, []), line(5, undefined, []) // no id: each line stands for itself
+    ].map((x) => JSON.stringify(x)).join('\n'));
+    for (const kit of ['hooks', 'user']) {
+      const { transcriptMetrics } = await import(`../kit/${kit}/forge-report.mjs`);
+      const m = transcriptMetrics(file);
+      assert.deepEqual(m.tokens, { input: 12, output: 200, cache_write: 800, cache_read: 4000 }, kit);
+      assert.equal(m.assistant_messages, 4, kit);
+      assert.deepEqual(m.models, { 'claude-x': 4 }, kit);
+      assert.deepEqual(m.tool_calls, { Read: 1, Write: 1 }, `${kit}: every tool call still counts`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the seed upgrades file loads cleanly', async () => {
   const file = path.join(here, '..', '..', 'support', 'upgrades', 'seed.json');
   const seed = JSON.parse(fs.readFileSync(file, 'utf8'));

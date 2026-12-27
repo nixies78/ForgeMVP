@@ -55,7 +55,7 @@ export function versionScript(source, v) {
     .replace(/(\bimport\s*\(\s*)(['"])([^'"\n]+\.m?js)\2/g, (m, a, q, s) => (isRelative(s) ? `${a}${q}${add(s)}${q}` : m))
     .replace(/(['"])((?:\.{0,2}\/)?[A-Za-z0-9_@./-]*\/[A-Za-z0-9_@./-]*\.json)\1/g, (m, q, s) => `${q}${add(s)}${q}`)
     /* a library file address built from a name: `data/library/${file}` */
-    .replace(/`([^`\n]*data\/library\/\$\{[A-Za-z_]+\})`/g, (m, s) => '`' + add(s) + '`')
+    .replace(/`([^`\n]*data\/(?:library|architecture)\/\$\{[A-Za-z_]+\}(?:\.json)?)`/g, (m, s) => '`' + add(s) + '`')
     /* a fetch that forces a re-check on every call would defeat the year-long cache of a versioned address */
     .replace(/,\s*\{\s*cache:\s*'no-cache'\s*\}\s*\)/g, ')');
 }
@@ -127,9 +127,9 @@ export function createVersioner(publicDir) {
       return versionHtml(html, v, { preloads: pre, fonts });
     },
     script: (source) => versionScript(source, v),
-    /** Cache-Control for a request: a ?v= address is kept for a year. */
+    /** Cache-Control for a request: this build's ?v= address is kept for a year; any other build's is not (its content may differ). */
     cacheControl(url) {
-      return /[?&]v=[0-9a-f]{6,}/.test(url || '') ? IMMUTABLE : null;
+      return (/[?&]v=([0-9a-f]{6,})/.exec(url || '') || [])[1] === v ? IMMUTABLE : null;
     }
   };
 }

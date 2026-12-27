@@ -131,7 +131,7 @@ function card(item) {
     ),
     el('div', { class: 'asked', text: item.text }),
     el('div', { class: 'ctx' },
-      el('span', {}, 'Page: ', el('a', { href: item.page.path.replace(/^\//, ''), target: '_blank', rel: 'noopener', text: item.page.path })),
+      el('span', {}, 'Page: ', el('a', { href: pageAddress(item.page.path), target: '_blank', rel: 'noopener', text: item.page.path })),
       item.page.screen ? el('span', {}, 'Screen: ', el('code', { text: item.page.screen })) : null,
       item.page.heading ? el('span', { text: `Heading: "${item.page.heading}"` }) : null,
       item.page.viewport ? el('span', { text: `Window: ${item.page.viewport}` }) : null,
@@ -156,13 +156,18 @@ function card(item) {
   );
 }
 
+/** The address of a noted page, always inside this site whatever was sent: a "javascript:" address never reaches a link or the preview. */
+function pageAddress(path) {
+  return `./${String(path || '').replace(/^[\\/]+/, '')}`;
+}
+
 /** A live preview of the page the note is about, scrolled to and outlining the element pointed at. */
 function togglePreview(item, holder) {
   if (holder.firstChild) {
     holder.replaceChildren();
     return;
   }
-  const frame = el('iframe', { class: 'preview', src: item.page.path.replace(/^\//, ''), title: `Preview of ${item.page.path}` });
+  const frame = el('iframe', { class: 'preview', src: pageAddress(item.page.path), title: `Preview of ${item.page.path}` });
   frame.addEventListener('load', () => {
     if (!item.target || !item.target.selector) return;
     /* The app keeps some state in the session, so a screen deep in the flow may not reproduce from the

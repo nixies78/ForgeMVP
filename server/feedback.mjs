@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { clientAddress } from './genmedia.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -117,6 +118,8 @@ function sitePath(value) {
   if (!s) return '';
   try {
     const u = new URL(s, 'http://site.local');
+    /* Only a page of this site: "javascript:" and "data:" addresses have no host, and the review page opens what is kept here. */
+    if (!/^https?:$/.test(u.protocol) || !/^\/(?!\/)/.test(u.pathname)) return '';
     return `${u.pathname}${u.search}${u.hash}`;
   } catch {
     return '';
@@ -349,7 +352,7 @@ export function createFeedbackHandler({ env = process.env, store = null, fetchIm
       }
     }
 
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || 'unknown';
+    const address = clientAddress(req);
     const teamOk = () => codeMatches(req.headers['x-forge-team-code'], codeFor(env));
     try {
       /* Anyone may add a note. */

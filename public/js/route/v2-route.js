@@ -186,7 +186,7 @@ export function reviewExtras(arch, a) {
   if (v.sure.players && v.playersId && a.band) {
     const pq = (arch.qdata.questions || []).find((q) => q.id === 'players');
     const ans = pq && pq.answers.find((x) => x.id === v.playersId);
-    if (ans) out.push({ key: 'players', label: 'How many play', answer: ans.label, why: (v.why || {}).players || '', iconKind: 'v2', id: ans.id });
+    if (ans) out.push({ key: 'players', label: 'How many play', answer: a.band === 'small' && v.playersId === 'online-small' ? 'Two to four' : ans.label, why: (v.why || {}).players || '', iconKind: 'v2', id: ans.id });
   }
   if (v.sure.pack && v.pack && v.pack !== 'none') {
     const k = kindOf(a);
@@ -295,16 +295,18 @@ export function guideSteps(arch, a, opts = {}) {
 /** "How do players play together?" is still a page when the sides answer did not settle it, or teams need a size. */
 function whoStillAsks(a) {
   const side = sideMode(a);
+  if (side === 'solo') return false; // one player plays with nobody, whatever size the nearest setup is made for
   return !side || a.mode !== side || a.mode === 'teams' || E.effBand(a) === 'any';
 }
 
 /** Is one step answered? */
-export function stepDone(arch, a, step) {
+export function stepDone(arch, a, step, opts = {}) {
   if (step === 'matching') return false;
   if (step === 'review') return Boolean(a.v2 && a.v2.review && a.v2.review.done);
   if (isBatch(step)) {
-    const keys = (guidePlan(arch, a, {}).batches.get(step)) || [];
-    return keys.every((k) => stepDone(arch, a, stepFor(k)));
+    /* The page's questions depend on the project's depth, so it must be asked with the same one. */
+    const keys = (guidePlan(arch, a, opts).batches.get(step)) || [];
+    return keys.length > 0 && keys.every((k) => stepDone(arch, a, stepFor(k)));
   }
   const key = keyOf(step);
   if (key) {
@@ -682,6 +684,13 @@ const TEAM_ONLY_PACKS = new Set(['team-shooter', 'battle-royale']);
  * so its page says it came from the description. A guessed answer is a real answer: the page shows it picked, and Next goes on.
  * `players` sets the player count when it is not chosen yet; a pack is taken only when none is picked. Returns the keys taken.
  */
+/** The words give a small group in numbers ("four friends", "2-4 players"), and not a squad inside something bigger. */
+export function saysSmallGroup(text) {
+  const t = String(text || '');
+  if (/\b(teams?|squads?|crews?|groups?) of\b|\b\d{2,3}[- ](players|people)\b/i.test(t)) return false;
+  return /\b(two|three|four|2|3|4)(\s*(-|to|or)\s*(three|four|3|4))?[- ](friends|players|people|mates|player co-?op)\b/i.test(t);
+}
+
 const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
 
 export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
@@ -758,6 +767,15 @@ export function applySuggestions(arch, a, text = a && a.desc) {
   v.guessed = v.guessed && typeof v.guessed === 'object' ? v.guessed : {};
   v.why = v.why && typeof v.why === 'object' ? v.why : {};
   v.suggested = v.suggested && typeof v.suggested === 'object' ? v.suggested : {};
+  /* "A co-op game for four friends" is two to four players, not the five to sixteen an online game usually is (2026-12-27). */
+  if ((!a.band || a.bandGuess) && a.band !== 'solo' && saysSmallGroup(text)) {
+    a.band = 'small';
+    a.bandGuess = true;
+    v.playersId = 'online-small';
+    v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
+    v.sure.players = true;
+    v.why.players = 'You wrote how many play';
+  }
   const questions = allQuestions(arch.qdata, null).filter((q) => !GUIDE_SKIP.has(q.key));
   const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, kind: v.kind || null, answers: v.answers });
   const taken = [];

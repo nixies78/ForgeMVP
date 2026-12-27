@@ -9,7 +9,7 @@
  * is never in the prompt and never written by the model.
  */
 
-import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
 import { describeGame, moneyLine } from '../public/js/business/engine.js';
 import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 import { rebuildDevices } from '../public/js/guide/resolve.js';
@@ -100,7 +100,7 @@ export function createGddWriteHandler(options = {}) {
   const limiter = options.limiter || createLimiter({ perMinute: 10 });
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'Too many AI calls this minute. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req, 48 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });

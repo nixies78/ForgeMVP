@@ -31,11 +31,22 @@
   .seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
   .seg button { border:0; background:#fff; padding:3px 10px; font:inherit; font-size:12px; cursor:pointer; }
   .seg button.on { background:var(--pur); color:#fff; }
-  #chart { display:flex; align-items:flex-end; gap:2px; height:150px; overflow-x:auto; padding-bottom:2px; border-bottom:1px solid var(--line); }
-  #chart .col { flex:1 0 8px; max-width:40px; min-width:6px; display:flex; flex-direction:column-reverse; height:100%; cursor:pointer; position:relative; }
+  /* The bars and the dates under them are two grids with the same columns, so a date always sits under its own bar. */
+  #plot { overflow-x:auto; } #chart, #days { display:grid; } #chart { height:180px; border-bottom:1px solid var(--line); }
+  #chart .col { display:flex; flex-direction:column-reverse; align-items:center; height:180px; min-width:0; cursor:pointer; padding:32px 1px 0; }
+  #chart .col em { font-style:normal; font-size:12px; font-weight:600; line-height:1.15; color:#33253f; text-align:center; padding-bottom:2px; } #chart .col em span { white-space:nowrap; } #chart.small .col em { font-size:10px; letter-spacing:-.02em; }
+  #chart .col i.rough, .roughkey { background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.55) 0 3px,transparent 3px 7px); } .roughkey { background-color:#7a7a7a; }
+  #chart .col:focus-visible { outline:2px solid var(--pur); outline-offset:-2px; }
+  #tip { position:fixed; z-index:40; max-width:min(420px,calc(100vw - 16px)); background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px rgba(30,10,60,.18); padding:8px 12px; font-size:12px; pointer-events:none; } #tip b { font-size:13px; } #tip div { margin-top:4px; }
+  #tests { margin-top:10px; } #tests h3 { font-size:14px; margin:0 0 4px; } #tests tbody tr { cursor:pointer; } #tests tbody tr:hover { background:#f5effc; }
+  #chart .col.first { box-shadow:inset 1px 0 0 #b9aacb; }
   #chart .col:hover { outline:2px solid #8a6fb0; outline-offset:0; }
   #chart .col.sel { outline:2px solid var(--acc); }
-  #chart .col i { display:block; width:100%; }
+  #chart .col i { display:block; width:100%; max-width:64px; flex:none; }
+  #days { font-size:12px; line-height:1.25; color:var(--mut); } #days b { display:block; color:#33253f; font-weight:600; }
+  #days .d { text-align:center; padding-top:4px; white-space:nowrap; min-width:0; } #days.tight .d { font-size:10px; } #days.snug .d { font-size:11px; letter-spacing:-.02em; }
+  #days .h { grid-row:1; font-size:10px; padding-top:3px; white-space:nowrap; width:0; } #days .band { grid-row:2; min-width:0; box-shadow:inset 1px 0 0 #b9aacb; margin-top:3px; padding:2px 0 3px; white-space:nowrap; }
+  #days .band:nth-child(even) { background:#f5effc; } #days .band span { position:sticky; left:0; display:inline-block; padding:0 6px; } #days .band.end { direction:rtl; } #days .band.end span { direction:ltr; }
   #axis { display:flex; justify-content:space-between; font-size:11px; color:var(--mut); margin-top:3px; }
   .legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:5px; } .legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
@@ -120,11 +131,13 @@
   </div>
 
   <div class="card">
-    <h2>Reports coming in
+    <h2><span id="chartTitle">Time spent testing</span>
+      <span class="seg" id="segShow"><button data-v="time" class="on">Time spent</button><button data-v="reports">Reports</button></span>
       <span class="seg" id="segBy"><button data-v="model" class="on">By model</button><button data-v="person">By person</button><button data-v="game">By game</button></span>
       <span class="seg" id="segBucket"><button data-v="auto" class="on">Auto</button><button data-v="hour">Per hour</button><button data-v="day">Per day</button></span>
       <span class="mut" style="font-weight:400;font-size:12px">Click a bar to look at just that time.</span></h2>
-    <div id="chart"></div><div id="axis"></div><div class="legend" id="legend"></div><p class="mut" id="spendnote" style="font-size:12px;margin:6px 0 0"></p><p class="mut" id="cutnote" style="font-size:12px;margin:6px 0 0"></p>
+    <div id="plot"><div id="chart"></div><div id="days"></div></div><div id="axis"></div><div class="legend" id="legend"></div><p class="mut" id="spendnote" style="font-size:12px;margin:6px 0 0"></p><p class="mut" id="cutnote" style="font-size:12px;margin:6px 0 0"></p>
+    <div id="tests" hidden></div><div id="tip" role="tooltip" hidden></div>
   </div>
 
   <div class="card">
@@ -151,7 +164,8 @@ const grpTag = (r) => '<span class="tag ' + (r.cohort === 'control' ? 'c' : 'g')
 const moneyRun = (sp) => !sp || sp.usd == null ? '<span class="mut">–</span>' : '<span title="' + esc('Estimated. ' + sp.note) + '">~$' + sp.usd.toFixed(2) + (sp.basis === 'minutes' ? '<span class="sub"> from ' + Math.round(sp.active_min) + ' active min</span>' + (sp.elapsed_min != null && sp.elapsed_min - sp.active_min >= 5 ? '<span class="warn">idle gaps left out</span>' : '') + (sp.overlaps ? '<span class="warn">overlaps ' + sp.overlaps + '</span>' : '') : '<span class="sub"> from tokens</span>') + '</span>';
 const promptsCell = (r) => r.prompts == null ? '<span class="mut" title="No prompt count reported for this run">–</span>' : r.prompts + (r.corrections != null ? ' <span class="sub" title="' + (r.human_basis === 'agent-reported' ? 'reported by the agent' : '') + '">(' + r.corrections + ' correction' + (r.corrections === 1 ? '' : 's') + (r.prompts_to_working != null ? ', working at ' + r.prompts_to_working : '') + ')</span>' : r.follow_ups_hooks ? ' <span class="sub">(' + r.follow_ups_hooks + ' follow-ups)</span>' : '');
 const CAM = (n) => n ? '<span class="cam" title="' + n + ' screenshot' + (n === 1 ? '' : 's') + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>' + n + '</span>' : '';
-const state = { sel: new Set(), f: { person: '', game: '', period: '0', status: '', cohort: '', model: '', tests: false, from: null, to: null }, by: 'model', bucket: 'auto', data: null, sort: ['started_at', -1], shown: 40, picked: null, view: 'games' };
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const state = { sel: new Set(), f: { person: '', game: '', period: '0', status: '', cohort: '', model: '', tests: false, from: null, to: null }, by: 'model', bucket: 'auto', show: 'time', data: null, sort: ['started_at', -1], shown: 40, picked: null, view: 'games' };
 let timer = null;
 
 async function api(path, opts) { const r = await fetch(path, { credentials: 'same-origin', ...opts }); let j = null; try { j = await r.json(); } catch {} return { ok: r.ok, status: r.status, j }; }
@@ -179,9 +193,12 @@ function query() {
   const f = state.f; const q = new URLSearchParams();
   if (f.person) q.set('person', f.person); if (f.game) q.set('game', f.game); if (f.status) q.set('status', f.status); if (f.cohort) q.set('cohort', f.cohort); if (f.model) q.set('model', f.model); if (f.tests) q.set('tests', '1');
   let from = f.from, to = f.to;
-  if (!from && f.period !== '0') from = new Date(Date.now() - Number(f.period) * 86400000).toISOString();
-  if (from) q.set('from', from); if (to) q.set('to', to);
-  q.set('by', state.by); if (state.bucket !== 'auto') q.set('bucket', state.bucket);
+  if (!from && f.period !== '0') { // whole days of the viewer's own, today included, so every bar is a full day; "last 24 hours" stays exact
+    const d = new Date(); if (Number(f.period) > 1) { d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - Number(f.period) + 1); } else d.setTime(d.getTime() - 86400000);
+    from = d.toISOString();
+  }
+  if (from) q.set('from', from); if (to) q.set('to', to); if (from) q.set('active', '1'); // every run worked on in that time, not only those that started in it
+  q.set('by', state.by); q.set('tz', TZ); if (state.bucket !== 'auto') q.set('bucket', state.bucket);
   return q.toString();
 }
 async function load() {
@@ -203,7 +220,22 @@ function fillSelect(sel, items, current, first) {
 }
 function ago(iso) { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; }
 const fmtMin = (m) => (m == null ? '' : m >= 120 ? Math.round(m / 6) / 10 + ' h' : m + ' min');
-const when = (iso) => iso.slice(0, 16).replace('T', ' ');
+/* Friendly dates for the chart, in the viewer's own time zone: "14 Dec", "Mon", "06:00". */
+const inTz = (o) => { const f = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...o }); return (iso) => f.format(new Date(iso)); };
+const dayOf = inTz({ day: 'numeric', month: 'short' }), weekdayOf = inTz({ weekday: 'short' }), hourOf = inTz({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const niceDay = (iso) => weekdayOf(iso) + ' ' + dayOf(iso);
+/** "Mon 14 Dec, 09:12", the one way a moment is written on this page. */
+const when = (iso) => niceDay(iso) + ', ' + hourOf(iso);
+/** Minutes in plain form: "3h 20m", "45m". */
+const plain = (min) => { const m = Math.round(min); return min > 0 && m === 0 ? '<1m' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + m % 60 + 'm' : ''); };
+/** Working time, with ~ when it is an estimate. */
+const worked = (min, rough) => (rough && min > 0 ? '~' : '') + plain(min);
+/** "Mon 14 Dec" for a whole day, "Mon 14 Dec, 06:00 to 07:00" for part of one. */
+function niceSpan(a, b) {
+  const day = hourOf(a) === '00:00' && hourOf(b) === '00:00', last = new Date(new Date(b) - 1).toISOString();
+  if (day) return niceDay(a) === niceDay(last) ? niceDay(a) : niceDay(a) + ' to ' + niceDay(last);
+  return niceDay(a) + ', ' + hourOf(a) + ' to ' + (niceDay(a) === niceDay(last) ? '' : niceDay(b) + ', ') + hourOf(b);
+}
 
 function paint() {
   const d = state.data;
@@ -215,7 +247,7 @@ function paint() {
   $('fTestsLbl').textContent = 'Show test rows (' + d.tests_count + ' hidden by default)';
   paintFilters(d); paintPie(d);
   const k = d.kpis;
-  $('kpis').innerHTML = [['Runs', k.runs + (k.running ? ' (' + k.running + ' open)' : '')], ['People', k.people], ['Games', k.games], ['Reports in', k.reports], ['Run minutes', k.minutes], ['Spend (rough)', money(k.spend)], ['Problems', k.problems], ['Minutes lost', k.minutes_lost]].map(([l, v]) => '<div class="kpi"><b>' + esc(v) + '</b><span>' + l + '</span></div>').join('');
+  $('kpis').innerHTML = [['Runs', k.runs + (k.running ? ' (' + k.running + ' open)' : '')], ['People', k.people], ['Games', k.games], ['Reports in', k.reports], ['Working time', worked(k.working, k.working_rough)], ['Spend (rough)', money(k.spend)], ['Problems', k.problems], ['Minutes lost', k.minutes_lost]].map(([l, v]) => '<div class="kpi"><b>' + esc(v) + '</b><span>' + l + '</span></div>').join('');
   paintDefGroup(d); updateUnknown(); paintCompare(d.compare); paintChart(d.activity); paintRuns();
 }
 function paintDefGroup(d) {
@@ -226,7 +258,7 @@ function paintDefGroup(d) {
 }
 function paintCompare(c) {
   const el = $('cmpCard'); if (!c) { el.hidden = true; return; }
-  const cols = [['runs', 'Runs'], ['games', 'Games'], ['avg_minutes', 'Avg length (min)'], ['avg_problems', 'Avg problems per run'], ['avg_minutes_lost', 'Avg minutes lost per run'], ['avg_prompts', 'Avg prompts per run'], ['avg_corrections', 'Avg corrections per run'], ['avg_prompts_to_working', 'Avg prompts to first working version'], ['shipped', 'Shipped']];
+  const cols = [['runs', 'Runs'], ['games', 'Games'], ['avg_minutes', 'Avg start to end (min)'], ['avg_problems', 'Avg problems per run'], ['avg_minutes_lost', 'Avg minutes lost per run'], ['avg_prompts', 'Avg prompts per run'], ['avg_corrections', 'Avg corrections per run'], ['avg_prompts_to_working', 'Avg prompts to first working version'], ['shipped', 'Shipped']];
   el.hidden = false;
   el.innerHTML = '<h2>Control against test <span class="mut" style="font-weight:400;font-size:12px">each run counts as its effective group: what it reported, or what you set, or the default above</span></h2><table><tr><th></th>' + cols.map(([, l]) => '<th>' + l + '</th>').join('') + '</tr>' + ['control', 'test'].filter((k) => c[k]).map((k) => '<tr><td><span class="tag ' + (k === 'control' ? 'c' : '') + '">' + k.toUpperCase() + '</span></td>' + cols.map(([f]) => '<td>' + (c[k][f] == null ? '-' : c[k][f]) + '</td>').join('') + '</tr>').join('') + '</table>';
 }
@@ -238,7 +270,7 @@ function activeFilters(d) {
   if (f.model) out.push(['Model: ' + f.model, 'model']);
   if (f.status) out.push(['Status: ' + (f.status === 'running' ? 'still running' : 'finished'), 'status']);
   if (f.cohort) out.push(['Group: ' + f.cohort, 'cohort']);
-  if (f.from) out.push(['Time: ' + when(f.from) + (f.to ? ' to ' + when(f.to) : ' onwards') + ' (from the chart)', 'time']);
+  if (f.from) out.push(['Time: ' + (f.to ? niceSpan(f.from, f.to) : niceDay(f.from) + ' onwards') + ' (from the chart)', 'time']);
   else if (f.period !== '0') out.push(['Period: ' + PERIODS[f.period], 'period']);
   if (f.tests) out.push(['Test rows shown', 'tests']);
   return out;
@@ -279,7 +311,7 @@ function paintPie(d) {
   }).join('');
   el.innerHTML = '<svg viewBox="0 0 200 200" width="190" height="190" role="img" aria-label="Share of time by activity">' + arcs + '<text x="100" y="97" text-anchor="middle" font-size="20" font-weight="700" fill="#2a1a40">' + esc(fmtMin(ts.total_min)) + '</text><text x="100" y="115" text-anchor="middle" font-size="11" fill="#777">in ' + ts.runs + ' run' + (ts.runs === 1 ? '' : 's') + '</text></svg>' +
     '<div class="legend" style="flex-direction:column;gap:4px;font-size:13px">' + ts.parts.map((p) => '<span><i style="background:' + kc(p.k) + '"></i><b>' + esc(p.k) + '</b> ' + p.pct + '% · ' + esc(fmtMin(p.min)) + '</span>').join('') + '</div>';
-  $('pienote').textContent = ts.measured === ts.runs ? 'From each session\'s own activity numbers.' : (ts.measured ? ts.measured + ' of ' + ts.runs + ' runs have the session\'s own activity numbers; the rest use their logged stages (planning, building, testing...).' : 'Built from the stages each run logged (planning, building, testing...), not from the session\'s own activity numbers.');
+  $('pienote').textContent = (ts.measured === ts.runs ? 'From each session\'s own activity numbers.' : (ts.measured ? ts.measured + ' of ' + ts.runs + ' runs have the session\'s own activity numbers; the rest use their logged stages (planning, building, testing...).' : 'Built from the stages each run logged (planning, building, testing...), not from the session\'s own activity numbers.')) + ' This is each session\'s own record, so it can add up to more than the working time below.';
 }
 $('pieGame').addEventListener('change', (e) => { state.f.game = e.target.value; state.shown = 40; load(); });
 
@@ -293,38 +325,128 @@ $('chips').addEventListener('click', (e) => {
   load();
 });
 
-function paintChart(a) {
-  const ch = $('chart');
-  if (!a.buckets.length) { ch.innerHTML = '<p class="mut" style="margin:auto">Nothing in this period.</p>'; $('legend').innerHTML = $('axis').innerHTML = ''; return; }
-  const max = Math.max(1, ...a.total);
-  ch.innerHTML = a.buckets.map((b, i) => {
-    const sel = state.f.from && new Date(b).getTime() === new Date(state.f.from).getTime();
-    return '<div class="col' + (sel ? ' sel' : '') + '" data-i="' + i + '" title="' + esc(when(b)) + (a.bucket === 'hour' ? ' UTC' : '') + ': ' + a.total[i] + ' reports">' +
-      a.keys.map((key, ki) => a.series[key][i] ? '<i style="height:' + (a.series[key][i] / max * 100) + '%;background:' + COLORS[ki % COLORS.length] + '"></i>' : '').join('') + '</div>';
-  }).join('');
-  $('axis').innerHTML = '<span>' + esc(when(a.buckets[0])) + '</span><span>' + (a.bucket === 'hour' ? 'one bar = one hour (UTC)' : 'one bar = one day (UTC)') + ' · tallest = ' + max + ' reports</span><span>' + esc(when(a.buckets[a.buckets.length - 1])) + '</span>';
-  $('legend').innerHTML = a.keys.map((k, i) => '<span><i style="background:' + COLORS[i % COLORS.length] + '"></i>' + esc(k) + '</span>').join('');
-  $('cutnote').textContent = a.cutover ? 'The report log began ' + when(a.cutover) + '. Before then, bars are rebuilt from run starts, stages and problems.' : 'No report log yet: bars are rebuilt from run starts, stages and problems.';
-  ch.onclick = (e) => {
-    const col = e.target.closest('.col'); if (!col) return;
-    const i = Number(col.dataset.i); const step = a.bucket === 'hour' ? 3600000 : 86400000;
-    state.f.from = a.buckets[i]; state.f.to = new Date(new Date(a.buckets[i]).getTime() + step).toISOString(); state.f.period = '0'; $('fPeriod').value = '0'; load();
-  };
+const dayTotal = (list, rough) => { const n = list.reduce((x, y) => x + y, 0); return state.show === 'time' ? worked(n, rough.some(Boolean)) : n + (n === 1 ? ' report' : ' reports'); };
+/** The dates under the bars. Per day: every day gets its date and weekday, shortened when narrow. Per hour: hours, then a strip per day. */
+function paintDays(a) {
+  const el = $('days'), n = a.buckets.length, w = $('plot').clientWidth / n;
+  el.classList.remove('tight', 'snug');
+  if (a.bucket === 'day') {
+    const full = w >= 40, short = !full && w >= 21, every = full || short ? 1 : Math.ceil(44 / w);
+    el.classList.toggle('tight', short); el.classList.toggle('snug', full && w < 48);
+    el.innerHTML = a.buckets.map((b, i) => {
+      if ((n - 1 - i) % every) return '';
+      const [num, mon] = dayOf(b).split(' ');
+      const span = every > 1 ? Math.min(every, i + 1) : 1; // thinned labels borrow the room of the days before them
+      return '<div class="d" style="grid-column:' + (i + 2 - span) + ' / ' + (i + 2) + (every > 1 ? ';text-align:right' : '') + '"><b>' + (full || every > 1 ? num + ' ' + mon : num) + '</b>' + weekdayOf(b) + (short && (i === 0 || num === '1') ? '<br>' + mon : '') + '</div>';
+    }).join('');
+    return;
+  }
+  const day = state.show === 'time' ? a.time.total : a.total;
+  const cw = Math.max(7, w), step = [1, 2, 3, 6, 12].find((s) => s * cw >= 40) || 12;
+  const starts = a.buckets.map((b, i) => i).filter((i) => i === 0 || dayOf(a.buckets[i]) !== dayOf(a.buckets[i - 1]));
+  el.innerHTML = starts.map((s, k) => {
+    const e = starts[k + 1] ?? n, room = (e - s) * cw, b = a.buckets[s], end = k === starts.length - 1 && k > 0 && room < 56;
+    const text = room >= 56 || end || starts.length === 1 ? '<span><b>' + dayOf(b) + '</b>' + weekdayOf(b) + (room >= 110 ? ' · ' + dayTotal(day.slice(s, e), a.time.any_rough.slice(s, e)) : '') + '</span>' : '';
+    return '<div class="band' + (end ? ' end' : '') + '" title="' + esc(niceDay(b)) + '" style="grid-column:' + (s + 1) + ' / ' + (e + 1) + '">' + text + '</div>';
+  }).join('') + a.buckets.map((b, i) => (Number(hourOf(b).slice(0, 2)) % step === 0 && (n - i) * cw >= 32 ? '<div class="h" style="grid-column:' + (i + 1) + '">' + hourOf(b) + '</div>' : '')).join('');
 }
+let resizing = null;
+addEventListener('resize', () => { clearTimeout(resizing); resizing = setTimeout(() => { if (state.data && state.data.activity.buckets.length) { paintDays(state.data.activity); fitTotals(state.data.activity.buckets.length); } }, 120); });
 
-const COLS = [['started_at', 'Started (UTC)'], ['game', 'Game'], ['person', 'Person'], ['model_label', 'Model'], ['engine', 'Tool'], ['minutes', 'Length'], ['prompts', 'Prompts'], ['spend', 'Spend (rough)'], ['breakdown', 'Where the time went'], ['problems', 'Problems'], ['reports', 'Reports'], ['status', 'State']];
-const GCOLS = [['last', 'Last run (UTC)'], ['game', 'Game'], ['people', 'People'], ['model', 'Model'], ['runs', 'Runs'], ['spend', 'Spend (rough)'], ['minutes', 'Total time'], ['breakdown', 'Where the time went'], ['problems', 'Problems'], ['top', 'Biggest problem'], ['outcome', 'State']];
+function paintChart(a) {
+  const ch = $('chart'), time = state.show === 'time';
+  $('chartTitle').textContent = time ? 'Time spent testing' : 'Reports coming in';
+  hideTip(); paintTests(a);
+  if (!a.buckets.length) { ch.innerHTML = '<p class="mut" style="margin:auto">Nothing in this period.</p>'; $('legend').innerHTML = $('axis').innerHTML = $('days').innerHTML = $('cutnote').textContent = ''; ch.style.gridTemplateColumns = ''; return; }
+  const total = time ? a.time.total : a.total, series = time ? a.time.series : a.series, max = Math.max(...total) || 1;
+  const plot = $('plot'), n = a.buckets.length, hourly = a.bucket === 'hour';
+  /* Stay where the person scrolled to when the page refreshes; start at the newest bars. */
+  const atEnd = plot.dataset.n !== a.bucket + n || plot.scrollLeft + plot.clientWidth >= plot.scrollWidth - 4;
+  const cols = 'repeat(' + n + ',minmax(' + (hourly ? 7 : 4) + 'px,1fr))';
+  ch.style.gridTemplateColumns = $('days').style.gridTemplateColumns = cols;
+  ch.innerHTML = a.buckets.map((b, i) => {
+    const sel = n > 1 && state.f.from && b === state.f.from && a.edges[i + 1] === state.f.to, rough = time && a.time.any_rough[i];
+    const text = time ? worked(total[i], rough) : String(total[i]);
+    const part = (v, ki, cls) => (v > 0 ? '<i' + cls + ' style="height:' + (v / max * 100) + '%;background-color:' + COLORS[ki % COLORS.length] + '"></i>' : '');
+    return '<div class="col' + (sel ? ' sel' : '') + (hourly && i && hourOf(b) === '00:00' ? ' first' : '') + '" data-i="' + i + '"' + (a.tests[i].length ? ' tabindex="0" role="button" aria-label="' + esc(niceSpan(b, a.edges[i + 1]) + ': ' + (time ? text + ' working time' : text + ' reports') + ', ' + a.tests[i].length + (a.tests[i].length === 1 ? ' test' : ' tests')) + '"' : '') + '>' +
+      a.keys.map((key, ki) => { const r = time ? a.time.rough[key][i] : 0; return part(series[key][i] - r, ki, '') + part(r, ki, ' class="rough"'); }).join('') +
+      (total[i] > 0 ? '<em>' + text.split(' ').map((x) => '<span>' + esc(x) + '</span>').join(' ') + '</em>' : '') + '</div>';
+  }).join('');
+  paintDays(a); fitTotals(n);
+  if (atEnd) plot.scrollLeft = plot.scrollWidth;
+  plot.dataset.n = a.bucket + n;
+  const anyRough = time && a.time.any_rough.some(Boolean);
+  $('axis').textContent = 'One bar = one ' + (hourly ? 'hour' : 'day') + ', ' + (a.tz === 'UTC' ? 'UTC' : 'your local time') + (a.trimmed ? ' · only the newest ' + n + ' bars are shown' : '');
+  $('legend').innerHTML = a.keys.map((k, i) => (series[k].some((v) => v > 0) ? '<span><i style="background:' + COLORS[i % COLORS.length] + '"></i>' + esc(k) + '</span>' : '')).join('') + (anyRough ? '<span><i class="roughkey"></i>Estimate</span>' : '');
+  $('cutnote').textContent = time
+    ? 'Working time counts from one report to the next and leaves out gaps of more than 10 minutes.' + (anyRough ? ' ~ and stripes mark an estimate: the run reported nothing between its start and end, so its whole length is counted.' : '')
+    : a.cutover ? 'The report log began ' + when(a.cutover) + '. Before then, bars are rebuilt from run starts, stages and problems.' : 'No report log yet: bars are rebuilt from run starts, stages and problems.';
+}
+/** Totals above the bars: full size, then small, then none when the bars are too thin to carry them. */
+function fitTotals(n) {
+  const w = $('plot').clientWidth / n;
+  $('chart').classList.toggle('small', w < 52);
+  $('chart').querySelectorAll('em').forEach((x) => { x.hidden = w < 21; });
+}
+const testLine = (a, [code, min]) => { const r = a.runs[code]; return { r, code, time: min > 0 ? worked(min, r.rough) : 'too few reports to time' }; };
+function showTip(col) {
+  const a = state.data.activity, i = Number(col.dataset.i), list = a.tests[i]; if (!list || !list.length) return hideTip();
+  const tip = $('tip'), at = col.getBoundingClientRect();
+  tip.innerHTML = '<b>' + esc(niceSpan(a.buckets[i], a.edges[i + 1])) + '</b> · ' + esc(worked(a.time.total[i], a.time.any_rough[i])) + ' working, ' + a.total[i] + (a.total[i] === 1 ? ' report' : ' reports') +
+    list.slice(0, 6).map((x) => { const t = testLine(a, x); return '<div>' + esc(t.r.game) + ' · ' + esc(t.r.person || 'unknown person') + ' · ' + esc(t.r.model) + '<br><span class="mut">started ' + esc(when(t.r.started_at)) + ' · ' + esc(t.time) + '</span></div>'; }).join('') +
+    (list.length > 6 ? '<div class="mut">and ' + (list.length - 6) + ' more: click the bar to see them all</div>' : '');
+  tip.hidden = false;
+  tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, at.right + 8 + tip.offsetWidth > innerWidth ? at.left - tip.offsetWidth - 8 : at.right + 8)) + 'px';
+  tip.style.top = Math.max(8, Math.min(innerHeight - tip.offsetHeight - 8, at.top)) + 'px';
+}
+function hideTip() { $('tip').hidden = true; }
+/** After a bar is clicked: every test in it. The times are the part inside that bar, so they add up to its total. */
+function paintTests(a) {
+  const el = $('tests'), f = state.f; el.hidden = !(f.from && f.to); if (el.hidden) { el.innerHTML = ''; return; }
+  const sum = new Map(); a.tests.forEach((t) => t.forEach(([c, m]) => sum.set(c, (sum.get(c) || 0) + m)));
+  const list = [...sum.entries()].sort((x, y) => (a.runs[x[0]].started_at < a.runs[y[0]].started_at ? -1 : 1));
+  const all = a.time.total.reduce((x, y) => x + y, 0);
+  el.innerHTML = '<h3>Tests on ' + esc(niceSpan(f.from, f.to)) + ' <span class="mut" style="font-weight:400">' + list.length + (list.length === 1 ? ' test' : ' tests') + ', ' + esc(worked(all, a.time.any_rough.some(Boolean))) + ' working time</span></h3>' +
+    (list.length ? '<div class="wrap"><table><thead><tr><th>Started</th><th>Game</th><th>Person</th><th>Model</th><th>Working time</th></tr></thead><tbody>' + list.map((x) => { const t = testLine(a, x), r = t.r, more = [];
+      if (r.working - x[1] >= 0.5) more.push(plain(r.working) + ' in the whole run'); if (r.rough) more.push('estimate'); else if (r.minutes != null && r.minutes - r.working >= 5) more.push(plain(r.minutes) + ' start to end'); if (r.open) more.push('not finished');
+      return '<tr data-run="' + esc(t.code) + '" tabindex="0"><td>' + esc(when(r.started_at)) + '</td><td class="game">' + esc(r.game) + '</td><td>' + esc(r.person || 'unknown person') + '</td><td>' + esc(r.model) + '</td><td>' + esc(t.time) + (more.length ? '<div class="sub">' + esc(more.join(', ')) + '</div>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '');
+}
+function pickBar(col) {
+  const a = state.data.activity, i = Number(col.dataset.i); hideTip();
+  state.f.from = a.buckets[i]; state.f.to = a.edges[i + 1]; state.f.period = '0'; $('fPeriod').value = '0'; load();
+}
+for (const [on, off] of [['mouseover', 'mouseleave'], ['focusin', 'focusout']]) {
+  $('chart').addEventListener(on, (e) => { const col = e.target.closest('.col'); if (col) showTip(col); else hideTip(); });
+  $('chart').addEventListener(off, hideTip);
+}
+$('plot').addEventListener('scroll', hideTip); addEventListener('scroll', hideTip, { passive: true });
+$('chart').addEventListener('click', (e) => { const col = e.target.closest('.col'); if (col) pickBar(col); });
+$('chart').addEventListener('keydown', (e) => { const col = e.target.closest('.col'); if (e.key === 'Escape') hideTip(); if (col && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pickBar(col); } });
+for (const ev of ['click', 'keydown']) $('tests').addEventListener(ev, (e) => { const tr = e.target.closest('tr[data-run]'); if (tr && (ev === 'click' || e.key === 'Enter')) openRun(tr.dataset.run); });
+$('segShow').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.show = b.dataset.v; [...$('segShow').children].forEach((x) => x.classList.toggle('on', x === b)); if (state.data) paintChart(state.data.activity); });
+
+/** A run's working time (the part in the chosen time, as in the chart), with the whole run and start to end underneath when they differ. */
+function workCell(r) {
+  const el = r.minutes != null ? r.minutes : r.minutes_so_far, more = [];
+  if (r.working - r.working_in >= 0.5) more.push(plain(r.working) + ' in the whole run');
+  if (r.working_rough) more.push('estimate: nothing reported in between');
+  else if (el != null && el - r.working >= 5) more.push(plain(el) + ' start to end');
+  if (r.minutes == null) more.push('not finished');
+  return esc(worked(r.working_in, r.working_rough)) + (more.length ? '<div class="sub">' + esc(more.join(', ')) + '</div>' : '');
+}
+const COLS = [['started_at', 'Started'], ['game', 'Game'], ['person', 'Person'], ['model_label', 'Model'], ['engine', 'Tool'], ['working_in', 'Working time'], ['prompts', 'Prompts'], ['spend', 'Spend (rough)'], ['breakdown', 'Where the time went'], ['problems', 'Problems'], ['reports', 'Reports'], ['status', 'State']];
+const GCOLS = [['last', 'Last run'], ['game', 'Game'], ['people', 'People'], ['model', 'Model'], ['runs', 'Runs'], ['spend', 'Spend (rough)'], ['working', 'Working time'], ['breakdown', 'Where the time went'], ['problems', 'Problems'], ['top', 'Biggest problem'], ['outcome', 'State']];
 const gsort = { k: 'last', dir: -1 };
 function paintGames() {
   const d = state.data; const { k, dir } = gsort;
-  const val = (g) => ({ last: g.last, game: g.game.toLowerCase(), people: g.people.length, model: g.models.join(', '), spend: g.spend.usd, runs: g.runs, minutes: g.minutes, breakdown: g.breakdown.parts.reduce((n, p) => n + p.min, 0), problems: g.minutes_lost, top: g.top_problem ? g.top_problem.minutes_lost : -1, outcome: g.outcome || '' })[k];
+  const val = (g) => ({ last: g.last, game: g.game.toLowerCase(), people: g.people.length, model: g.models.join(', '), spend: g.spend.usd, runs: g.runs, working: g.working, breakdown: g.breakdown.parts.reduce((n, p) => n + p.min, 0), problems: g.minutes_lost, top: g.top_problem ? g.top_problem.minutes_lost : -1, outcome: g.outcome || '' })[k];
   const rows = [...d.game_rows].sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * dir);
   $('runs').querySelector('thead tr').innerHTML = GCOLS.map(([c, l]) => '<th data-g="' + c + '" class="' + (c === k ? 'sorted' + (dir > 0 ? ' asc' : '') : '') + '">' + l + '</th>').join('');
   const kinds = new Set();
   $('runs').querySelector('tbody').innerHTML = rows.map((g) => {
     const tot = g.breakdown.parts.reduce((n, p) => n + p.min, 0); g.breakdown.parts.forEach((p) => kinds.add(p.k));
     const bar = tot ? '<div class="mini" title="' + esc(g.breakdown.parts.map((p) => p.k + ' ' + p.min + ' min').join(', ')) + '">' + g.breakdown.parts.map((p) => '<i style="width:' + (p.min / tot * 100) + '%;background:' + kc(p.k) + '"></i>').join('') + '</div>' : '<span class="mut">no time recorded</span>';
-    return '<tr data-game="' + esc(g.id) + '" class="' + (g.test ? 'test' : '') + '"><td>' + esc(when(g.last)) + '<div class="sub">' + esc(ago(g.last)) + '</div></td><td class="game">' + esc(g.game) + (g.test ? ' <span class="tag t">TEST</span>' : '') + CAM(g.shots) + g.cohorts.map((c) => ' <span class="tag c">' + esc(c.toUpperCase()) + '</span>').join('') + (g.description ? '<div class="sub">' + esc(g.description.slice(0, 90)) + '</div>' : '') + '</td><td>' + (g.people.length ? esc(g.people.join(', ')) : '<span class="mut">unknown person</span>') + '</td><td>' + esc(g.models.join(', ')) + '</td><td>' + g.runs + (g.open ? ' <span class="tag">' + g.open + ' open</span>' : '') + '</td><td>' + money(g.spend) + '</td><td>' + esc(fmtMin(g.minutes) || '-') + '</td><td>' + bar + '</td><td>' + g.problems + (g.minutes_lost ? ' <span class="mut">(' + g.minutes_lost + ' min lost)</span>' : '') + '</td><td>' + (g.top_problem ? esc(g.top_problem.title) + '<div class="sub">' + g.top_problem.count + ' time' + (g.top_problem.count === 1 ? '' : 's') + (g.top_problem.minutes_lost ? ', ' + g.top_problem.minutes_lost + ' min lost' : '') + '</div>' : '<span class="mut">none</span>') + '</td><td><span class="tag">' + esc(g.outcome || '') + '</span></td></tr>';
+    return '<tr data-game="' + esc(g.id) + '" class="' + (g.test ? 'test' : '') + '"><td>' + esc(when(g.last)) + '<div class="sub">' + esc(ago(g.last)) + '</div></td><td class="game">' + esc(g.game) + (g.test ? ' <span class="tag t">TEST</span>' : '') + CAM(g.shots) + g.cohorts.map((c) => ' <span class="tag c">' + esc(c.toUpperCase()) + '</span>').join('') + (g.description ? '<div class="sub">' + esc(g.description.slice(0, 90)) + '</div>' : '') + '</td><td>' + (g.people.length ? esc(g.people.join(', ')) : '<span class="mut">unknown person</span>') + '</td><td>' + esc(g.models.join(', ')) + '</td><td>' + g.runs + (g.open ? ' <span class="tag">' + g.open + ' open</span>' : '') + '</td><td>' + money(g.spend) + '</td><td>' + esc(worked(g.working, g.working_rough)) + '</td><td>' + bar + '</td><td>' + g.problems + (g.minutes_lost ? ' <span class="mut">(' + g.minutes_lost + ' min lost)</span>' : '') + '</td><td>' + (g.top_problem ? esc(g.top_problem.title) + '<div class="sub">' + g.top_problem.count + ' time' + (g.top_problem.count === 1 ? '' : 's') + (g.top_problem.minutes_lost ? ', ' + g.top_problem.minutes_lost + ' min lost' : '') + '</div>' : '<span class="mut">none</span>') + '</td><td><span class="tag">' + esc(g.outcome || '') + '</span></td></tr>';
   }).join('') || '<tr><td colspan="11" class="mut">No games match these filters.</td></tr>';
   $('runsNote').textContent = rows.length + ' game' + (rows.length === 1 ? '' : 's') + ' · ' + d.runs_total + ' runs · click a game for its time breakdown and biggest problems';
   $('more').hidden = true;
@@ -339,7 +461,7 @@ function paintRuns() {
   const body = rows.slice(0, state.shown).map((r) => {
     const tot = sumB(r); r.breakdown.parts.forEach((p) => kinds.add(p.k));
     const bar = tot ? '<div class="mini" title="' + esc(r.breakdown.parts.map((p) => p.k + ' ' + p.min + ' min').join(', ') + (r.breakdown.waiting != null ? ', waiting for the person ' + r.breakdown.waiting + ' min' : '')) + '">' + r.breakdown.parts.map((p) => '<i style="width:' + (p.min / tot * 100) + '%;background:' + kc(p.k) + '"></i>').join('') + '</div>' : '<span class="mut">no time recorded</span>';
-    return '<tr data-code="' + esc(r.code) + '" class="' + (r.test ? 'test' : '') + '"><td><input type="checkbox" class="pick" data-pick="' + esc(r.code) + '"' + (state.sel.has(r.code) ? ' checked' : '') + ' aria-label="Select this run"></td><td>' + esc(when(r.started_at)) + '<div class="sub">' + esc(ago(r.started_at)) + '</div></td><td class="game">' + esc(r.game) + (r.test ? ' <span class="tag t">TEST</span>' : '') + CAM(r.shots) + ' ' + grpTag(r) + (r.revision ? ' <span class="tag">run ' + (r.revision + 1) + '</span>' : '') + '<div class="sub">' + esc(r.code) + '</div></td><td>' + (r.person ? esc(r.person) + (r.person_from === 'game name' ? ' <span class="tag p">name</span>' : '') : '<span class="mut">unknown person</span>') + '</td><td>' + esc(r.model_label) + (r.model_source === 'override' ? '<span class="setby" title="Reported by the agent as: ' + esc(r.model_reported || 'nothing') + '">set by you</span>' : r.model_source === 'game default' ? '<span class="setby" title="The agent reported nothing usable, so the game\'s default model is used">game default</span>' : '') + '</td><td>' + esc(r.engine || '') + '<div class="sub">' + esc(r.harness || '') + '</div></td><td>' + (r.minutes != null ? esc(fmtMin(r.minutes)) : r.minutes_so_far != null ? esc(fmtMin(r.minutes_so_far)) + '<div class="sub">so far, not finished</div>' : '') + '</td><td>' + promptsCell(r) + '</td><td>' + moneyRun(r.spend) + '</td><td>' + bar + '</td><td>' + r.problems + (r.minutes_lost ? ' <span class="sub">(' + r.minutes_lost + ' min lost)</span>' : '') + '</td><td>' + (r.reports || '<span class="mut">-</span>') + '</td><td>' + (r.status === 'running' ? '<span class="tag bad">open</span>' : '<span class="tag ok">' + esc(r.outcome || 'done') + '</span>') + '</td></tr>';
+    return '<tr data-code="' + esc(r.code) + '" class="' + (r.test ? 'test' : '') + '"><td><input type="checkbox" class="pick" data-pick="' + esc(r.code) + '"' + (state.sel.has(r.code) ? ' checked' : '') + ' aria-label="Select this run"></td><td>' + esc(when(r.started_at)) + '<div class="sub">' + esc(ago(r.started_at)) + '</div></td><td class="game">' + esc(r.game) + (r.test ? ' <span class="tag t">TEST</span>' : '') + CAM(r.shots) + ' ' + grpTag(r) + (r.revision ? ' <span class="tag">run ' + (r.revision + 1) + '</span>' : '') + '<div class="sub">' + esc(r.code) + '</div></td><td>' + (r.person ? esc(r.person) + (r.person_from === 'game name' ? ' <span class="tag p">name</span>' : '') : '<span class="mut">unknown person</span>') + '</td><td>' + esc(r.model_label) + (r.model_source === 'override' ? '<span class="setby" title="Reported by the agent as: ' + esc(r.model_reported || 'nothing') + '">set by you</span>' : r.model_source === 'game default' ? '<span class="setby" title="The agent reported nothing usable, so the game\'s default model is used">game default</span>' : '') + '</td><td>' + esc(r.engine || '') + '<div class="sub">' + esc(r.harness || '') + '</div></td><td>' + workCell(r) + '</td><td>' + promptsCell(r) + '</td><td>' + moneyRun(r.spend) + '</td><td>' + bar + '</td><td>' + r.problems + (r.minutes_lost ? ' <span class="sub">(' + r.minutes_lost + ' min lost)</span>' : '') + '</td><td>' + (r.reports || '<span class="mut">-</span>') + '</td><td>' + (r.status === 'running' ? '<span class="tag bad">open</span>' : '<span class="tag ok">' + esc(r.outcome || 'done') + '</span>') + '</td></tr>';
   }).join('');
   $('runs').querySelector('tbody').innerHTML = body || '<tr><td colspan="13" class="mut">No runs match these filters.</td></tr>';
   $('runsNote').textContent = d.runs_total + ' run' + (d.runs_total === 1 ? '' : 's') + (d.runs_total > d.runs.length ? ' (newest ' + d.runs.length + ' loaded)' : '') + ' · showing ' + Math.min(state.shown, rows.length);
@@ -505,7 +627,7 @@ let lbIndex = 0;
 function openShot(i) {
   if (!shotList.length) return; lbIndex = (i + shotList.length) % shotList.length; const x = shotList[lbIndex];
   let lb = $('lightbox'); if (!lb) { lb = document.createElement('div'); lb.id = 'lightbox'; document.body.appendChild(lb); }
-  lb.innerHTML = '<img alt="" src="api/dash/screenshot/' + esc(x.id) + '"><div class="bar"><button id="lbPrev" aria-label="Previous">&larr;</button><span>' + (lbIndex + 1) + ' of ' + shotList.length + ' · ' + esc(when(x.created_at)) + ' UTC' + (x.caption ? ' · ' + esc(x.caption) : '') + '</span><button id="lbNext" aria-label="Next">&rarr;</button><button class="del" id="lbDel">Delete</button><button id="lbClose">Close</button></div>';
+  lb.innerHTML = '<img alt="" src="api/dash/screenshot/' + esc(x.id) + '"><div class="bar"><button id="lbPrev" aria-label="Previous">&larr;</button><span>' + (lbIndex + 1) + ' of ' + shotList.length + ' · ' + esc(when(x.created_at)) + (x.caption ? ' · ' + esc(x.caption) : '') + '</span><button id="lbNext" aria-label="Next">&rarr;</button><button class="del" id="lbDel">Delete</button><button id="lbClose">Close</button></div>';
 }
 function closeShot() { const lb = $('lightbox'); if (lb) lb.remove(); }
 document.addEventListener('click', async (e) => {
@@ -538,10 +660,10 @@ async function openGame(id) {
   const brows = bp.length ? bp.map((p) => '<div class="brow"><span class="n">' + esc(p.k) + '</span><span class="b" style="width:' + Math.max(3, p.min / (tot || 1) * 300) + 'px;background:' + kc(p.k) + '"></span><span class="v">' + fmtMin(Math.round(p.min * 10) / 10) + '</span></div>').join('') : '<p class="mut">No time was recorded for these runs.</p>';
   $('dbody').innerHTML = '<h2>' + esc(g.name) + '</h2><p class="mut">' + t.runs + ' run' + (t.runs === 1 ? '' : 's') + ' · ' + (d.people.length ? esc(d.people.join(', ')) : 'unknown person') + ' · ' + esc(g.engine || '') + '</p>' +
     '<div id="shots"></div>' + gameModelBox(g) + gameGroupBox(g) + mergeBox(g, d.merges) + '<div class="gamecard"><b>About this game</b><p>' + (g.description ? esc(g.description) : '<span class="mut">No description yet. The reporter sends one when it has it (forge.mjs describe "...").</span>') + '</p></div>' +
-    '<div class="kpis" style="margin:10px 0">' + [['Total time', fmtMin(t.minutes) || '-'], ['Problems', t.problems], ['Minutes lost', t.minutes_lost], ['Person stepped in', t.step_ins]].map(([l, v]) => '<div class="kpi"><b>' + esc(v) + '</b><span>' + l + '</span></div>').join('') + '</div>' +
+    '<div class="kpis" style="margin:10px 0">' + [['Working time', worked(t.working, t.working_rough)], ['Problems', t.problems], ['Minutes lost', t.minutes_lost], ['Person stepped in', t.step_ins]].map(([l, v]) => '<div class="kpi"><b>' + esc(v) + '</b><span>' + l + '</span></div>').join('') + '</div>' +
     '<h3>Where the time went <span class="mut" style="font-weight:400">(all runs together)</span></h3>' + brows + (d.breakdown.waiting != null ? '<p>Claude was working ' + d.breakdown.working + ' min and waiting for the person ' + d.breakdown.waiting + ' min.</p>' : '') +
     '<h3>Biggest problems <span class="mut" style="font-weight:400">(worst first, in plain English)</span></h3>' + problemCards(d.problem_groups, ' for this game') +
-    '<h3>The runs</h3><table><tr><th>Started (UTC)</th><th>Who</th><th>Length</th><th>Problems</th><th>State</th></tr>' + d.runs.map((x) => '<tr><td><a href="#" data-run="' + esc(x.code) + '">' + esc(when(x.started_at)) + '</a>' + (x.what ? '<div class="sub" style="white-space:normal;max-width:300px">' + esc(x.what) + '</div>' : '') + (x.revision ? ' <span class="tag">run ' + (x.revision + 1) + '</span>' : '') + '</td><td>' + esc(x.person || 'unknown') + '</td><td>' + esc(fmtMin(x.minutes) || 'open') + '</td><td>' + x.problems + (x.minutes_lost ? ' <span class="mut">(' + x.minutes_lost + ' min)</span>' : '') + '</td><td>' + esc(x.status === 'running' ? 'open' : x.outcome || '') + '</td></tr>').join('') + '</table>';
+    '<h3>The runs</h3><table><tr><th>Started</th><th>Who</th><th>Working time</th><th>Problems</th><th>State</th></tr>' + d.runs.map((x) => '<tr><td><a href="#" data-run="' + esc(x.code) + '">' + esc(when(x.started_at)) + '</a>' + (x.what ? '<div class="sub" style="white-space:normal;max-width:300px">' + esc(x.what) + '</div>' : '') + (x.revision ? ' <span class="tag">run ' + (x.revision + 1) + '</span>' : '') + '</td><td>' + esc(x.person || 'unknown') + '</td><td>' + esc(worked(x.working, x.working_rough)) + '</td><td>' + x.problems + (x.minutes_lost ? ' <span class="mut">(' + x.minutes_lost + ' min)</span>' : '') + '</td><td>' + esc(x.status === 'running' ? 'open' : x.outcome || '') + '</td></tr>').join('') + '</table>';
 }
 
 /* ---------- one run ---------- */
@@ -557,12 +679,12 @@ async function openRun(code) {
   const probs = d.problems.filter((p) => !p.metrics);
   const metrics = d.problems.find((p) => p.metrics);
   $('dbody').innerHTML =
-    '<h2>' + esc(g.name) + (run.test ? ' <span class="tag t">TEST</span>' : '') + '</h2><p class="mut">' + esc(run.code) + ' · ' + esc(when(run.started_at)) + ' UTC · ' + esc(fmtMin(run.minutes) || 'still open') + ' · ' + (run.person ? esc(run.person) + (run.person_from === 'game name' ? ' (from the game name)' : '') : 'unknown person') + ' · ' + esc(run.harness || '') + ' ' + esc(run.model || '') + '</p>' +
+    '<h2>' + esc(g.name) + (run.test ? ' <span class="tag t">TEST</span>' : '') + '</h2><p class="mut">' + esc(run.code) + ' · ' + esc(when(run.started_at)) + ' · ' + esc(worked(run.working, run.working_rough)) + ' working' + (run.minutes == null ? ', still open' : ', ' + esc(plain(run.minutes)) + ' start to end') + ' · ' + (run.person ? esc(run.person) + (run.person_from === 'game name' ? ' (from the game name)' : '') : 'unknown person') + ' · ' + esc(run.harness || '') + ' ' + esc(run.model || '') + '</p>' +
     '<div id="shots"></div>' + modelBox(run) + groupBox(run) + '<div class="gamecard"><b>About this game</b><p>' + (g.description ? esc(g.description) : '<span class="mut">No description yet. The reporter sends one when it has it (forge.mjs describe "...").</span>') + '</p><p class="mut">' + esc(g.engine || '') + ' · ' + g.runs.length + ' run' + (g.runs.length === 1 ? '' : 's') + (g.has_design ? ' · design document on file' : ' · no design document on file') + '</p>' +
     '<p>' + g.runs.slice(0, 8).map((x) => x.code === run.code ? '<b>' + esc(when(x.started_at)) + '</b>' : '<a href="#" data-run="' + esc(x.code) + '">' + esc(when(x.started_at)) + '</a>').join(' · ') + '</p></div>' +
     '<h3>Where the time went <span class="mut" style="font-weight:400">(' + (run.breakdown.source === 'measured' ? "from the session's own numbers" : run.breakdown.source === 'stages' ? 'from the stages' : 'nothing recorded') + ')</span></h3>' + brows + waitLine +
     '<h3>What the person told it <span class="mut" style="font-weight:400">(' + (d.human_inputs.length ? d.human_inputs.length + ' messages, as the agent reported them' : run.prompts != null ? run.prompts + ' prompts counted by the old hooks; no detail' : 'none reported') + ')</span></h3>' +
-    (d.human_inputs.length ? '<div class="log">' + d.human_inputs.map((i) => '<div class="' + (i.kind === 'correction' ? 'bad' : '') + '">' + esc(when(i.at).slice(11)) + ' <b>' + esc(i.kind.replace('_', ' ')) + '</b>' + (i.summary ? ': ' + esc(i.summary) : '') + '</div>').join('') + '</div>' : '') +
+    (d.human_inputs.length ? '<div class="log">' + d.human_inputs.map((i) => '<div class="' + (i.kind === 'correction' ? 'bad' : '') + '">' + esc(hourOf(i.at)) + ' <b>' + esc(i.kind.replace('_', ' ')) + '</b>' + (i.summary ? ': ' + esc(i.summary) : '') + '</div>').join('') + '</div>' : '') +
     '<h3>Stages (' + d.stages.length + ')</h3>' + (d.stages.length ? '<table><tr><th>Stage</th><th>Kind</th><th>State</th><th>Minutes</th></tr>' + d.stages.map((s) => '<tr><td>' + esc(s.name) + '</td><td>' + esc(s.kind) + '</td><td>' + esc(s.status) + '</td><td>' + (s.minutes == null ? '' : s.minutes) + '</td></tr>').join('') + '</table>' : '<p class="mut">None logged.</p>') +
     '<h3>Biggest problems <span class="mut" style="font-weight:400">(' + probs.length + ' recorded' + (run.minutes_lost ? ', ' + run.minutes_lost + ' min lost' : '') + (d.step_ins ? ', person stepped in ' + d.step_ins + ' times' : '') + ')</span></h3>' + problemCards(d.problem_groups, ' for this run') + '<details style="margin-top:8px"><summary class="mut">Every problem, word for word</summary><label class="mut"><input type="checkbox" id="hideFollow" checked> hide follow-up messages</label>' + '<div class="wrap"><table id="ptable"><tr><th>When</th><th>Stage</th><th>What happened</th><th>Cause</th><th>Fix</th><th>Min</th></tr>' + probs.map((p) => '<tr data-f="' + (/follow-up/.test(p.cause || '') ? 1 : 0) + '"><td>' + esc(p.at.slice(11, 16)) + '</td><td>' + esc(p.stage || '') + '</td><td class="wrapc">' + esc(p.error) + '</td><td class="wrapc">' + esc(p.cause || '') + '</td><td class="wrapc">' + esc(p.fix || '') + '</td><td>' + (p.minutes_lost == null ? '' : p.minutes_lost) + '</td></tr>').join('') + '</table></div></details>' +
     '<h3>Every report from this run (' + d.report_log.length + ')</h3>' + (d.report_log.length ? '<div class="log">' + d.report_log.map((l) => '<div class="' + (l.ok ? '' : 'bad') + '">' + esc(l.at.slice(11, 19)) + ' &nbsp; <b>' + esc(l.tool) + '</b> ' + esc(l.detail || '') + (l.ok ? '' : ' (failed)') + (l.ms != null ? ' <span class="mut">' + l.ms + ' ms</span>' : '') + '</div>').join('') + '</div>' : '<p class="mut">' + esc(d.report_log_note || '') + '</p>') +

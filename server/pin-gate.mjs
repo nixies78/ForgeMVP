@@ -9,6 +9,8 @@
  * Wrong guesses are limited: 5 in a row from one address, then a one-minute wait.
  */
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { clientAddress } from './genmedia.mjs';
 
 /** The PIN, on purpose in the repository. Change it here, or set SITE_PIN on the server. */
 export const DEFAULT_PIN = '5231';
@@ -18,7 +20,12 @@ const DAYS = 30;
 const MAX_TRIES = 5;
 const WAIT_MS = 60 * 1000;
 /* Open before the PIN: the Cloud Run probe, and the logo and fonts the PIN page itself wears. */
-const OPEN = (p) => p === '/healthz' || p === '/assets/logo.svg' || p.startsWith('/assets/fonts/');
+const OPEN = (raw) => {
+  let p;
+  /* Read the address the way the file server will, so "/assets/fonts/..%2f..%2findex.html" is not taken for a font. */
+  try { p = path.posix.normalize(decodeURIComponent(raw).replace(/\\/g, '/')); } catch { return false; }
+  return p === '/healthz' || p === '/assets/logo.svg' || p.startsWith('/assets/fonts/');
+};
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
@@ -78,7 +85,7 @@ export function createPinGate({ pin = process.env.SITE_PIN, secret = process.env
   const sign = (v) => crypto.createHmac('sha256', key).update(v).digest('hex');
   const tries = new Map(); // ip -> { n, until }
 
-  const ipOf = (req) => String((req.headers && req.headers['x-forwarded-for']) || (req.socket && req.socket.remoteAddress) || '').split(',')[0].trim() || 'unknown';
+  const ipOf = clientAddress;
   const cookieOf = (req) => {
     const m = String((req.headers && req.headers.cookie) || '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`));
     return m ? m.slice(COOKIE.length + 1) : '';
@@ -106,11 +113,17 @@ export function createPinGate({ pin = process.env.SITE_PIN, secret = process.env
     let raw = '';
     let over = false;
     req.on('data', (c) => {
+      if (over) return;
       raw += c;
-      if (raw.length > 1024) over = true;
+      if (raw.length <= 1024) return;
+      /* Nothing more is kept: this route is open to anyone, so a huge post must not fill the server's memory. */
+      over = true;
+      raw = '';
+      json(res, 413, { error: 'Too much data.' }, { Connection: 'close' });
+      req.destroySoon ? req.destroySoon() : req.pause();
     });
     req.on('end', () => {
-      if (over) return json(res, 413, { error: 'Too much data.' });
+      if (over) return;
       let given = '';
       try {
         given = String(JSON.parse(raw || '{}').pin ?? '');

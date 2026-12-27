@@ -619,11 +619,13 @@ export function routeUnsure(dataset, state) {
   return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !tiles.has(q.key));
 }
 
+const planOpts = (state) => ({ depth: depthFor(state.design), light: isLight(state.design) });
+
 /** Is one route step answered? */
 export function routeStepDone(dataset, state, step) {
-  return doneOn(dataset, routeAnswers(dataset, state) || RE.newState(), step);
+  return doneOn(dataset, routeAnswers(dataset, state) || RE.newState(), step, planOpts(state));
 }
-const doneOn = (dataset, a, step) => (archOf(dataset) ? stepDone(archOf(dataset), a, step) : RE.stepComplete(a, step));
+const doneOn = (dataset, a, step, opts) => (archOf(dataset) ? stepDone(archOf(dataset), a, step, opts) : RE.stepComplete(a, step));
 
 /** A route step's short title, for the trail. */
 export function routeStepTitle(dataset, state, step) {
@@ -636,7 +638,7 @@ export function routeStepOf(dataset, state) {
   const steps = routeSteps(dataset, state);
   if (state.routeStep && steps.includes(state.routeStep)) return state.routeStep;
   const a = routeAnswers(dataset, state) || RE.newState();
-  return steps.find((s) => !doneOn(dataset, a, s)) || steps[steps.length - 1];
+  return steps.find((s) => !doneOn(dataset, a, s, planOpts(state))) || steps[steps.length - 1];
 }
 
 /** True when the game type came through the route (then Back and the trail lead into it, not the type lists). */

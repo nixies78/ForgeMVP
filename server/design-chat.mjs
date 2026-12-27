@@ -34,7 +34,7 @@ import { RouteData, looksLikeRoute } from '../public/js/route/apply.js';
 import { cleanBusiness, emptyBusiness, fixMoney } from '../public/js/business/engine.js';
 import { LIKE } from '../public/js/route/route-examples.js';
 import { ratingId } from '../public/js/age-rating.js';
-import { callGenMedia, genmediaConfig } from './genmedia.mjs';
+import { callGenMedia, clientAddress, dailyBudget, genmediaConfig } from './genmedia.mjs';
 import { chatGameTypeIds, fieldState, panelModel, changedFields, askOrder, FIELDS, valueText, rawValue } from '../public/js/design-fields.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -513,13 +513,13 @@ export async function chatTurn(context, { messages, record }, { env = process.en
 /* ------------------------------------------------------------------------------------------------ */
 
 /** A small in-memory limiter: per address, so one visitor cannot spend the shared key. */
-export function createRateLimiter({ perMinute = 20, perDay = 400, now = () => Date.now() } = {}) {
+export function createRateLimiter({ perMinute = 20, perDay = 400, now = () => Date.now(), daily = dailyBudget } = {}) {
   const hits = new Map();
   return (address) => {
     const t = now();
     const list = (hits.get(address) || []).filter((x) => t - x < 86_400_000);
     const lastMinute = list.filter((x) => t - x < 60_000).length;
-    if (lastMinute >= perMinute || list.length >= perDay) {
+    if (lastMinute >= perMinute || list.length >= perDay || !daily()) {
       hits.set(address, list);
       return false;
     }
@@ -540,7 +540,7 @@ export function createDesignChatHandler({ env = process.env, fetchImpl = fetch, 
     if (req.method !== 'POST') return send(res, 405, { error: 'Use POST.' });
     const aiCfg = genmediaConfig(env, 'fast');
     if (!aiCfg.ready) return send(res, 503, { error: `The AI chat is not switched on for this copy of Forge yet: the server has no ${aiCfg.provider === 'genmedia' ? 'GenMedia' : 'OpenRouter'} key.` });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return send(res, 429, { error: 'That is a lot of messages in a short time. Wait a minute and carry on.' });
 
     let raw = '';

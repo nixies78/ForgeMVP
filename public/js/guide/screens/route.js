@@ -21,7 +21,7 @@ import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js
 import { MAX_WORDS, cleanWords } from '../described.js';
 import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseKind, chooseSetup, keyOf, kindChoices, kindOf, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, isBatch } from '../../route/v2-route.js';
 import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
-import { depthOf, depthFor } from '../../project-scope.js';
+import { depthOf, depthFor, isLight } from '../../project-scope.js';
 
 /** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
 function ensure(state, data) {
@@ -46,7 +46,7 @@ export function renderRoute(ctx) {
   const body = draw({ a, actions, data, state, arch, ctx });
   const at = steps.indexOf(step);
   const last = at === steps.length - 1;
-  const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
+  const complete = arch ? stepDone(arch, a, step, { depth: depthFor(state.design), light: isLight(state.design) }) : E.stepComplete(a, step);
   const missing = complete ? [] : key || step === 'pack' ? [] : E.missing(a, step);
   /* One rule on every question (2026-12-21, Edward): a suggestion is already selected and Next is always on; a step that still
    * has only its suggestion saves it when Next is pressed (body.commit). */
@@ -445,7 +445,7 @@ const STEPS = {
       const words = cleanWords(box.value);
       for (const el of [nextBtn, skipBtn, box]) el.disabled = true;
       if (words) status.replaceChildren(waitingChip());
-      await actions.describeUse(words, { skip: !words });
+      await actions.describeUse(words, { skip: !words, clear: !words });
     }
     return {
       title: 'Describe your game',

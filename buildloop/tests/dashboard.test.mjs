@@ -275,6 +275,126 @@ test('rough spend: from reported tokens, else from minutes, never for an unknown
   assert.equal(spendOf({ model: 'claude-sonnet-5-5', minutes: null }).usd, null);
 });
 
+test('tokens: old reporters are marked as too high, and the agent and hook totals are never added together', async () => {
+  const { tokensOf, overcounted } = await import('../src/dashboard.mjs');
+  const { spendOf } = await import('../src/prices.mjs');
+  const row = (x, n) => ({ stage: 'metrics', cause: JSON.stringify({ ...x, tokens: { input: 0, output: n, cache_write: 0, cache_read: 0 } }) });
+  for (const v of ['1.1.0', '1.2.0', '1.3.0', '1.4.0']) assert.equal(overcounted([row({ hooks: v }, 5)]), true, v);
+  for (const v of ['1.2.1', '1.4.1', '1.5.0', '2.0.0']) assert.equal(overcounted([row({ hooks: v }, 5)]), false, v);
+  const agent = row({ source: 'agent' }, 100);
+  assert.equal(tokensOf([agent, row({ hooks: '1.4.1' }, 90)]).output, 90);
+  assert.equal(tokensOf([agent, row({ hooks: '1.4.0' }, 250)]).output, 100, 'the agent total beats one counted too high');
+  assert.equal(overcounted([agent, row({ hooks: '1.4.0' }, 250)]), false);
+  assert.equal(tokensOf([agent]).output, 100); assert.equal(tokensOf([]), null);
+  assert.match(spendOf({ model: 'claude-opus-5-5', tokens: { output: 5 }, overcounted: true }).note, /Too high/);
+});
+
+test('chart bars follow the viewer\'s own days, and clock changes do not break them', async () => {
+  const { bucketEdges, zoneOf } = await import('../src/dashboard.mjs');
+  const days = (a, b, tz) => bucketEdges(Date.parse(a), Date.parse(b), 'day', tz).map((t) => new Date(t).toISOString().slice(0, 16));
+  assert.deepEqual(days('2026-12-14T09:00Z', '2026-12-15T10:00Z', 'UTC'), ['2026-12-14T00:00', '2026-12-15T00:00', '2026-12-16T00:00']);
+  assert.deepEqual(days('2026-12-14T03:00Z', '2026-12-14T06:00Z', 'America/New_York'), ['2026-12-13T05:00', '2026-12-14T05:00', '2026-12-15T05:00'], '3 am UTC is still the 13th in New York');
+  assert.deepEqual(days('2026-10-24T12:00Z', '2026-10-26T12:00Z', 'Europe/London'), ['2026-10-23T23:00', '2026-10-24T23:00', '2026-10-26T00:00', '2026-10-27T00:00'], 'a 25 hour day');
+  assert.equal(new Date(bucketEdges(Date.parse('2026-12-14T09:40Z'), Date.parse('2026-12-14T09:50Z'), 'hour', 'Asia/Kolkata')[0]).toISOString(), '2026-12-14T09:30:00.000Z');
+  assert.equal(zoneOf('Nowhere/Land'), 'UTC'); assert.equal(zoneOf(undefined), 'UTC');
+});
+
+test('a bar and the filter from clicking it hold the same reports, and empty days get a bar', async () => {
+  const s = await start({ seed: true });
+  const get = async (q) => (await s.call('/api/dash/overview?tz=America/New_York&' + q, { bearer: TEAM })).json.activity;
+  const all = await get('bucket=day');
+  assert.equal(all.edges.length, all.buckets.length + 1); assert.equal(all.tz, 'America/New_York');
+  const i = all.total.indexOf(Math.max(...all.total));
+  const one = await get(`bucket=hour&active=1&from=${all.edges[i]}&to=${all.edges[i + 1]}`);
+  assert.equal(one.total.reduce((a, b) => a + b, 0), all.total[i]);
+  assert.ok(one.buckets.length <= 25 && one.buckets[0] === all.buckets[i]);
+  const from = new Date(Date.parse(all.edges[0]) - 5 * 86400000).toISOString();
+  const wide = await get('bucket=day&from=' + from);
+  assert.equal(wide.buckets.length, all.buckets.length + 5); assert.equal(wide.total[0], 0);
+  const old = await get('bucket=hour&from=2020-01-01T00:00:00Z');
+  assert.ok(old.trimmed && old.buckets.length <= 800 && old.total.length === old.buckets.length);
+  await s.close();
+});
+
+/* A store holding exactly these runs, read through the dashboard as the page does. */
+async function clockStore(runs) {
+  const { createDashboard } = await import('../src/dashboard.mjs');
+  const store = createMemoryStore();
+  await store.insert('games', { game_id: 'G-CLOCK001', name: 'Night Game', engine: 'uefn', gdd: null, answers: null, description: null, created_at: '2026-12-01T00:00:00Z' });
+  for (const [i, r] of runs.entries()) {
+    const code = `FB-CLOCK${String(i).padStart(3, '0')}`;
+    await store.insert('builds', { build_code: code, game_id: 'G-CLOCK001', revision_of: null, revision_no: 0, harness: 'claude-code', agent: 'Claude Code', model: 'claude-opus-5-5', engine: 'uefn', started_at: r.start, ended_at: r.end || null, status: r.end ? 'finished' : 'running', outcome: r.end ? 'partial' : null, reporter: r.who || 'Sam' });
+    for (const [k, at] of (r.at || []).entries()) await store.insert('problems', { id: `${code}-${k}`, build_code: code, stage: 'test', error: 'x', cause: null, fix: null, minutes_lost: null, created_at: at });
+  }
+  const dash = createDashboard(store, { now: () => new Date('2026-12-18T10:00:00Z'), ttlMs: 0 });
+  return (q) => dash.overview({ bucket: 'day', tz: 'Europe/London', active: '1', ...q });
+}
+const every = (from, to, step = 5) => { const out = []; for (let t = Date.parse(from); t <= Date.parse(to); t += step * 60000) out.push(new Date(t).toISOString()); return out; };
+const dayTotals = (a) => Object.fromEntries(a.buckets.map((b, i) => [b.slice(0, 10), a.time.total[i]]).filter(([, v]) => v > 0));
+
+test('working time: a run that crosses midnight is shared between its two days, idle gaps left out', async () => {
+  /* 23:00 to 00:40 with a report every 5 minutes, then a 2 hour gap, then 20 minutes more. */
+  const o = await clockStore([{ start: '2026-12-14T23:00:00Z', end: '2026-12-15T03:00:00Z', at: [...every('2026-12-14T23:05:00Z', '2026-12-15T00:40:00Z'), ...every('2026-12-15T02:40:00Z', '2026-12-15T02:55:00Z')] }]);
+  const all = await o({});
+  assert.deepEqual(dayTotals(all.activity), { '2026-12-14': 60, '2026-12-15': 60 });
+  assert.equal(all.runs[0].working, 120); assert.equal(all.runs[0].minutes, 240, 'start to end still has the gap in it');
+  assert.equal(all.kpis.working, 120);
+  /* The second day on its own: the run started the day before, and still counts for its part. */
+  const day = await o({ from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z' });
+  assert.equal(day.runs.length, 1); assert.equal(day.runs[0].working_in, 60); assert.equal(day.runs[0].working, 120);
+  assert.equal(day.kpis.working, 60); assert.equal(day.game_rows[0].working, 60);
+  assert.deepEqual(day.activity.tests[0], [['FB-CLOCK000', 60]]);
+  /* In New York it was all one evening. */
+  assert.deepEqual(Object.values(dayTotals((await o({ tz: 'America/New_York' })).activity)), [120]);
+  /* By the hour. */
+  assert.deepEqual((await o({ bucket: 'hour', from: '2026-12-14T23:00:00Z', to: '2026-12-15T02:00:00Z' })).activity.time.total, [60, 40, 0]);
+});
+
+test('working time: a run with nothing reported in between is an estimate and says so; one seen too rarely is listed with no time', async () => {
+  const o = await clockStore([
+    { start: '2026-12-14T09:00:00Z', end: '2026-12-14T10:30:00Z' },
+    { start: '2026-12-14T09:00:00Z', end: '2026-12-14T09:20:00Z', at: every('2026-12-14T09:05:00Z', '2026-12-14T09:15:00Z'), who: 'Ana' },
+    { start: '2026-12-15T09:00:00Z', at: ['2026-12-15T11:00:00Z'], who: 'Ana' },
+    { start: '2026-12-16T22:00:00Z', end: '2026-12-17T02:00:00Z' }
+  ]);
+  const r = await o({ by: 'person' }), a = r.activity;
+  assert.deepEqual(dayTotals(a), { '2026-12-14': 110, '2026-12-16': 120, '2026-12-17': 120 });
+  assert.equal(a.time.rough.Sam[0], 90); assert.equal(a.time.rough.Ana[0], 0); assert.equal(a.time.any_rough[0], true);
+  assert.equal(a.runs['FB-CLOCK000'].rough, true); assert.equal(a.runs['FB-CLOCK001'].rough, false);
+  assert.deepEqual(a.tests[1], [['FB-CLOCK002', 0]]);
+  assert.equal(r.kpis.working_rough, 2);
+  /* Its own start and finish calls are not "something in between". */
+  const ends = await (await clockStore([{ start: '2026-12-14T09:00:00Z', end: '2026-12-14T12:00:00Z', at: ['2026-12-14T09:00:02Z', '2026-12-14T11:59:58Z'] }]))({});
+  assert.equal(ends.runs[0].working, 180); assert.equal(ends.runs[0].working_rough, true);
+  /* An hour in the middle of the estimate has no report of its own, but the run is still in the list. */
+  const mid = await o({ from: '2026-12-16T23:00:00Z', to: '2026-12-17T00:00:00Z' });
+  assert.equal(mid.kpis.working, 60); assert.equal(mid.runs.length, 1);
+});
+
+test('working time: the bars, the run times, the games and the headline total all agree', async () => {
+  const s = await start({ seed: true });
+  const near = (a, b, m) => assert.ok(Math.abs(a - b) < 0.2, `${m}: ${a} and ${b}`);
+  const add = (list) => list.reduce((x, y) => x + y, 0);
+  const get = async (q) => (await s.call('/api/dash/overview?tz=Europe/London&' + q, { bearer: TEAM })).json;
+  for (const q of ['bucket=day&by=model', 'bucket=day&by=game', 'bucket=hour&by=person', 'bucket=day&active=1&from=2026-12-10T00:00:00Z']) {
+    const o = await get(q), a = o.activity;
+    assert.ok(o.kpis.working > 0 && !a.trimmed, q);
+    near(add(a.time.total), o.kpis.working, `${q} bars and headline`);
+    near(add(o.runs.map((r) => r.working_in)), o.kpis.working, `${q} runs and headline`);
+    near(add(o.game_rows.map((g) => g.working)), o.kpis.working, `${q} games and headline`);
+    a.buckets.forEach((b, i) => near(add(a.tests[i].map(([, m]) => m)), a.time.total[i], `${q} tests listed for ${b}`));
+    for (const r of o.runs) near(r.working, r.working_rough ? r.minutes : r.active_minutes, r.code);
+  }
+  /* A day's total is the same whichever period it is seen in, and clicking it gives the same number. */
+  const all = (await get('bucket=day')).activity, week = (await get('bucket=day&active=1&from=2026-12-11T00:00:00Z')).activity;
+  week.buckets.forEach((b, i) => near(week.time.total[i], all.time.total[all.buckets.indexOf(b)], b));
+  const i = all.time.total.indexOf(Math.max(...all.time.total));
+  const day = await get(`bucket=hour&active=1&from=${all.edges[i]}&to=${all.edges[i + 1]}`);
+  near(day.kpis.working, all.time.total[i], 'clicked day');
+  assert.deepEqual(day.runs.map((r) => r.code).sort(), all.tests[i].map(([c]) => c).sort());
+  await s.close();
+});
+
 test('finish_run keeps reported tokens once, and the dashboard prices the run', async () => {
   const s = await start();
   const init = await s.call('/mcp', { method: 'POST', bearer: TEAM, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'dsh-test' } } } });

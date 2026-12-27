@@ -5,6 +5,8 @@
  *   Every other model: the price in the model list (src/models-data.mjs: OpenRouter's list price when the snapshot was taken). A model with no price there is shown as unpriced, never guessed.
  * `per_hour` is the fallback when a run reported no tokens: the token volume of one measured Opus session
  * (Bellreach, 187.8 min: 349.4M cache read, 2.69M cache write, 1.11M output, 3k input = ~1.86M cache-read, 14k cache-write, 5.9k output tokens a minute)
+ * THAT SESSION WAS COUNTED TOO HIGH: the reporter of the day (hooks 1.2.0) added a message's tokens once per transcript line, which reads
+ * about 2 to 3 times over (fixed 2026-12-27). Its transcript is needed to measure it again, so the figure stands and is labelled as high.
  * priced at that model's table. It assumes every model uses tokens the way that one Opus session did, which is a guess.
  */
 export const PRICES = {
@@ -31,16 +33,16 @@ export const priceKeyOf = (raw) => (priceFor(raw) ? findModel(raw).id : null);
 const usd = (tokens, perMillion) => (Number(tokens) || 0) * perMillion / 1e6;
 
 /** Rough spend for one run: from reported tokens if there are any, else from run minutes. */
-export function spendOf({ model, tokens, minutes, elapsed = null }) {
+export function spendOf({ model, tokens, minutes, elapsed = null, overcounted = false }) {
   const p = priceFor(model);
   if (!p) return { usd: null, basis: 'none', note: 'unknown model or no list price, so no estimate' };
   if (tokens && (Number(tokens.input) || Number(tokens.output) || Number(tokens.cache_read) || Number(tokens.cache_write))) {
     const v = usd(tokens.input, p.in) + usd(tokens.output, p.out) + usd(tokens.cache_read, p.cache_read) + usd(tokens.cache_write, p.cache_write);
-    return { usd: Math.round(v * 100) / 100, basis: 'tokens', note: `estimated from the tokens the agent reported, at ${p.label} list price (${p.source})` };
+    return { usd: Math.round(v * 100) / 100, basis: 'tokens', note: `estimated from the tokens the agent reported, at ${p.label} list price (${p.source})${overcounted ? '. Too high: this run used an older reporter that counted most messages 2 to 3 times' : ''}`, ...(overcounted ? { overcounted: true } : {}) };
   }
   if (minutes == null) return { usd: null, basis: 'none', note: 'run still open and no tokens reported' };
   const h = minutes / 60, f = HOURLY_PROFILE;
   const v = h * (usd(f.in, p.in) + usd(f.out, p.out) + usd(f.cache_read, p.cache_read) + usd(f.cache_write, p.cache_write));
   const idle = elapsed != null && elapsed - minutes >= 5 ? ` (${Math.round(elapsed)} min elapsed, ${Math.round(elapsed - minutes)} min of long quiet gaps left out)` : '';
-  return { usd: Math.round(v * 100) / 100, basis: 'minutes', active_min: minutes, elapsed_min: elapsed, note: `estimated from ${Math.round(minutes)} active minutes${idle} at ${p.label} price, assuming the token use of one measured Opus session (no tokens were reported)` };
+  return { usd: Math.round(v * 100) / 100, basis: 'minutes', active_min: minutes, elapsed_min: elapsed, note: `estimated from ${Math.round(minutes)} active minutes${idle} at ${p.label} price, assuming the token use of one measured Opus session (no tokens were reported). Likely too high: that session's tokens were over-counted` };
 }

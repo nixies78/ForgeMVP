@@ -36,12 +36,21 @@ export function toHash(route) {
   }
 }
 
+/** A piece of the address, or '' when it is not valid (a lone % used to stop the whole guide from loading). */
+function decode(text) {
+  try {
+    return decodeURIComponent(text || '');
+  } catch {
+    return '';
+  }
+}
+
 /** Parse a location hash into a route, tolerating junk. Unknown shapes give the home route. */
 export function parseHash(hash) {
   const raw = String(hash || '').replace(/^#\/?/, '');
   const [head, ...rest] = raw.split('/');
-  const segment = decodeURIComponent(head || '');
-  const value = rest.length ? decodeURIComponent(rest.join('/')) : '';
+  const segment = decode(head);
+  const value = decode(rest.join('/'));
 
   if (!segment || segment === 'home') return { screen: 'home' };
   if (segment === 'q') return { screen: 'question', qId: value || null };

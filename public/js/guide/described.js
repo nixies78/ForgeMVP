@@ -2,7 +2,7 @@
  * described.js - what the "Describe your game" step does with the creator's words (2026-12-11, Edward: "if we are doing
  * questions, we are going to have to allow people to write stuff in").
  *
- * The words (tidied by one small AI call, server/describe-tidy.mjs, or kept as typed) go to the design record's `desc`, so the
+ * The words (kept as typed) go to the design record's `desc`, so the
  * document and the AI chat's record both carry them. They are also sent once through the design chat's extraction; what comes
  * back is only ever a GUESS for something the creator has not chosen:
  *   - a value the creator already chose, confirmed or ticked as sure is never replaced;
@@ -49,6 +49,7 @@ export function applyDescribedGuesses(design, ai, route = null) {
   for (const field of DESCRIBED_FIELDS) {
     if (!ai[field] || design[field] || isTheirs(design, field)) continue;
     design[field] = ai[field];
+    design.descTaken = { ...(design.descTaken || {}), [field]: true };
     taken.push(field);
   }
   const band = bandFromCount(ai.playerCount);
@@ -58,4 +59,39 @@ export function applyDescribedGuesses(design, ai, route = null) {
     taken.push('band');
   }
   return taken;
+}
+
+/**
+ * New words replace the old ones (2026-12-27): take back what the earlier description set on the look and the world, so a cosy farm
+ * does not keep Doom's setting, theme or feeling. The route's own answers are cleared by forgetDescribed (route/v2-route.js); call this
+ * first, as it reads the review screen's ticks. Anything the creator chose on a page of their own stays.
+ */
+export function forgetDescribedLook(design, route = null) {
+  const v = (route && route.v2) || {};
+  const kept = (v.review && v.review.skip) || {};
+  const got = v.world || {};
+  const c = { ...(design.confirmed || {}) };
+  if (kept['world-setting'] && got.setting && design.worldSetting === got.setting) {
+    Object.assign(design, { worldSetting: null, setting: null, settingText: '' });
+    delete c.setting;
+  }
+  if (kept['world-theme'] && (got.themes || []).length && String(design.themes || '') === got.themes.join(',')) {
+    design.themes = '';
+    delete c.theme;
+  }
+  if (kept['world-style'] && (got.styles || [])[0] && design.artStyle === got.styles[0]) {
+    Object.assign(design, { artStyle: null, artFamily: null });
+    for (const f of ['artStyle', 'artFamily', 'lookPick']) delete c[f];
+  }
+  design.confirmed = c;
+  design.worldGuess = null;
+  for (const field of Object.keys(design.descTaken || {})) if (!isTheirs(design, field)) design[field] = null;
+  design.descTaken = {};
+  const from = design.fromDesc || {};
+  if (from.tone && !isTheirs(design, 'tone')) design.tone = null;
+  for (const field of ['feelText', 'keep', 'never']) if (from[field] && !isTheirs(design, field)) design[field] = '';
+  if (Array.isArray(design.refs)) design.refs = design.refs.filter((r) => r.from !== 'description');
+  design.lookHints = {};
+  design.fromDesc = {};
+  return design;
 }

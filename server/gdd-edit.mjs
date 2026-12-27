@@ -10,7 +10,7 @@
  * as fact: the prompt says not to invent Epic rules, payouts or numbers.
  */
 
-import { callGenMedia, cleanStr, genmediaConfig, parseJsonReply, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { callGenMedia, cleanStr, genmediaConfig, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
 
 export const GDD_EDIT_PATH = '/api/gdd-edit';
 const MAX_FIELDS = 24;
@@ -80,7 +80,7 @@ export function createGddEditHandler(options = {}) {
   const limiter = options.limiter || createLimiter({ perMinute: 20 });
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'Too many AI calls this minute. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req, 64 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });

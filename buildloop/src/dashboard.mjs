@@ -51,24 +51,70 @@ export function effectiveGroup(b, g, def = 'control') {
   return { group: def, source: 'default' };
 }
 
-/** A run's active minutes: the time between its first start and its last sign of life, but a gap of more than IDLE_GAP minutes with nothing reported counts as idle and is left out. */
-export const IDLE_GAP = 10;
-export function activeMinutes(times) {
-  const t = times.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
-  let act = 0;
-  for (let i = 1; i < t.length; i++) { const gap = (t[i] - t[i - 1]) / 60000; if (gap <= IDLE_GAP) act += gap; }
-  return Math.round(act * 10) / 10;
+/* ---------- the viewer's own days and hours ---------- */
+const MAX_BARS = 800;
+/** The time zone the browser asked for, or UTC when it is missing or not a real one. */
+export function zoneOf(tz) { try { return new Intl.DateTimeFormat('en-GB', { timeZone: String(tz || 'UTC').slice(0, 60) }).resolvedOptions().timeZone; } catch { return 'UTC'; } }
+const zones = new Map();
+/** How far a zone's clock is ahead of UTC at one moment, in ms. */
+function aheadBy(t, tz) {
+  if (!zones.has(tz)) { if (zones.size > 50) zones.clear(); zones.set(tz, new Intl.DateTimeFormat('en-GB', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })); }
+  const p = Object.fromEntries(zones.get(tz).formatToParts(t).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000;
+}
+/** The moments where bars start, from the one holding `first` to the one holding `last`, plus the end of that last bar. */
+export function bucketEdges(first, last, bucket, tz) {
+  const HOUR = 3600000, DAY = 24 * HOUR, edges = [];
+  if (bucket === 'hour') {
+    const ahead = aheadBy(first, tz);
+    for (let t = Math.floor((first + ahead) / HOUR) * HOUR - ahead; ; t += HOUR) { edges.push(t); if (t > last) return edges; }
+  }
+  const midnight = (day) => { let t = day - aheadBy(day, tz); t = day - aheadBy(t, tz); return t; }; // twice: the clocks may change in between
+  for (let day = Math.floor((first + aheadBy(first, tz)) / DAY) * DAY; ; day += DAY) { const t = midnight(day); edges.push(t); if (t > last) return edges; }
 }
 
-/** The tokens a run reported (the agent's finish_run, or the old hooks' metrics row), summed over its metrics rows. */
-function tokensOf(problems) {
-  let t = null;
+/** A run's active minutes: the time between its first start and its last sign of life, but a gap of more than IDLE_GAP minutes with nothing reported counts as idle and is left out. */
+export const IDLE_GAP = 10;
+export const activeMinutes = (times) => Math.round(spanMinutes(activeSpans(times)) * 10) / 10;
+/** The same time as stretches of [from, to] in ms, so it can be shared out over the days (or hours) it happened in. */
+export function activeSpans(times) {
+  const t = times.filter((x) => Number.isFinite(x)).sort((a, b) => a - b), out = [];
+  for (let i = 1; i < t.length; i++) {
+    if (t[i] === t[i - 1] || t[i] - t[i - 1] > IDLE_GAP * 60000) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev[1] === t[i - 1]) prev[1] = t[i]; else out.push([t[i - 1], t[i]]);
+  }
+  return out;
+}
+/** Minutes of these stretches that fall between two moments (all of them when none are given). */
+export const spanMinutes = (spans, from = null, to = null) => spans.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, to || Infinity) - Math.max(a, from || -Infinity)), 0) / 60000;
+
+/** A run's metrics rows that carry tokens. The agent's own total (finish_run) and the hooks' rows measure the same session, so only one of them is
+ * used, never both added together: the hooks' rows, unless they come from a reporter that counted too high. */
+function tokenRows(problems) {
+  const rows = [];
   for (const p of problems) {
     if (p.stage !== 'metrics' || !p.cause) continue;
-    try { const m = JSON.parse(p.cause); if (m && m.tokens) { t = t || { input: 0, output: 0, cache_write: 0, cache_read: 0 }; for (const k of Object.keys(t)) t[k] += Number(m.tokens[k]) || 0; } } catch { /* ignore */ }
+    try { const m = JSON.parse(p.cause); if (m && m.tokens) rows.push(m); } catch { /* ignore */ }
   }
+  const agent = rows.filter((m) => m.source === 'agent'), hooks = rows.filter((m) => m.source !== 'agent');
+  return agent.length && (!hooks.length || hooks.some(countedHigh)) ? agent : hooks;
+}
+/** True for a row from a reporter older than the once-per-message fix (hooks 1.2.1 per project, 1.4.1 per user): its tokens read about 2 to 3 times too high. */
+function countedHigh(m) {
+  if (!m.hooks) return false;
+  const [a, b, c] = String(m.hooks).split('.').map(Number);
+  return a === 1 && (b < 2 || b === 3 || ((b === 2 || b === 4) && !(c >= 1)));
+}
+/** The tokens a run reported, summed over the rows that count. */
+export function tokensOf(problems) {
+  const rows = tokenRows(problems);
+  if (!rows.length) return null;
+  const t = { input: 0, output: 0, cache_write: 0, cache_read: 0 };
+  for (const m of rows) for (const k of Object.keys(t)) t[k] += Number(m.tokens[k]) || 0;
   return t;
 }
+export const overcounted = (problems) => tokenRows(problems).some(countedHigh);
 
 function metricsOf(problems) {
   const rows = problems.filter((p) => p.stage === 'metrics' && p.cause);
@@ -131,7 +177,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   const filterOf = (q = {}) => ({
     from: q.from ? new Date(q.from).getTime() : null, to: q.to ? new Date(q.to).getTime() : null,
     person: q.person ? String(q.person).slice(0, 60) : null, game: q.game ? String(q.game).slice(0, 40) : null,
-    status: ['running', 'finished'].includes(q.status) ? q.status : null, cohort: ['control', 'test'].includes(q.cohort) ? q.cohort : null, model: q.model ? String(q.model).slice(0, 60) : null, tests: q.tests === '1' || q.tests === 1 || q.tests === true
+    status: ['running', 'finished'].includes(q.status) ? q.status : null, cohort: ['control', 'test'].includes(q.cohort) ? q.cohort : null, model: q.model ? String(q.model).slice(0, 60) : null, active: q.active === '1', tests: q.tests === '1' || q.tests === 1 || q.tests === true
   });
 
   function rowOf(b, d) {
@@ -150,24 +196,37 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     if (!b.ended_at && ts.length > 1) soFar = Math.max(0, Math.round((Math.max(...ts) - new Date(b.started_at).getTime()) / 6000) / 10);
     const elapsed = b.ended_at ? mins(b.started_at, b.ended_at) : soFar;
     /* With nothing logged between the start and the end there is no way to see idle time, so the whole length is used. */
-    const active = ts.length - 1 - (b.ended_at ? 1 : 0) > 0 ? activeMinutes(ts) : (elapsed || 0);
-    return {
+    const [t0, t1] = [b.started_at, b.ended_at].map((x) => (x ? new Date(x).getTime() : null)); // the start_run and finish_run calls themselves land within a minute of these
+    const rough = t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
+    const spans = rough ? [[t0, t1]] : activeSpans(ts);
+    const active = rough ? elapsed : activeMinutes(ts);
+    const row = {
       code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g),
       started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null, minutes: mins(b.started_at, b.ended_at), minutes_so_far: soFar, status: b.status, outcome: b.outcome,
       rating: fb ? fb.rating : null, engine: b.engine, harness: b.harness, model: eff.model, model_label: modelName(eff.model, { custom: eff.source === 'override' }), model_id: (findModel(eff.model) || {}).id || eff.model || null, model_reported: b.model || null, what_building: b.what_building || null, model_source: eff.source, revision: b.revision_no,
       stages: stages.length, problems: real.length, follow_ups: real.filter((p) => /follow-up/.test(p.cause || '')).length,
       minutes_lost: Math.round(real.reduce((n, p) => n + (Number(p.minutes_lost) || 0), 0) * 10) / 10, reports: rep.length,
-      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), minutes: elapsed != null ? active : null, elapsed })
+      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, working: round3(spanMinutes(spans)), working_rough: rough && spans.length > 0, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), overcounted: overcounted(problems), minutes: elapsed != null ? active : null, elapsed })
     };
+    spansOf.set(row, spans);
+    return row;
   }
+  /* Each row's working stretches, kept beside the row so they are not sent to the page. */
+  const spansOf = new WeakMap();
+  const round3 = (n) => Math.round(n * 1000) / 1000;
+  /** Working minutes of a run inside the chosen time (all of it when no time was chosen). */
+  const workingIn = (row, f) => round3(spanMinutes(spansOf.get(row) || [], f.from, f.to));
 
   const sumSpend = (rs) => { const k = rs.filter((r) => r.spend.usd != null); return { usd: Math.round(k.reduce((n, r) => n + r.spend.usd, 0) * 100) / 100, priced: k.length, runs: rs.length, from_tokens: k.filter((r) => r.spend.basis === 'tokens').length }; };
 
-  const keep = (row, f) => {
+  /** Was this run being worked on, or did it start or report anything, inside the chosen time? Then it counts, even if it started before: the list holds every run the bars count. */
+  const activeIn = (d, code, start, f) => [start, ...(d.reports.get(code) || []).map((x) => x.at), ...(d.stages.get(code) || []).map((x) => x.started_at), ...(d.problems.get(code) || []).map((x) => x.created_at)]
+    .some((x) => { const t = new Date(x).getTime(); return (!f.from || t >= f.from) && (!f.to || t < f.to); });
+  const keep = (row, f, d = null) => {
     const t = new Date(row.started_at).getTime();
     if (!f.tests && row.test) return false;
-    if (f.from && t < f.from) return false;
-    if (f.to && t >= f.to) return false;
+    if (f.active && d) { if (!(workingIn(row, f) > 0) && !activeIn(d, row.code, row.started_at, f)) return false; }
+    else if ((f.from && t < f.from) || (f.to && t >= f.to)) return false;
     if (f.person && (f.person === '(unknown)' ? row.person : row.person !== f.person)) return false;
     if (f.game && row.game_id !== f.game) return false;
     if (f.status && row.status !== f.status) return false;
@@ -176,8 +235,8 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     return true;
   };
 
-  /** The activity bar: report calls per bucket, split by person or game. Before the report log began, stages, problems and run starts stand in for it. */
-  function activity(d, f, rows, { bucket, by }) {
+  /** The activity bar: working time and report calls per bucket, split by model, person or game. Before the report log began, stages, problems and run starts stand in for it. */
+  function activity(d, f, rows, { bucket, by, tz }) {
     const allowed = new Set(rows.map((r) => r.code));
     const info = new Map(d.builds.map((b) => [b.build_code, b]));
     const events = [];
@@ -192,22 +251,49 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     }
     const rowBy = new Map(rows.map((r) => [r.code, r]));
     const label = (code) => { const r = rowBy.get(code); return by === 'game' ? r.game : by === 'model' ? groupLabel(r.model_label) : r.person || '(unknown)'; };
-    const step = bucket === 'hour' ? 3600000 : 86400000;
-    const floor = (t) => (bucket === 'hour' ? Math.floor(t / step) * step : Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth(), new Date(t).getUTCDate()));
     const inRange = events.filter((e) => (!f.from || e.t >= f.from) && (!f.to || e.t < f.to));
-    if (!inRange.length) return { bucket, by, buckets: [], keys: [], series: {}, total: [], cutover: Number.isFinite(cut) ? iso(cut) : null };
-    const lo = floor(Math.min(...inRange.map((e) => e.t)));
-    const hi = floor(Math.max(...inRange.map((e) => e.t), now().getTime()));
-    const buckets = [];
-    for (let t = lo; t <= hi && buckets.length < 800; t += step) buckets.push(t);
-    const count = new Map();
-    for (const e of inRange) { const k = label(e.code); count.set(k, (count.get(k) || 0) + 1); }
-    const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k]) => k);
+    const spans = rows.flatMap((r) => (spansOf.get(r) || []).map(([a, b]) => ({ a: Math.max(a, f.from || -Infinity), b: Math.min(b, f.to || Infinity), r })).filter((x) => x.b > x.a));
+    if (!inRange.length && !spans.length) return { bucket, by, tz, buckets: [], edges: [], keys: [], series: {}, total: [], time: { series: {}, rough: {}, total: [], any_rough: [] }, tests: [], runs: {}, cutover: Number.isFinite(cut) ? iso(cut) : null };
+    /* Bars cover the whole chosen period (days with no reports too), up to now. `edges` has one more entry than there are bars: bar i runs from
+       edges[i] to edges[i + 1], which is also what clicking it filters to. A day is the viewer's own day, so it can be 23 or 25 hours long. */
+    const starts = [...inRange.map((e) => e.t), ...spans.map((x) => x.a)];
+    const last = Math.max(...inRange.map((e) => e.t), ...spans.map((x) => x.b - 1), f.to ? Math.min(f.to - 1, now().getTime()) : now().getTime());
+    const wanted = f.from || Math.min(...starts);
+    const first = Math.max(wanted, last - (MAX_BARS - 2) * (bucket === 'hour' ? 3600000 : 86400000)); // too many bars: keep the newest
+    const trimmed = first > wanted;
+    const edges = bucketEdges(first, last, bucket, tz);
+    const buckets = edges.slice(0, -1);
+    const slot = (t) => { let a = 0, b = buckets.length; while (a < b) { const m = (a + b) >> 1; if (edges[m + 1] <= t) a = m + 1; else b = m; } return t < edges[0] ? -1 : a; };
+    /* One order for both views, so a colour keeps its meaning when switching: most working time first, then most reports. */
+    const count = new Map(), rank = (k) => { if (!count.has(k)) count.set(k, { min: 0, n: 0 }); return count.get(k); };
+    for (const e of inRange) rank(label(e.code)).n++;
+    for (const x of spans) rank(label(x.r.code)).min += (x.b - x.a) / 60000;
+    const top = [...count.entries()].sort((a, b) => b[1].min - a[1].min || b[1].n - a[1].n).slice(0, 8).map(([k]) => k);
     const keys = count.size > 8 ? [...top, 'Other'] : top;
     const series = Object.fromEntries(keys.map((k) => [k, buckets.map(() => 0)]));
-    for (const e of inRange) { const k = top.includes(label(e.code)) ? label(e.code) : 'Other'; const i = Math.round((floor(e.t) - lo) / step); if (series[k] && i >= 0 && i < buckets.length) series[k][i]++; }
+    for (const e of inRange) { const k = top.includes(label(e.code)) ? label(e.code) : 'Other'; const i = slot(e.t); if (series[k] && i >= 0 && i < buckets.length) series[k][i]++; }
     const total = buckets.map((_, i) => keys.reduce((n, k) => n + series[k][i], 0));
-    return { bucket, by, buckets: buckets.map(iso), keys, series, total, cutover: Number.isFinite(cut) ? iso(cut) : null };
+    /* Working time: every stretch is cut where a bar ends, so a run that crosses midnight is shared between its days. */
+    const zeros = () => Object.fromEntries(keys.map((k) => [k, buckets.map(() => 0)]));
+    const time = { series: zeros(), rough: zeros() };
+    const tests = buckets.map(() => new Map());
+    const put = (i, r, min) => { if (i >= 0 && i < buckets.length) tests[i].set(r.code, (tests[i].get(r.code) || 0) + min); };
+    for (const { a, b, r } of spans) {
+      const k = top.includes(label(r.code)) ? label(r.code) : 'Other';
+      for (let i = Math.max(0, slot(a)); i < buckets.length && edges[i] < b; i++) {
+        const min = (Math.min(b, edges[i + 1]) - Math.max(a, edges[i])) / 60000;
+        if (min <= 0) continue;
+        time.series[k][i] += min; if (r.working_rough) time.rough[k][i] += min;
+        put(i, r, min);
+      }
+    }
+    for (const e of inRange) put(slot(e.t), rowBy.get(e.code), 0); // seen that day, though too rarely to time
+    for (const k of keys) for (const s of [time.series[k], time.rough[k]]) s.forEach((v, i) => { s[i] = round3(v); });
+    time.total = buckets.map((_, i) => round3(keys.reduce((n, k) => n + time.series[k][i], 0)));
+    time.any_rough = buckets.map((_, i) => keys.some((k) => time.rough[k][i] > 0));
+    const seen = new Set(tests.flatMap((m) => [...m.keys()]));
+    const runs = Object.fromEntries(rows.filter((r) => seen.has(r.code)).map((r) => [r.code, { game: r.game, person: r.person, model: groupLabel(r.model_label), started_at: r.started_at, working: r.working, rough: r.working_rough, minutes: r.minutes != null ? r.minutes : r.minutes_so_far, open: r.status === 'running' }]));
+    return { time, tests: tests.map((m) => [...m.entries()].map(([code, min]) => [code, round3(min)]).sort((x, y) => y[1] - x[1])), runs, bucket, by, tz, trimmed, buckets: buckets.map(iso), edges: edges.map(iso), keys, series, total, cutover: Number.isFinite(cut) ? iso(cut) : null };
   }
 
   /** The list the pickers use: the canonical models, and the ones already in the data (most recent first) as "Recently used". */
@@ -282,7 +368,8 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     flagOverlaps(allRows);
     /* The filter lists show everything that exists (minus tests unless asked), so choosing one does not empty the other. */
     const visible = allRows.filter((r) => f.tests || !r.test);
-    const rows = visible.filter((r) => keep(r, f));
+    const rows = visible.filter((r) => keep(r, f, d));
+    for (const r of rows) r.working_in = workingIn(r, f);
     const span = f.from ? ((f.to || now().getTime()) - f.from) : rows.length ? now().getTime() - Math.min(...rows.map((r) => new Date(r.started_at).getTime())) : 0;
     const bucket = q.bucket === 'hour' || q.bucket === 'day' ? q.bucket : span <= 4 * 86400000 ? 'hour' : 'day';
     const by = q.by === 'game' ? 'game' : q.by === 'person' ? 'person' : 'model';
@@ -298,8 +385,8 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     return {
       as_of: iso(now()), filters: { ...q }, tests_hidden: !f.tests, tests_count: allRows.filter((r) => r.test).length, total_runs: visible.length,
       kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
-        minutes: Math.round(sum('minutes')), problems: sum('problems'), minutes_lost: Math.round(sum('minutes_lost')), reports: sum('reports'), spend: sumSpend(rows) },
-      activity: activity(d, f, rows, { bucket, by }),
+        minutes: Math.round(sum('minutes')), working: round3(sum('working_in')), working_rough: rows.filter((r) => r.working_rough).length, problems: sum('problems'), minutes_lost: Math.round(sum('minutes_lost')), reports: sum('reports'), spend: sumSpend(rows) },
+      activity: activity(d, f, rows, { bucket, by, tz: zoneOf(q.tz) }),
       models: [...visible.reduce((m, r) => m.set(groupLabel(r.model_label), (m.get(groupLabel(r.model_label)) || 0) + 1), new Map())].map(([name, runs]) => ({ name, runs, spend: sumSpend(visible.filter((r) => groupLabel(r.model_label) === name)) })).sort((a, b) => b.runs - a.runs),
       people: [...people.values()].sort((a, b) => b.runs - a.runs), games: [...games.values()].map((g) => ({ ...g, people: [...g.people] })).sort((a, b) => (a.last < b.last ? 1 : -1)),
       time_split: (() => { const m = mergeParts(rows); const tot = m.parts.reduce((n, x) => n + x.min, 0); return { parts: m.parts.map((x) => ({ ...x, pct: tot ? Math.round(x.min / tot * 1000) / 10 : 0 })), total_min: Math.round(tot), runs: rows.length, measured: rows.filter((r) => r.breakdown.source === 'measured').length }; })(),
@@ -345,7 +432,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       const m = mergeParts(rs);
       return { id, game: rs[0].game, description: g.description || null, test: rs.every((r) => r.test), runs: rs.length, open: rs.filter((r) => r.status === 'running').length,
         people: [...new Set(rs.map((r) => r.person).filter(Boolean))], cohorts: [...new Set(rs.map((r) => r.cohort).filter(Boolean))], models: [...new Set(rs.map((r) => groupLabel(r.model_label)))], first: rs[rs.length - 1].started_at, last: rs[0].started_at, last_code: rs[0].code, outcome: rs[0].status === 'running' ? 'open' : rs[0].outcome,
-        minutes: Math.round(rs.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: rs.reduce((n, r) => n + r.problems, 0), minutes_lost: Math.round(rs.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10,
+        working: round3(rs.reduce((n, r) => n + r.working_in, 0)), working_rough: rs.some((r) => r.working_rough && r.working_in > 0), minutes: Math.round(rs.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: rs.reduce((n, r) => n + r.problems, 0), minutes_lost: Math.round(rs.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10,
         reports: rs.reduce((n, r) => n + r.reports, 0), shots: d.shotsByGame.get(id) || 0, spend: sumSpend(rs), breakdown: { parts: m.parts, waiting: m.waiting, working: m.working }, top_problem: top ? { title: top.title, count: top.count, minutes_lost: top.minutes_lost } : null };
     });
   }
@@ -355,7 +442,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   async function problemsReport(q = {}) {
     const d = await load();
     const f = filterOf(q);
-    const rows = d.builds.map((b) => rowOf(b, d)).filter((r) => (f.tests || !r.test) && keep(r, f));
+    const rows = d.builds.map((b) => rowOf(b, d)).filter((r) => (f.tests || !r.test) && keep(r, f, d));
     const byCat = new Map(), byPhase = new Map();
     let total = 0, noMinutes = 0, noStage = 0, followUps = 0;
     const gameName = new Map(rows.map((r) => [r.code, r.game]));
@@ -398,8 +485,8 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const stepIns = probs.filter((p) => plainProblem(p).id === 'follow-up').length;
     return {
       game: { id, name: (g && g.name) || id, default_model: (g && g.default_model) || null, default_group: (g && g.default_group) || null, description: (g && g.description) || null, engine: (g && g.engine) || (rows[0] && rows[0].engine) || null, has_design: Boolean(g && g.gdd) },
-      people: [...new Set(rows.map((r) => r.person).filter(Boolean))], runs: rows.map((r) => ({ code: r.code, what: r.what_building, started_at: r.started_at, minutes: r.minutes, status: r.status, outcome: r.outcome, person: r.person, problems: r.problems, minutes_lost: r.minutes_lost, revision: r.revision })),
-      totals: { runs: rows.length, minutes: Math.round(rows.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: probs.length - stepIns, minutes_lost: Math.round(rows.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10, step_ins: stepIns, reports: rows.reduce((n, r) => n + r.reports, 0) },
+      people: [...new Set(rows.map((r) => r.person).filter(Boolean))], runs: rows.map((r) => ({ code: r.code, what: r.what_building, started_at: r.started_at, minutes: r.minutes, working: r.working, working_rough: r.working_rough, status: r.status, outcome: r.outcome, person: r.person, problems: r.problems, minutes_lost: r.minutes_lost, revision: r.revision })),
+      totals: { runs: rows.length, working: round3(rows.reduce((n, r) => n + r.working, 0)), working_rough: rows.some((r) => r.working_rough), minutes: Math.round(rows.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: probs.length - stepIns, minutes_lost: Math.round(rows.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10, step_ins: stepIns, reports: rows.reduce((n, r) => n + r.reports, 0) },
       breakdown: m, problem_groups: groups,
       merges: (await store.list('game_merges', { into_game_id: id }, { limit: 200 })).sort((a, b) => (a.at < b.at ? 1 : -1)).map((x) => ({ id: x.id, from_name: x.from_name, runs: JSON.parse(x.build_codes).length, how: x.how, at: iso(x.at), undone: Boolean(x.undone_at) }))
     };

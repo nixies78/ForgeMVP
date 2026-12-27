@@ -99,17 +99,26 @@ export async function callGenMedia({ model, prompt, env = process.env, fetchImpl
   const GM_BASE = genmediaBase(env);
   if (!GM_BASE) throw new Error('GenMedia is not set up (GENMEDIA_BASE_URL)');
   const headers = { 'X-API-Key': String(env.GENMEDIA_API_KEY || '').trim(), 'Content-Type': 'application/json' };
+  const t0 = Date.now();
+  /* Every request carries what is left of the time limit, so a service that takes the call and never answers cannot hold the page. */
+  const signal = () => AbortSignal.timeout(Math.max(1000, timeoutMs - (Date.now() - t0)));
   const r = await fetchImpl(`${GM_BASE}/generate`, {
     method: 'POST', headers,
-    body: JSON.stringify({ provider_id: model, prompt, params: { temperature, max_output_tokens: maxTokens }, metadata: { application } })
+    body: JSON.stringify({ provider_id: model, prompt, params: { temperature, max_output_tokens: maxTokens }, metadata: { application } }),
+    signal: signal()
   });
   if (!r.ok) throw new Error(`GenMedia answered ${r.status}${r.status === 401 || r.status === 403 ? ' (key missing or expired; are you on the company network or VPN?)' : ''}`);
   const { id } = await r.json();
-  const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, pollMs));
-    const j = await (await fetchImpl(`${GM_BASE}/jobs/${id}`, { headers })).json();
-    if (j.status === 'completed') return (await (await fetchImpl(`${GM_BASE}/media/${j.media_item_ids[0]}`, { headers })).json()).text;
+    /* One bad answer while waiting (a 502, a dropped connection) is asked again; only the time limit gives up on a job. */
+    let j = null;
+    try {
+      const got = await fetchImpl(`${GM_BASE}/jobs/${id}`, { headers, signal: signal() });
+      if (got.ok !== false) j = await got.json();
+    } catch { /* asked again below */ }
+    if (!j) continue;
+    if (j.status === 'completed') return (await (await fetchImpl(`${GM_BASE}/media/${j.media_item_ids[0]}`, { headers, signal: signal() })).json()).text;
     if (j.status === 'failed') throw new Error('GenMedia job failed');
   }
   throw new Error('GenMedia took too long');
@@ -161,13 +170,41 @@ export function createCache(file) {
 
 export const hashKey = (parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
 
-/** A per-address rate limiter for the AI routes (so one visitor cannot spend the shared key). */
-export function createLimiter({ perMinute = 20, now = () => Date.now() } = {}) {
+/**
+ * Who is asking, for the rate limits. Cloud Run adds the caller's real address to the END of X-Forwarded-For; anything before it was
+ * sent by the caller and can be made up, so reading the first entry let one visitor look like a new one on every request
+ * (2026-12-27: that made both the PIN's five tries and the AI limits avoidable).
+ */
+export function clientAddress(req) {
+  const list = String((req.headers && req.headers['x-forwarded-for']) || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return list.pop() || (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+/**
+ * The most AI requests this server answers in 24 hours, from everyone together (2026-12-27): the last stop on the bill when the
+ * per-address limits do not help. FORGE_AI_DAILY changes it. Past it the pages use their rules-only versions, as with no AI.
+ */
+export function createDailyBudget({ max = Number(process.env.FORGE_AI_DAILY) || 3000, now = () => Date.now() } = {}) {
+  let start = 0;
+  let used = 0;
+  return () => {
+    if (now() - start >= 86400000) { start = now(); used = 0; }
+    if (used >= max) return false;
+    used += 1;
+    return true;
+  };
+}
+export const dailyBudget = createDailyBudget();
+
+/** A per-address rate limiter for the AI routes (so one visitor cannot spend the shared key), under the shared daily budget. */
+export function createLimiter({ perMinute = 20, now = () => Date.now(), daily = dailyBudget } = {}) {
   const hits = new Map();
   return (address) => {
     const t = now();
+    /* Addresses not seen for a minute are dropped, so the list cannot grow for as long as the server runs. */
+    if (hits.size > 1000) for (const [k, v] of hits) if (!v.some((x) => t - x < 60000)) hits.delete(k);
     const list = (hits.get(address) || []).filter((x) => t - x < 60000);
-    if (list.length >= perMinute) { hits.set(address, list); return false; }
+    if (list.length >= perMinute || !daily()) { hits.set(address, list); return false; }
     list.push(t);
     hits.set(address, list);
     return true;
@@ -176,12 +213,16 @@ export function createLimiter({ perMinute = 20, now = () => Date.now() } = {}) {
 
 /** Read a small JSON body (default 24 KB). Resolves { body } or { error, status }. */
 export async function readJsonBody(req, limit = 24 * 1024) {
-  let raw = '';
+  /* Joined as bytes, then read: a letter such as é split across two pieces would otherwise be spoiled. */
+  const parts = [];
+  let size = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > limit) return { error: 'That request is too big.', status: 413 };
+    const piece = Buffer.from(chunk);
+    parts.push(piece);
+    size += piece.length;
+    if (size > limit) return { error: 'That request is too big.', status: 413 };
   }
-  try { return { body: JSON.parse(raw || '{}') }; } catch { return { error: 'The request was not valid JSON.', status: 400 }; }
+  try { return { body: JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') }; } catch { return { error: 'The request was not valid JSON.', status: 400 }; }
 }
 
 export function sendJson(res, status, body) {

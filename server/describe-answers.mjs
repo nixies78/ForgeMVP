@@ -17,13 +17,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { genmediaConfig, callGenMedia, cleanStr, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
-import { MAX_DESCRIPTION } from './describe-tidy.mjs';
+import { genmediaConfig, callGenMedia, cleanStr, clientAddress, createLimiter, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { FAMILIES, KIND_BY_ID } from '../public/js/route/kinds.js';
 
 /** An answer that says the game lacks something. A description rarely proves that, so the game's usual answers never make it sure. */
 const NONE = /^(none|nothing)$/;
 const allNone = (v) => (Array.isArray(v) ? v : [v]).every((x) => NONE.test(String(x)));
+
+/** The longest description read, in characters (the page's own box stops at the same number: described.js MAX_WORDS). */
+export const MAX_DESCRIPTION = 1200;
 
 export const DESCRIBE_ANSWERS_PATH = '/api/describe-answers';
 
@@ -120,7 +122,7 @@ export function acceptAnswers(reply, qdata, text = '') {
     const ids = new Set(q.answers.map((a) => a.id));
     let picked = (Array.isArray(value) ? value : [value]).filter((v) => typeof v === 'string' && ids.has(v));
     picked = [...new Set(picked)];
-    if (picked.length > 1) picked = picked.filter((v) => !NONE.test(v)) || picked;
+    if (picked.length > 1) picked = picked.filter((v) => !NONE.test(v));
     if (!picked.length) continue;
     if (q.multi) out.answers[key] = q.max ? picked.slice(0, q.max) : picked;
     else out.answers[key] = picked[0];
@@ -208,7 +210,13 @@ export function createDescribeAnswers({ env = process.env, fetchImpl = fetch, po
     const early = hint ? factsFor(hint) : null;
     try {
       const reply = await callGenMedia({ model: cfg.model, prompt: buildAnswersPrompt(text, q), env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.1, timeoutMs: 25000, reasoning: 'off', application: 'ForgeMVP describe your game answers' });
-      let got = acceptAnswers(parseJsonReply(reply), q, text);
+      let got;
+      try { got = acceptAnswers(parseJsonReply(reply), q, text); }
+      catch (e) {
+        /* The reading came back unusable, but the page named a known game and its own answers may have arrived: keep those. */
+        if (!early || !(await early)) throw e;
+        got = acceptAnswers(null, q, text);
+      }
       if (!got.game && hint) got.game = hint;
       if (got.game && got.sure.length < askable(q).length) {
         const sameGame = hint && (plain(got.game).includes(plain(hint)) || plain(hint).includes(plain(got.game)));
@@ -228,7 +236,7 @@ export function createDescribeAnswersHandler(options = {}) {
   const limiter = options.limiter || createLimiter({ perMinute: 20 });
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'A lot of requests at once. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req, 8 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });

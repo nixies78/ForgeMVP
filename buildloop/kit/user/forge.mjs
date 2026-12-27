@@ -137,7 +137,7 @@ async function setup(argv) {
   fs.mkdirSync(FORGE_HOME, { recursive: true });
   fs.writeFileSync(CODE_FILE, code, 'utf8');
   const old = config() || {};
-  writeJsonAt(CONFIG, { user, mcp_url: `${SERVICE}/mcp`, engine: 'uefn', include_all: Boolean(old.include_all), paused: false, version: '1.4.0', installed: new Date().toISOString() });
+  writeJsonAt(CONFIG, { user, mcp_url: `${SERVICE}/mcp`, engine: 'uefn', include_all: Boolean(old.include_all), paused: false, version: '1.4.1', installed: new Date().toISOString() });
   ok(`name and code saved in ${FORGE_HOME}`);
 
   /* Hooks, merged into the user settings. */

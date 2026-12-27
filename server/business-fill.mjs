@@ -8,7 +8,7 @@
  * sees it. No key, or a failed call, gives { source: 'rules' } and the page keeps its rules fill-in.
  */
 
-import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
 import { describeGame } from '../public/js/business/engine.js';
 import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 
@@ -108,7 +108,7 @@ export function createBusinessHandler(options = {}) {
       return sendJson(res, 200, { ai: c.ready, provider: c.provider, model: c.model, note: c.why });
     }
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST.' });
-    const address = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+    const address = clientAddress(req);
     if (!limiter(address)) return sendJson(res, 429, { ok: false, error: 'Too many AI calls this minute. Wait a moment.' });
     const { body, error, status } = await readJsonBody(req);
     if (error) return sendJson(res, status, { ok: false, error });

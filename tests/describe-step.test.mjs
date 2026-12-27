@@ -15,7 +15,6 @@ import { loadLibrary } from '../public/js/gdd-library.js';
 import { createState, routeSteps, routeStepOf, recordFromState } from '../public/js/guide/state.js';
 import { RouteEngine as E, connectRoute, newRoute } from '../public/js/route/apply.js';
 import { applyDescribedGuesses, bandFromCount, cleanWords, DESCRIBED_FIELDS, MAX_WORDS } from '../public/js/guide/described.js';
-import { createDescribeTidy, acceptTidy, buildTidyPrompt } from '../server/describe-tidy.mjs';
 import { buildProDocument } from '../public/js/gdd-pro.js';
 import { proMarkdown } from '../public/js/gdd-markdown.js';
 
@@ -99,39 +98,6 @@ test('with no AI answer there are no guesses and nothing breaks', () => {
   assert.equal(bandFromCount('weird'), null);
 });
 
-test('the tidy call: no AI keeps the words as typed (no error); a mocked DeepSeek reply tidies them', async () => {
-  const words = 'a pizza shop game wher you run it with freinds and the oven breaks';
-  const none = await createDescribeTidy({ env: {} })({ text: words });
-  assert.deepEqual(none, { ok: true, text: words, tidied: false, reason: 'off' });
-  assert.deepEqual(await createDescribeTidy({ env: {} })({ text: '   ' }), { ok: false, error: 'Write a few words first.' });
-
-  let sent = null;
-  const fetchImpl = async (url, init) => {
-    sent = { url, body: JSON.parse(init.body) };
-    return { ok: true, json: async () => ({ choices: [{ message: { content: '"A pizza shop game where you run the shop with friends, and the oven keeps breaking."' } }] }) };
-  };
-  const env = { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: 'test-key-not-real' };
-  const out = await createDescribeTidy({ env, fetchImpl })({ text: words });
-  assert.equal(out.tidied, true);
-  assert.equal(out.text, 'A pizza shop game where you run the shop with friends, and the oven keeps breaking.');
-  assert.match(sent.body.messages[0].content, /do NOT add features/, 'the prompt forbids inventing');
-  assert.ok(sent.body.messages[0].content.includes(words), 'the creator\'s words are what is sent');
-  assert.ok(!JSON.stringify(sent.body).includes('test-key-not-real'), 'the key is only in the header');
-});
-
-test('an AI error, an empty reply or a reply that has grown a lot all fall back to the typed words', async () => {
-  const words = 'a farming game with cows';
-  const env = { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: 'test-key-not-real' };
-  const boom = async () => { throw new Error('network down'); };
-  assert.deepEqual(await createDescribeTidy({ env, fetchImpl: boom })({ text: words }), { ok: true, text: words, tidied: false, reason: 'failed' });
-  const empty = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '' } }] }) });
-  assert.equal((await createDescribeTidy({ env, fetchImpl: empty })({ text: words })).tidied, false);
-  const long = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: 'x'.repeat(2000) } }] }) });
-  assert.equal((await createDescribeTidy({ env, fetchImpl: long })({ text: words })).tidied, false, 'a reply far longer than the input is not used');
-  assert.equal(acceptTidy('short', ''), null);
-  assert.match(buildTidyPrompt('hi'), /Creator's words:\nhi$/);
-});
-
 test('the words go into the design record and the document (and its Markdown), under the creator\'s own words', () => {
   const state = createState(dataset);
   state.design.desc = 'You run a tiny pizza shop with friends and the oven keeps breaking.';
@@ -181,7 +147,7 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
   assert.doesNotMatch(screen, /tidy/i, 'the screen offers no tidy step');
   assert.match(screen, /label: 'Next'/);
   assert.match(screen, /footer: \[skipBtn, nextBtn\]/, 'Next and Skip sit in the step footer, not under the box');
-  assert.match(screen, /describeUse\(words, \{ skip: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
+  assert.match(screen, /describeUse\(words, \{ skip: !words, clear: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
   assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
 });
 

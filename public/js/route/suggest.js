@@ -29,10 +29,10 @@ export const ARCHETYPES = KINDS.map((k) => ({ id: k.id, ref: k.name, pack: k.pac
 /** Plain keywords that decide one question whatever the archetype. [pattern, { question: [answers] }, reason]. */
 const OVERRIDES = [
   [/\bsolo\b|single[- ]?player|\bby (my|them|your)self\b|\bone player\b/, { players: ['solo'], sides: ['coop'] }, 'you described a single-player game'],
-  [/\bco-?op\b|\bwith (a )?friends?\b|\btogether\b/, { sides: ['coop'] }, 'you described playing together'],
+  [/\bco-?op\b|\bwith (a )?friends?\b|\b(play|work|explore|survive|fight|build|cook|escape|team up)\w*( \w+){0,2} together\b/, { sides: ['coop'] }, 'you described playing together'],
   [/\bmultiplayer\b|\bonline\b/, { players: ['online-small'] }, 'you described an online game'],
   [/\b(vs|versus|against each other|pvp)\b/, { sides: ['ffa'] }, 'you described players against each other'],
-  [/turn[- ]?based|\bturns\b/, { time: ['turns'] }, 'you described turn-based play'],
+  [/turn[- ]?based|\b(in|take|takes|taking) turns\b|\b(each|every|per|your) turn\b/, { time: ['turns'] }, 'you described turn-based play'],
   [/first[- ]person|\bfps\b/, { view: ['first-person'] }, 'you described first person'],
   [/third[- ]person|over the shoulder/, { view: ['third-person'] }, 'you described third person'],
   [/top[- ]?down/, { view: ['top-down'] }, 'you described a top-down view'],
@@ -49,6 +49,12 @@ const OVERRIDES = [
 ];
 
 const clean = (text) => ` ${String(text || '').toLowerCase().replace(/[^a-z0-9'+ -]+/g, ' ').replace(/\s+/g, ' ')} `;
+
+/** Do the words say it, and not say the opposite ("not solo", "no bosses", "it is not turn-based")? */
+const says = (re, hay) => {
+  const m = re.exec(hay);
+  return Boolean(m) && !/\b(not|no|without|never|isn't|non)[ -](a |an |any )?$/.test(hay.slice(0, m.index));
+};
 
 /** Every kind the words score above nothing: [{ arch, score }], best first (a tie keeps list order). */
 export function kindScores(text) {
@@ -104,7 +110,7 @@ export function suggestFor(q, text, context = {}) {
     return picked.length ? (q.multi ? (q.max ? picked.slice(0, q.max) : picked) : picked.slice(0, 1)) : null;
   };
   for (const [re, answers, why] of OVERRIDES) {
-    if (answers[q.id] && re.test(hay)) {
+    if (answers[q.id] && says(re, hay)) {
       const ids = tidy(answers[q.id]);
       if (ids) return { ids, why: `${why}: ${lower(ids.map(label).join(', '))}`.slice(0, 120), source: 'keyword' };
     }

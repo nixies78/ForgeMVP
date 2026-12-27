@@ -26,7 +26,7 @@ import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
 import { bestGuessAnswers, completeRecord, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
-import { applyDescribedGuesses, cleanWords } from './described.js';
+import { applyDescribedGuesses, cleanWords, forgetDescribedLook } from './described.js';
 import { suggestionsFor } from '../name-banks.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
@@ -193,8 +193,16 @@ boot().catch((error) => {
 async function boot() {
   let data;
   let lib;
+  /* All four sets of data are asked for at once (2026-12-27: they used to queue, each waiting for the one before). */
+  const archData = Promise.all(['questions', 'core', 'question-answers'].map(async (name) => {
+    const res = await fetch(`data/architecture/${name}.json`, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`${name}.json: HTTP ${res.status}`);
+    return res.json();
+  })).catch(() => null);
+  const bankData = fetch('data/library/name-banks.json', { cache: 'no-cache' }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
   try {
-    data = await loadData();
+    const guideData = loadData();
+    guideData.catch(() => {}); /* read below; without this a failure while the library loads would be reported twice */
     /* The content library the design document is assembled from (public/data/library/). It also decides
      * which game types, settings, brands and tones a creator is offered. */
     lib = await loadLibrary(async (file) => {
@@ -202,32 +210,19 @@ async function boot() {
       if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
       return res.json();
     });
+    data = await guideData;
   } catch (error) {
     showBootError(error);
     return;
   }
   /* The design questions v2 and the architecture model they resolve against (2026-12-14, route/v2-route.js). Without them
    * the route asks its own questions, as it did before. */
-  try {
-    const [qdata, core, sheets] = await Promise.all(['questions', 'core', 'question-answers'].map(async (name) => {
-      const res = await fetch(`data/architecture/${name}.json`, { cache: 'no-cache' });
-      if (!res.ok) throw new Error(`${name}.json: HTTP ${res.status}`);
-      return res.json();
-    }));
-    /* question-answers.json: the 61 games laid out by hand, so a description that names one gets its answers without AI. */
-    data.arch = { qdata, core, sheets };
-  } catch {
-    data.arch = null;
-  }
+  const arch = await archData;
+  /* question-answers.json: the 61 games laid out by hand, so a description that names one gets its answers without AI. */
+  data.arch = arch ? { qdata: arch[0], core: arch[1], sheets: arch[2] } : null;
   /* The name ideas (public/data/library/name-banks.json, read by name-banks.js): the "Name your game" screen
    * and the design document's "Try X instead". Without them the game is simply named by hand. */
-  let nameBanks = null;
-  try {
-    const res = await fetch('data/library/name-banks.json', { cache: 'no-cache' });
-    if (res.ok) nameBanks = await res.json();
-  } catch {
-    nameBanks = null;
-  }
+  const nameBanks = await bankData;
 
   const store = createStore(browserStorage());
   const migration = store.migrateLegacy();
@@ -364,7 +359,24 @@ async function boot() {
     const applied = applyRoute(data, state, parseHash(window.location.hash));
     renderScreen(ctx);
     if (!applied.ok) goHome(ctx);
+    resumeDescribe(ctx);
   }
+}
+
+/** Leaving one game for another: its AI calls, its document chat and their results stay behind. */
+function leaveGame(ctx) {
+  ctx.describeRun = (ctx.describeRun || 0) + 1;
+  ctx.frontPending = null;
+  for (const k of ['docChat', 'bizAi', 'gddAi']) delete ctx.state[k];
+}
+
+/** A reload while the AI was reading the description lost that call: ask again, so the waiting page is never the end of the road. */
+function resumeDescribe(ctx) {
+  const a = ctx.state.design.route;
+  const rv = a && a.v2 && a.v2.review;
+  if (!rv || !rv.pending) return;
+  if (ctx.state.screen === 'route' && ctx.state.routeStep === 'matching' && a.desc) ctx.actions.describeUse(a.desc);
+  else rv.pending = false;
 }
 
 /**
@@ -700,10 +712,30 @@ function createActions(ctx) {
      * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
      * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
      */
-    async describeUse(text, { skip = false, again = false } = {}) {
+    async describeUse(text, { skip = false, again = false, clear = false } = {}) {
       const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
       const words = skip ? '' : cleanWords(text);
+      const before = cleanWords(a.desc || '');
       a.descDone = true;
+      const forget = () => {
+        forgetDescribedLook(state.design, a);
+        if (archOf(data)) forgetDescribed(a, v2Of(a));
+      };
+      /* The box was emptied: the old words and what they set go too. */
+      if (clear && before) {
+        forget();
+        if (a.v2) a.v2.review = null;
+        a.desc = '';
+        state.design.desc = '';
+        state.design.namedGame = '';
+        ctx.describeRun = (ctx.describeRun || 0) + 1;
+        invalidateSignoff(ctx);
+      }
+      /* Back to this page and Next with the same words: they have been read, so what was ticked and unticked stays. */
+      if (words && words === before && !again && a.v2 && a.v2.review && a.v2.review.read) {
+        actions.routeNext();
+        return;
+      }
       if (words) {
         a.desc = words;
         state.design.desc = words;
@@ -721,7 +753,8 @@ function createActions(ctx) {
           /* "Update from my description" starts from the new words (2026-12-21, Edward: "slay the spire" stayed a Single-player
            * shooter after a Doom run). What the earlier words set, ticked on the review screen or guessed, is cleared; only what
            * the creator picked on a question page of their own stays. */
-          if (again) forgetDescribed(a, v0);
+          /* So does going Back to this page and typing something else (2026-12-27: that way still kept the first game's answers). */
+          if (again || (before && before !== words)) forget();
           v0.review = { off: {}, skip: {}, done: false, pending: true };
           navigate(ctx, { screen: 'route', step: 'matching' });
         }
@@ -769,6 +802,7 @@ function createActions(ctx) {
           const answered = late(postJson('/api/describe-answers', gameHint ? { text: words, game: gameHint } : { text: words }), 30000).then((fromAi) => {
             if (current() && fromAi && fromAi.ok) {
               const live = routeAnswers(data, state) || a;
+              if (!fromAi.reason && live.v2 && live.v2.review) live.v2.review.read = true;
               if (fromAi.game) state.design.namedGame = String(fromAi.game).slice(0, 60);
               applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, kind: fromAi.kind || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
               settle();
@@ -811,13 +845,17 @@ function createActions(ctx) {
         });
         await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 20000))]);
         waited.done = true;
+        /* Newer words, or a new game, took over while this one waited: what happens next is theirs. */
+        if (!current()) return;
         const live = routeAnswers(data, state) || a;
         if (arch && live.v2 && live.v2.review) live.v2.review.pending = false;
         if (arch) {
           saveSession(sessionStore(), state);
-          if (state.routeStep === 'matching' || state.screen !== 'route') {
+          /* Only from the waiting page itself: a creator who left it is not pulled back. It is replaced in the history, so the
+           * browser's Back goes to the description and not to a page that has finished waiting. */
+          if (state.screen === 'route' && state.routeStep === 'matching') {
             const steps = routeSteps(data, state);
-            navigate(ctx, { screen: 'route', step: steps.includes('review') ? 'review' : steps[steps.indexOf('describe') + 1] || steps[0] });
+            navigate(ctx, { screen: 'route', step: steps.includes('review') ? 'review' : steps[steps.indexOf('describe') + 1] || steps[0] }, { replace: true });
           }
           return;
         }
@@ -1238,7 +1276,7 @@ function createActions(ctx) {
     async addRefPicture(file) {
       const image = await shrinkPicture(file);
       if (!image) {
-        state.notice = { tone: 'warn', text: 'That file is not a picture Forge can read. Try a PNG, JPEG or WebP.' };
+        state.notice = { tone: 'warn', text: 'That file is not a picture Forge can read. Try a PNG, JPEG or WebP.', on: state.screen };
         renderScreen(ctx);
         return;
       }
@@ -1334,7 +1372,7 @@ function createActions(ctx) {
     useLookText() {
       const d = state.design;
       if (!String(d.lookText || '').trim()) {
-        state.notice = { tone: 'warn', text: 'Write a few words about the look first, or pick one of the three.' };
+        state.notice = { tone: 'warn', text: 'Write a few words about the look first, or pick one of the three.', on: state.screen };
         renderScreen(ctx);
         return;
       }
@@ -1443,13 +1481,13 @@ function createActions(ctx) {
     signOff() {
       const record = recordFromState(state);
       if (!readyToSign(record, data, ctx.lib)) {
-        state.notice = { tone: 'warn', text: 'Give the game a name before signing it off.' };
+        state.notice = { tone: 'warn', text: 'Give the game a name before signing it off.', on: state.screen };
         renderScreen(ctx);
         return;
       }
       const signer = String(state.signerName || '').trim();
       if (!signer) {
-        state.notice = { tone: 'warn', text: 'Add the name of whoever is signing it off.' };
+        state.notice = { tone: 'warn', text: 'Add the name of whoever is signing it off.', on: state.screen };
         renderScreen(ctx);
         return;
       }
@@ -1561,6 +1599,7 @@ function createActions(ctx) {
       const chat = (state.docChat = state.docChat || { messages: [], busy: false, log: [] });
       const { docOf } = await import('./screens/document.js');
       const doc = docOf(ctx);
+      const design = state.design;
       chat.messages.push({ role: 'you', text });
       chat.busy = true;
       renderScreen(ctx);
@@ -1571,6 +1610,7 @@ function createActions(ctx) {
         result = null;
       }
       chat.busy = false;
+      if (state.design !== design) return; /* another game was opened while the AI worked: these words belong to the last one */
       if (!result || !result.ok) {
         chat.messages.push({ role: 'ai', text: (result && (result.error || result.note)) || 'The AI could not be reached. You can still change any paragraph with its Edit button.' });
         renderScreen(ctx);
@@ -1782,6 +1822,7 @@ function createActions(ctx) {
     /** Ask for the AI-drafted detailed sections (server/gdd-write.mjs). With no key or on a failure the document stays rules-only. */
     async generateDetailed({ nonce = false, stay = false } = {}) {
       const record = recordFromState(state);
+      const design = state.design;
       state.gddAi = { status: 'working' };
       renderScreen(ctx);
       let result = null;
@@ -1790,6 +1831,7 @@ function createActions(ctx) {
       } catch {
         result = null;
       }
+      if (state.design !== design) return; /* another game was opened meanwhile */
       if (result && result.source === 'ai' && result.data) {
         state.design.ai = { data: result.data, key: result.key || '', stamp: stampOf(record), source: 'ai', model: result.model || '', cached: Boolean(result.cached), at: new Date().toISOString().slice(0, 10) };
       } else {
@@ -1861,7 +1903,7 @@ function createActions(ctx) {
     saveGame(name) {
       const trimmed = (name || '').trim();
       if (!trimmed) {
-        state.notice = { tone: 'warn', text: 'Give the game a name before saving.' };
+        state.notice = { tone: 'warn', text: 'Give the game a name before saving.', on: state.screen };
         renderScreen(ctx);
         return;
       }
@@ -1894,6 +1936,7 @@ function createActions(ctx) {
         renderScreen(ctx);
         return;
       }
+      leaveGame(ctx);
       const info = applySavedGame(state, record, data);
       const notice = savedGameNotice(data, record);
       if (notice) state.notice = notice;
@@ -1949,6 +1992,26 @@ function createActions(ctx) {
      * Continue from the scope page: always the first question (2026-12-10). A game already in the session keeps its answers,
      * ticked, but is walked through again: resuming it skipped every question and landed on its finished document.
      */
+    /**
+     * "Answer Questions" on the home screen. With a game already under way in this tab it asks first: a second game used to inherit
+     * the first one's name, look and saved copy, and saving it wrote over the first (2026-12-27).
+     */
+    startQuestions() {
+      const r = state.design.route;
+      if (state.gameTypeKey || (r && (r.desc || r.descDone))) {
+        const name = String(state.gameName || '').trim();
+        const keep = state.gameId ? `${name ? `"${name}"` : 'The one you saved'} stays in Your games.` : `${name ? `"${name}"` : 'The game you are on'} has not been saved and will be cleared.`;
+        if (!window.confirm(`Start a new game?\n\n${keep}\n\nCancel goes back to the game you were on.`)) {
+          goNext(ctx);
+          return;
+        }
+        leaveGame(ctx);
+        const fresh = createState(data, { devMode: state.devMode, summaryLayout: state.summaryLayout, summaryBarOpen: state.summaryBarOpen });
+        Object.assign(state, fresh);
+      }
+      navigate(ctx, { screen: 'scope' });
+    },
+
     scopeContinue() {
       if (!state.design.purpose) return;
       if (archOf(data) && state.design.route) v2Of(state.design.route);
@@ -2176,6 +2239,7 @@ async function postJson(url, body) {
 async function runBusinessFill(ctx, parts, nonce) {
   const { state, lib } = ctx;
   state.bizAi = { status: 'working' };
+  const design = state.design;
   renderScreen(ctx);
   let result = null;
   try {
@@ -2183,6 +2247,7 @@ async function runBusinessFill(ctx, parts, nonce) {
   } catch {
     result = null;
   }
+  if (state.design !== design) return; /* another game was opened meanwhile */
   const b = state.design.business;
   if (!result || result.source !== 'ai' || !result.data || !b) {
     state.bizAi = { status: 'rules', note: (result && result.note) || 'The AI service could not be reached, so this is the rules-only version.' };
@@ -2284,6 +2349,8 @@ function ensureFront(ctx) {
 
 function renderScreen(ctx) {
   const { data, state } = ctx;
+  /* A message about something on one page ("write a few words first") goes when that page does. */
+  if (state.notice && state.notice.on && state.notice.on !== state.screen) state.notice = null;
   ensureFront(ctx);
   const renderer = SCREENS[state.screen] || SCREENS.home;
   /* The business case page is not a stop any more, so the document makes its own rough one from the answers (guesses, marked as such). */
