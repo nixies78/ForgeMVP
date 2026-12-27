@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import { kindOfGame } from '../public/js/route/kinds.js';
 import { callGenMedia, parseJsonReply } from '../server/genmedia.mjs';
-import { askable, loadQuestions, buildAnswersPrompt } from '../server/describe-answers.mjs';
+import { askable, loadQuestions } from '../server/describe-answers.mjs';
 
 export const KEY_MODEL = process.env.AUTOTEST_KEY_MODEL || 'claude-opus-4-8';
 const qdata = loadQuestions();
@@ -60,7 +60,7 @@ export async function draftKeys({ log = console.log } = {}) {
   const out = [];
   let calls = 0;
   for (const [id, name, description, named, spot] of GAMES) {
-    const prompt = `You know the video game "${name}" well. Answer the design questions below the way ${name} really is. ${buildAnswersPrompt('', qdata).split('\n').filter((l) => !/^(Description:|Also add "quote"|Reply with)/.test(l)).slice(0, 8).join(' ').replace(/You read a short description[^.]*\./, '')}
+    const prompt = `You know the video game "${name}" well. Answer the design questions below the way ${name} really is.
 Reply with one JSON object only: {"pack":"<pack id>", "players":"<players answer id>", "<question id>":"<answer id>" or ["ids"], ...}. Answer every question you can; leave out only what truly does not apply.
 
 Questions:

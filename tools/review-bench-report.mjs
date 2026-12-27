@@ -67,7 +67,7 @@ td.bad { color: var(--bad); font-weight: 600; } td.ok { color: var(--good); font
 @media (max-width: 860px) { .cols { grid-template-columns: 1fr; } }
 </style></head><body><main>
 <h1>How accurate is "Here's your game"?</h1>
-<p class="lead">Every tile the review screen ticks for the creator, checked against an answer key, for 100 well-known games: 34 console, 33 PC and 33 mobile, across all 15 families of kinds. The run types the creator's words and makes the same AI calls as the page. It builds the same tiles, so it needs no browser and costs pennies a run. Keys were written by Claude Opus (via GenMedia); where the guide has a hand-written sheet for a game, the sheet wins. The Fortnite setup tile has no key and is not scored.</p>
+<p class="lead">Every answer the guide fills in for the creator, checked against an answer key, for 100 well-known games: 34 console, 33 PC and 33 mobile, across all 15 families of kinds. The run types the creator's words and makes the same AI calls as the page. It works out the same answers, so it needs no browser and costs pennies a run. Keys were written by Claude Opus (via GenMedia); where the guide has a hand-written sheet for a game, the sheet wins. The Fortnite setup tile has no key and is not scored.</p>
 ${notes}
 <h2>By model</h2>
 <table><thead><tr><th></th>${models.map((r) => `<th>${head(r)}</th>`).join('')}</tr></thead><tbody>

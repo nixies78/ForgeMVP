@@ -16,7 +16,7 @@ import E from './engine.js';
 import D from './route-data.js';
 import { winsFor, camerasFor } from '../design-record.js';
 import { carryEarlierAnswers } from './topics.js';
-import { archOf, settleRoute, v2Sections } from './v2-route.js';
+import { archOf, settleRoute, sourceOf, v2Sections } from './v2-route.js';
 
 export { E as RouteEngine, D as RouteData };
 
@@ -157,16 +157,26 @@ export function applyRouteToState(state, dataset, lib = null) {
   const players = soloSaid ? 'on-your-own' : PLAYERS_FOR_MODE[a.mode] || null;
   const playerCount = soloSaid ? '1' : playerCountFor(a);
   const session = SESSION_FOR_VISIT[a.visit] || null;
-  if (players) d.players = players;
-  if (playerCount) d.playerCount = playerCount;
-  if (session) d.session = session;
-  d.picked = { ...(d.picked || {}), ...(players ? { players: true } : {}), ...(playerCount ? { playerCount: true } : {}), ...(session ? { session: true } : {}) };
+  /* What the guide only guessed (route.v2.auto) stays a guess here, and a value changed later on How it plays (design.own) stands. */
+  const auto = Boolean(a.v2 && a.v2.auto);
+  const own = d.own || {};
+  const theirs = (key) => !auto || sourceOf(a, key) === 'you';
+  const put = (field, value, key) => {
+    if (!value || (auto && own[field])) return;
+    d[field] = value;
+    const picked = { ...(d.picked || {}) };
+    if (theirs(key)) picked[field] = true; else delete picked[field];
+    d.picked = picked;
+  };
+  put('players', players, 'sides');
+  put('playerCount', playerCount, 'players');
+  put('session', session, 'session');
   /* How it is won: the nearest condition the game type allows. With no library to check against, the first is taken. */
   const allowed = lib ? winsFor(lib, key, d) : null;
   const win = winCandidates(a).find((id) => !allowed || allowed.includes(id)) || null;
-  if (win) {
+  if (win && !(auto && own.win)) {
     d.win = win;
-    d.confirmed = { ...d.confirmed, win: true };
+    if (theirs('win')) d.confirmed = { ...d.confirmed, win: true };
   }
   /* The camera and the shape of the world were asked as design questions v2 ("How do you look at the game?", "What is the
    * world made of?"): take those answers so the Camera page and the world card do not ask again (route/topics.js). */

@@ -225,14 +225,14 @@ export function addSwap(value, [from, to]) {
  * Put a setting into a design: the setting id, the Forge place it keeps (or "Describe your own" with the setting's name), and
  * it counts as the creator's own.
  */
-export function setWorldSetting(design, lib, id) {
+export function setWorldSetting(design, lib, id, { guess = false } = {}) {
   const s = settingById(lib, id);
   if (!s) return false;
   const place = placeForSetting(lib, id, design.setting);
   design.worldSetting = id;
   design.setting = place || 'your-own';
   design.settingText = place ? '' : s.label;
-  design.confirmed = { ...(design.confirmed || {}), setting: true };
+  if (!guess) design.confirmed = { ...(design.confirmed || {}), setting: true };
   return true;
 }
 
@@ -266,6 +266,14 @@ export function applyWorldReview(design, route, lib) {
   const rv = v.review || {};
   const skip = rv.done ? rv.skip || {} : {};
   const c = design.confirmed || {};
+  /* The review screen of 2026-12-27: every guess is used and shown there, marked as one; nothing counts as picked but a pick. */
+  if (v.auto) {
+    if (!c.setting && got.setting) setWorldSetting(design, lib, got.setting, { guess: !got.picked });
+    if (!c.theme && (got.themes || []).length) design.themes = got.themes.slice(0, MAX_THEMES).join(',');
+    const look = (got.styles || []).find((id) => lib.looks && lib.looks.styles[id]);
+    if (!c.artStyle && !c.lookPick && look) Object.assign(design, { artStyle: look, artFamily: lib.looks.styles[look].family || design.artFamily });
+    return;
+  }
   if (skip['world-setting'] && got.setting && !c.setting) setWorldSetting(design, lib, got.setting);
   if (skip['world-theme'] && (got.themes || []).length && !c.theme) {
     design.themes = got.themes.slice(0, MAX_THEMES).join(',');

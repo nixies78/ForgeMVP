@@ -7,21 +7,26 @@
  * count, the tick-list, locked progress choices, the age limits on scariness) is route/engine.js, taken as it was in
  * the lab; this file only draws it in the guide's own cards and buttons.
  *
- * Every choice is a picture card. A suggestion is already selected (Suggested), a click only changes it, and Next moves on; a list (what else is
- * in the game, how players progress) and the pages with two questions on them wait for Continue. Nothing here asks
- * "not sure": where the logic needs a number it picks the most sensible one itself.
+ * With the design questions v2 loaded (always, unless their file could not be read) the guide answers what it can itself and asks only
+ * what is left (2026-12-27, route/decide.js): one question to a page, big pictures, short answers, one click and on. What each answer
+ * means is behind "What do these mean?". Then "Here's your game" shows the main answers as pictures and everything else behind "See
+ * all answers"; clicking one opens its page and comes back. Without that file the route asks its own questions, as it did before.
  */
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
-import { routeSteps, routeStepOf, routeBatch, routeReviewTiles, routeReviewExtras } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon, worldIcon, lookPicture } from '../choice-icon.js';
+import { recordFromState, routeSteps, routeStepOf } from '../state.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon, toneIcon, v2AnswerIcon, worldIcon, lookPicture } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
-import { archOf, settleRoute, isGuessed, unguess, choosePack, chooseKind, chooseSetup, keyOf, kindChoices, kindOf, setupChoices, setupOf, stepDone, v2Of, v2Question, whyOf, isBatch } from '../../route/v2-route.js';
+import { archOf, settleRoute, isFirm, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
+import { isDerivedRule, isGuess, reviewAnswers } from '../../route/review.js';
+import { MAX_THEMES, settingById, themeById, themeList, worldOf } from '../../world-lists.js';
+import { isRealBrand, valueLabel } from '../../design-record.js';
+import { suggestionsFor } from '../../name-banks.js';
 import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
-import { depthOf, depthFor, isLight } from '../../project-scope.js';
+import { depthOf, depthFor } from '../../project-scope.js';
 
 /** The route's answers, created on first use (with the design questions v2 answers when the guide loaded them). */
 function ensure(state, data) {
@@ -41,12 +46,12 @@ export function renderRoute(ctx) {
   const steps = routeSteps(data, state);
   const arch = archOf(data);
   const key = keyOf(step);
-  const batchKeys = arch && isBatch(step) ? routeBatch(data, state, step) : [];
-  const draw = key && arch ? (ctx2) => askV2(ctx2, key) : batchKeys.length ? (ctx2) => batchPage(ctx2, batchKeys) : STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
-  const body = draw({ a, actions, data, state, arch, ctx });
+  const draw = key && arch ? (ctx2) => askV2(ctx2, key) : (arch && ASK[step]) || STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
+  const body = draw({ a, actions, data, state, arch, ctx, lib: ctx.lib, nameBanks: ctx.nameBanks, busy: ctx.busy });
   const at = steps.indexOf(step);
   const last = at === steps.length - 1;
-  const complete = arch ? stepDone(arch, a, step, { depth: depthFor(state.design), light: isLight(state.design) }) : E.stepComplete(a, step);
+  const editing = arch && (at < 0 || state.routeEdit) && step !== 'review';
+  const complete = arch ? stepDone(arch, a, step) : E.stepComplete(a, step);
   const missing = complete ? [] : key || step === 'pack' ? [] : E.missing(a, step);
   /* One rule on every question (2026-12-21, Edward): a suggestion is already selected and Next is always on; a step that still
    * has only its suggestion saves it when Next is pressed (body.commit). */
@@ -55,7 +60,7 @@ export function renderRoute(ctx) {
   const depth = depthOf(depthFor(state.design));
 
   return frag(
-    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : step === 'matching' ? 'Matching' : `Question ${at + 1}`}${depth ? ` · ${depth.label} depth` : ''}`),
+    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : step === 'matching' ? 'Matching' : editing ? 'Change an answer' : arch ? (step === 'describe' ? 'Your idea' : `Question ${at}`) : `Question ${at + 1}`}${depth && !arch ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
     step === 'review' || step === 'matching' ? null : thinkingChip(ctx),
@@ -71,13 +76,13 @@ export function renderRoute(ctx) {
             ? h('span', { class: 'g-meta-line' }, missing.length === 1 ? `Still to answer: ${missing[0]}` : missing.length ? `${missing.length} questions still to answer on this page` : step === 'progress' ? 'Pick at least one' : '')
             : null,
           needsButton && !body.footer
-            ? button({ label: last ? 'Continue' : 'Next', variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => (body.commit ? body.commit() : actions.routeNext()) })
+            ? button({ label: editing ? 'Done' : last ? 'Continue' : 'Next', variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => (body.commit ? body.commit() : actions.routeNext()) })
             : null
         )
       ],
       { between: true, sticky: true }
     ),
-    step === 'review' || step === 'matching' ? null : pathLine(a, actions)
+    arch ? null : pathLine(a, actions)
   );
 }
 
@@ -172,129 +177,182 @@ function cards({ name, options, multi = false, dense = false, advance = false })
 const note = (text) => (text ? h('p', { class: 'g-meta-line' }, text) : null);
 const link = (label, onClick) => h('button', { type: 'button', class: 'g-link-button', on: { click: onClick } }, label);
 
-/* ------------------------------- the design questions v2 ------------------------------- */
+/* ------------------------------- one question, big pictures ------------------------------- */
 
 /**
- * One design question v2 (route/v2-route.js): a card per answer, with the games it is like. One answer moves on by itself;
- * is selected and marked Suggested when nothing was answered (from the description, else the usual one); Next takes it.
+ * The answers to one question as big picture buttons (direction A of the 2026-12-27 review). `options`: { value, label, icon, note, on,
+ * off, onPick }. The label is all that shows; the notes come up with "What do these mean?".
  */
-function askV2({ a, actions, arch }, key) {
-  const q = v2Question(arch, a, key);
-  if (!q) return { title: 'This question is no longer asked', help: 'An earlier answer changed it. Go on to the next one.', nodes: [] };
-  const v = v2Of(a);
-  const got = v.answers[key];
-  const stored = Array.isArray(got) ? got : got === undefined ? [] : [got];
-  /* Every question has a usual answer; the few that a kind of game adds (route/questions.json packs) name none, so their first answer is the suggestion. */
-  const usual = q.default || (q.answers[0] || {}).id || null;
-  /* One rule on every design question (2026-12-21, Edward): the suggested answer (from the description, else the usual one) is
-   * already selected and marked "Suggested", Next is always on and takes what is selected, and a click changes it. */
-  const pending = !stored.length;
-  const cur = pending && usual ? [usual] : stored;
-  const atMax = q.multi && q.max && cur.length >= q.max;
-  const guessed = isGuessed(a, key) && stored.length > 0;
-  const reason = guessed ? whyOf(a, key) : '';
-  const set = (r, value) => {
-    unguess(r, key);
-    const vv = v2Of(r);
-    if (value === undefined || (Array.isArray(value) && !value.length)) delete vv.answers[key];
-    else vv.answers[key] = value;
+function pictures({ options, name, multi = false, notes = false }) {
+  const plain = !options.some((o) => o.icon);
+  return h(
+    'div',
+    { class: `g-ask${plain ? ' is-plain' : ''}${options.length > 8 ? ' is-many' : ''}`, role: 'group', 'aria-label': name },
+    ...options.map((o) =>
+      h(
+        'button',
+        { type: 'button', class: `g-ask-card${o.on ? ' is-on' : ''}`, id: `ask-${String(o.value).replace(/\W+/g, '-')}`, 'data-value': o.value, 'aria-pressed': o.on ? 'true' : 'false', ...(o.off ? { disabled: true } : {}), on: { click: () => o.onPick() } },
+        o.icon ? h('span', { class: 'g-ask-pic' }, o.icon) : null,
+        h('span', { class: 'g-ask-label' }, o.label),
+        o.guess ? h('span', { class: 'g-ask-guess' }, 'Our guess') : null,
+        multi && o.on ? h('span', { class: 'g-ask-tick', 'aria-hidden': 'true' }, '✓') : null,
+        notes && o.note ? h('span', { class: 'g-ask-note' }, o.note) : null
+      )
+    )
+  );
+}
+
+/** "What do these mean?": opens the notes of every answer on the page; it stays open from page to page. */
+function notesLink(options, { state, actions }) {
+  if (!options.some((o) => o.note)) return null;
+  return h('p', { class: 'g-meta-line' }, h('button', { type: 'button', class: 'g-link-button', id: 'ask-notes', 'aria-expanded': state.askNotes ? 'true' : 'false', on: { click: () => { state.askNotes = !state.askNotes; actions.routeChange(() => {}); } } }, state.askNotes ? 'Hide what these mean' : 'What do these mean?'));
+}
+
+/** A whole question page: its answers, and Next keeping what is highlighted. */
+function askPage(ctx, { key, title, options, multi = false, max = 0, extra = [] }) {
+  const some = options.some((o) => o.on);
+  return {
+    title,
+    help: multi ? (max ? `Pick up to ${max}.` : 'Pick all that fit.') : '',
+    nodes: [pictures({ options, name: title, multi, notes: Boolean(ctx.state.askNotes) }), notesLink(options, ctx), ...extra],
+    ready: some,
+    commit: () => ctx.actions.routeAnswer(key)
   };
-  const nodes = [
-    cards({
-      name: q.prompt,
-      multi: Boolean(q.multi),
-      dense: q.answers.length > 6,
-      advance: false,
-      options: q.answers.map((o) => ({
-        value: o.id,
-        icon: v2AnswerIcon(key, o.id),
-        label: o.label,
-        note: o.help || '',
-        like: (o.like || []).join(', '),
-        tags: guessed ? (cur.includes(o.id) ? ['Suggested'] : []) : o.id === usual ? ['Suggested'] : [],
-        why: guessed && reason && cur.includes(o.id) ? reason : '',
-        checked: cur.includes(o.id),
-        off: Boolean(atMax && !cur.includes(o.id)),
-        onPick: (on) =>
-          actions.routeChange((r) => {
-            if (!q.multi) return set(r, o.id);
-            const next = new Set(cur);
-            if (on) next.add(o.id);
-            else next.delete(o.id);
-            /* "Nothing" and "None" stand alone: picking them clears the rest, picking anything else clears them. */
-            if (on && EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); }
-            else if (on) for (const x of EXCLUSIVE) next.delete(x);
-            set(r, [...next]);
-          })
-      }))
-    })
-  ];
-  const help = [pending && usual ? 'The highlighted answer is a suggestion: change it, or press Next to keep it.' : guessed ? (reason ? 'Suggested from your description: change it if it is wrong.' : 'Picked from your description: change it if it is wrong.') : '', q.help, q.multi ? (q.max ? `Pick up to ${q.max}.` : 'Pick all that apply.') : ''].filter(Boolean).join(' ');
-  /* Next takes what is selected; when it is only the suggestion, it is saved as the answer first. */
-  const save = pending && cur.length ? (r) => set(r, q.multi ? [...cur] : cur[0]) : null;
-  return { title: q.prompt, help, nodes, ready: cur.length > 0, save, commit: save ? () => actions.routeChange(save, { advance: true }) : null };
+}
+
+const noteOf = (help, like) => [help, like ? `Like ${like}.` : ''].filter(Boolean).join(' ');
+
+/** One design question v2 (route/v2-route.js). A click on the one answer saves it and goes on; a list waits for Next. */
+function askV2(ctx, key) {
+  const { a, actions, arch } = ctx;
+  const q = v2Question(arch, a, key);
+  if (!q) return { title: 'This question is no longer asked', help: 'An earlier answer changed it.', nodes: [], ready: true };
+  const got = v2Of(a).answers[key];
+  const stored = Array.isArray(got) ? got : got === undefined ? [] : [got];
+  /* Not stored: what the design uses all the same (the review screen and the document show it too). */
+  const cur = stored.length ? stored : (v2Resolve(arch, a).asked.find((x) => x.key === key) || {}).chosen || [];
+  const atMax = q.multi && q.max && cur.length >= q.max;
+  const guessed = !isFirm(a, key);
+  const options = q.answers.map((o) => ({
+    value: o.id,
+    label: o.label,
+    icon: v2AnswerIcon(key, o.id),
+    note: noteOf(o.help, (o.like || []).slice(0, 3).join(', ')),
+    on: cur.includes(o.id),
+    guess: guessed && cur.includes(o.id),
+    off: Boolean(atMax && !cur.includes(o.id)),
+    onPick: () => {
+      if (!q.multi) return actions.routeAnswer(key, (r) => { v2Of(r).answers[key] = o.id; });
+      const next = new Set(cur);
+      if (next.has(o.id)) next.delete(o.id);
+      else if (EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); }
+      else { next.add(o.id); for (const x of EXCLUSIVE) next.delete(x); }
+      if (!next.size) return undefined;
+      return actions.routeChange((r) => { v2Of(r).answers[key] = [...next]; unguess(r, key); });
+    }
+  }));
+  const page = askPage(ctx, { key, title: SHORT_ASK[key] || q.prompt.replace(/\?.*$/, '?'), options, multi: Boolean(q.multi), max: q.max || 0 });
+  /* Next on an answer nobody gave yet saves what is highlighted. */
+  return { ...page, commit: () => actions.routeAnswer(key, (r) => { if (v2Of(r).answers[key] === undefined && cur.length) v2Of(r).answers[key] = q.multi ? [...cur] : cur[0]; }) };
 }
 
 const EXCLUSIVE = new Set(['nothing', 'none']);
 
-/**
- * Several of the questions the words did not settle on one page (2026-12-21, Edward: ask only what the AI was unsure of): each
- * one as on its own page, the suggestion highlighted, and Next takes what is selected on all of them.
- */
-function batchPage(ctx, keys) {
-  const parts = keys.map((k) => ({ k, part: askV2(ctx, k) }));
-  const { actions } = ctx;
-  const nodes = [];
-  parts.forEach(({ part }, i) => {
-    nodes.push(sectionHeading(part.title, { small: i > 0 }));
-    if (part.help) nodes.push(h('p', { class: 'g-meta-line' }, part.help));
-    nodes.push(...part.nodes);
-  });
-  return {
-    title: 'A few quick questions',
-    help: 'Our best guess is highlighted on each one. Change what is wrong, then press Next.',
-    nodes,
-    ready: true,
-    commit: () => actions.routeChange((r) => parts.forEach(({ part }) => part.save && part.save(r)), { advance: true })
-  };
-}
+/** The question in fewer words, where questions.json has to spell it out. */
+const SHORT_ASK = { win: 'How does a game end?', session: 'How long is one sitting?', failure: 'What happens when you fail?', activity: 'What do you mostly do?', sides: 'Who plays with or against whom?' };
 
-const SHORT_LABEL = {
-  sides: 'Playing together', view: 'View', camera: 'Camera', session: 'One sitting lasts', win: 'How it is won', failure: 'When you fail', save: 'Saving', world: 'How long a world lasts', saveRule: 'Loading old saves',
-  carry: 'Carries over', difficulty: 'Difficulty', business: 'Money', time: 'Time', turnOrder: 'Who moves when', timeControl: 'Pause and speed', worldShape: 'The world', worldMaking: 'How worlds are made',
-  activity: 'What you do', control: 'You control', movement: 'Movement', enemies: 'Enemies', arrivals: 'How enemies arrive', health: 'Health', growMax: 'Growing health', powers: 'Special powers', hits: 'How hits land',
-  damageTypes: 'Resistances', hazards: 'Hazards', areas: 'Special areas', things: 'Doors and switches', spawn: 'Where things appear', items: 'Things to carry', money: 'Money in the game', making: 'Making things',
-  placement: 'Where to build', growth: 'Getting stronger', cards: 'Playing cards', characters: 'Characters to talk to', tasks: 'Tasks and quests', scoring: 'Points', records: 'Records', rewards: 'Rewards',
-  matchStructure: 'How a match works', tieBreak: 'Ties', competitive: 'Ranked play', groupShape: 'Getting into a game', private: 'Private copies', talking: 'Talking', voting: 'Voting', vision: 'What you can see',
-  vehicles: 'Vehicles', days: 'Days and seasons', crowd: 'How busy it gets', enemyRespawn: 'Enemies coming back', scaling: 'More players, harder'
+/** A page whose every change is the creator's: `mark` notes it on route.v2, so no guess is put over it. */
+const marking = (ctx, mark) => ({ ...ctx, actions: { ...ctx.actions, routeChange: (mutate, options) => ctx.actions.routeChange((r) => { mutate(r); mark(v2Of(r)); }, options) } });
+
+/** The route's own questions, drawn the same way. Each is asked when it is open, or opened from the review screen. */
+const ASK = {
+  pack(ctx) {
+    const { a, actions, arch, state } = ctx;
+    const v = v2Of(a);
+    /* Nothing written: there is nothing to guess from, so nothing is highlighted and every kind is on the page. */
+    const blank = !String(a.desc || '').trim() && !isFirm(a, 'pack');
+    const chosen = blank || !v.pack ? null : v.pack === 'none' ? 'none' : (kindOf(a) || {}).id || null;
+    const ids = blank ? [] : kindsToOffer(arch, a);
+    const pick = (id) => actions.routeAnswer('pack', (r) => chooseKind(r, id));
+    const guessed = !isFirm(a, 'pack');
+    const options = ids.map((id) => KIND_BY_ID.get(id)).map((k) => ({ value: k.id, label: k.name, icon: packIcon(k.id), note: noteOf(k.line, k.examples.slice(0, 3).join(', ')), on: k.id === chosen, guess: guessed && k.id === chosen, onPick: () => pick(k.id) }));
+    const open = Boolean(a.showPacks) || !options.length;
+    return askPage(ctx, {
+      key: 'pack',
+      title: 'What kind of game is it closest to?',
+      options,
+      extra: [
+        open
+          ? frag(sectionHeading('Every kind of game', { small: true }), kindBrowser({ a, actions, chosenId: chosen, onPick: pick, name: 'Every kind of game' }), h('p', { class: 'g-meta-line' }, link('It is a mix of kinds', () => pick('none'))))
+          : h('p', { class: 'g-meta-line' }, link('Something else', () => actions.routeChange((r) => { r.showPacks = true; })))
+      ]
+    });
+  },
+
+  players(ctx) {
+    const { a, actions } = ctx;
+    const guessed = !isFirm(a, 'players');
+    const setBand = (r, id) => { if (r.band !== id) Object.assign(r, { band: id, showAll: false, phases: null }); };
+    const options = D.BANDS.filter((b) => !b.hidden).map((b) => ({ value: b.id, label: b.label, icon: routeIcon('b', b.id), note: b.sub, on: a.band === b.id, guess: guessed && a.band === b.id, onPick: () => actions.routeAnswer('players', (r) => setBand(r, b.id)) }));
+    return askPage(ctx, { key: 'players', title: 'How many play at once?', options });
+  },
+
+  /* Where it is set: the AI's few guesses first; every other setting is one click away on the full page. */
+  setting(ctx) {
+    const { a, actions, lib, state } = ctx;
+    const w = worldOf(lib);
+    const got = v2Of(a).world || {};
+    const ids = [...new Set([got.setting, ...(got.settings || [])])].filter((id) => w && w.settings[id]);
+    const guesses = ids.length;
+    if (w && ids.length < 6) for (const id of USUAL_SETTINGS) if (w.settings[id] && ids.length < 6 && !ids.includes(id)) ids.push(id);
+    const options = ids.map((id) => w.settings[id]).map((s) => ({ value: s.id, label: s.label, icon: worldIcon(s.icon), note: s.line, on: s.id === got.setting, guess: !got.picked && s.id === got.setting && guesses > 0, onPick: () => actions.routeSetting(s.id) }));
+    const page = askPage(ctx, { key: 'world-setting', title: 'Where is it set?', options, extra: [h('p', { class: 'g-meta-line' }, link('See every place', () => actions.go({ screen: 'setting' })))] });
+    return { ...page, commit: () => actions.routeSetting(got.setting || null) };
+  },
+
+  type(ctx) {
+    const { a, actions } = ctx;
+    const { list, all } = setupChoices(a);
+    const options = list.map((s) => ({ value: s.t.id, label: s.t.label, icon: gameTypeIcon(s.t.maps[0]), note: noteOf(s.t.setup, s.t.like), on: a.type === s.t.id, guess: !isFirm(a, 'type') && a.type === s.t.id, onPick: () => actions.routeAnswer('type', (r) => chooseSetup(r, s.t.id)) }));
+    return askPage(ctx, { key: 'type', title: 'Which Fortnite setup is it closest to?', options, extra: [all ? null : h('p', { class: 'g-meta-line' }, link('See every setup', () => actions.routeChange((r) => { r.showAll = true; })))] });
+  },
+
+  phases(ctx) {
+    const { a, actions } = ctx;
+    const options = D.PHASES.map(([id, label]) => ({ value: id, label, icon: routeIcon('h', id), on: a.phases === id, guess: Boolean(v2Of(a).phaseGuess) && a.phases === id, onPick: () => actions.routeAnswer('phases', (r) => { r.phases = id; v2Of(r).phaseGuess = false; }) }));
+    return askPage(ctx, { key: 'phases', title: 'How does a big match play out?', options });
+  },
+
+  age(ctx) {
+    const page = STEPS.age(marking(ctx, (v) => { v.ageGuess = false; }));
+    return { ...page, commit: () => ctx.actions.routeAnswer('age') };
+  },
+
+  who(ctx) {
+    const page = STEPS.who(marking(ctx, (v) => { v.whoPicked = true; }));
+    return { ...page, commit: () => ctx.actions.routeAnswer('who', (r) => { v2Of(r).whoPicked = true; }) };
+  },
+
+  rules(ctx) {
+    const page = STEPS.rules(ctx);
+    return { ...page, title: 'Rules', help: 'Change what is wrong, then press Done.', commit: () => ctx.actions.routeAnswer('rules') };
+  }
 };
-const shortQuestion = (q) => SHORT_LABEL[q.key] || String(q.trail || q.prompt || q.key).replace(/\?.*$/, '').split(/\s+/).slice(0, 5).join(' ');
-
-/** The words of one answer or a list of them. */
-const answerWords = (q, value) => (Array.isArray(value) ? value : [value]).map((id) => (q.answers.find((o) => o.id === id) || {}).label || id).join(', ');
+/** Places to start from when nothing says where the game is set (world-lists.json ids): one from each group. */
+const USUAL_SETTINGS = ['modern-city', 'medieval-fantasy', 'wilderness', 'spaceship-and-station', 'cartoon-mascot-world', 'gothic-mansion'];
 
 /**
- * The loading screen between Describe and the review (2026-12-21, Edward: "a loading screen that says we're trying to match up
- * all of the different choices"). app.js describeUse sends the creator on to the review when the AI has answered.
+ * The loading screen between Describe and what follows (2026-12-21, Edward: "a loading screen that says we're trying to match up
+ * all of the different choices"). app.js describeUse moves on when the AI has answered.
  */
 function matching() {
   return {
-    title: 'Matching up your choices...',
-    help: 'We are reading your description and lining it up with the questions that follow. A few seconds.',
-    nodes: [h('div', { class: 'g-matching' }, h('span', { class: 'g-spinner g-spinner-big', 'aria-hidden': 'true' }), waitingChip(' working out your choices'))],
+    title: 'Working out your game...',
+    help: 'We answer what we can from your words, and only ask what is left. A few seconds.',
+    nodes: [h('div', { class: 'g-matching' }, h('span', { class: 'g-spinner g-spinner-big', 'aria-hidden': 'true' }), waitingChip(' filling in your answers'))],
     ready: false,
     footer: []
   };
-}
-
-/** The picture of a review tile: an answer's own art, the kind of game's, or none. */
-function tileIcon(kind, key, id) {
-  try {
-    if (kind === 'pack') return packIcon(id);
-    if (kind === 'gametype') return gameTypeIcon(id);
-    if (kind === 'v2') return v2AnswerIcon(key, id);
-  } catch { /* no picture for this one */ }
-  return null;
 }
 
 /* ------------------------------- the kind of game ------------------------------- */
@@ -325,77 +383,116 @@ function kindBrowser({ a, actions, chosenId, openOn = chosenId, onPick, name = '
   );
 }
 
+/* ------------------------------- "Here's your game" ------------------------------- */
+
+/** The look of the game, and how it is made, as review rows (route/review.js answerRows `world`): from the design itself. */
+function designRows({ state, lib, data }) {
+  const d = state.design;
+  const c = d.confirmed || {};
+  const v = d.route.v2 || {};
+  const got = v.world || {};
+  /* What the AI was sure of comes from the game they named, or from their words. */
+  const src = (picked, sure) => (picked ? 'you' : sure ? ((v.games || []).length ? 'game' : 'said') : 'likely');
+  const rows = [];
+  const s = settingById(lib, d.worldSetting);
+  if (s) rows.push({ key: 'world-setting', step: 'setting', label: 'Where it is set', answer: s.label, pic: () => worldIcon(s.icon), source: src(got.picked || c.setting, (got.sure || {}).setting) });
+  const themes = themeList(d.themes).slice(0, MAX_THEMES).map((id) => themeById(lib, id)).filter(Boolean);
+  if (themes.length) rows.push({ key: 'world-theme', screen: 'theme', label: 'What it is about', answer: themes.map((t) => t.label).join(' and '), pic: () => worldIcon(themes[0].icon), source: src(c.theme, (got.sure || {}).themes) });
+  const look = lib && lib.looks && d.artStyle && lib.looks.styles[d.artStyle];
+  if (look && !isRealBrand(state.brandKey)) rows.push({ key: 'world-style', screen: 'lookpick', label: 'How it looks', answer: look.label, pic: () => h('span', { class: 'g-review-pic' }, lookPicture('styles', look.id, 'g-review-look')), source: src(c.artStyle || c.lookPick, (got.sure || {}).style) });
+  const tone = lib && (lib.tone || {})[d.tone];
+  if (tone) rows.push({ key: 'tone', screen: 'tone', label: 'The feeling', answer: tone.label, pic: () => toneIcon(tone), source: src(c.tone, false) });
+  const make = (key, label, answer, picked) => (answer ? rows.push({ group: 'make', key, screen: key, label, answer, source: picked ? 'you' : 'usual' }) : 0);
+  const brand = isRealBrand(state.brandKey) ? (data.brands.find((b) => b.id === state.brandKey) || {}).label : 'Original game';
+  make('brand', 'Brand', brand, Boolean(state.brandKey));
+  make('controls', 'Controls', valueLabel('controls', d.controls), c.controls);
+  make('experience', 'Your UEFN experience', valueLabel('experienceLevel', state.experienceLevel || 'beginner'), state.experienceChosen);
+  make('logic', 'Who makes the game logic', valueLabel('logicBy', d.logicBy), c.logicBy);
+  make('assets', 'Who makes the art', valueLabel('assetsBy', d.assetsBy), c.assetsBy);
+  return rows;
+}
+
+/** The picture of one review row, or null. */
+function rowPicture(row, a) {
+  if (row.pic) return row.pic();
+  switch (row.icon) {
+    case 'pack': return packIcon(row.id);
+    case 'band': return routeIcon('b', row.id);
+    case 'gametype': return gameTypeIcon(row.id);
+    case 'v2': return v2AnswerIcon(row.key, row.id);
+    case 'mode': return routeIcon('m', row.id);
+    case 'phase': return routeIcon('h', row.id);
+    case 'age': { const r = ratingOf(row.id); return r ? h('span', { class: `g-review-age is-${r.colour}`, 'aria-hidden': 'true' }, String(r.age)) : null; }
+    default: return null;
+  }
+}
+
+/** Where an answer came from, in a word or two. Guesses say so. */
+const sourceText = (row, games) => (row.source === 'you' ? 'You picked' : row.source === 'said' ? 'You said' : row.source === 'game' ? `${fromAi(row) ? 'AI on' : 'From'} ${games.length === 1 ? games[0] : 'your games'}` : 'Guess');
+/** Known from the AI's memory of a game, not from the answers written down by hand for it: said so, as it can be wrong. */
+const fromAi = (row) => !/^Known from/.test(row.why || '');
+
 /**
- * "Here's your game" (2026-12-21, Edward): a grid of picture tiles, one per choice the creator's own words settled (or a game they
- * named), each ticked and each tickable off. The description is at the top, editable, and re-runs the match. Continue keeps the
- * ticked ones and asks only the rest (the unticked tiles and every question the words did not settle).
+ * "Here's your game" (2026-12-27): the one screen that replaces the pages of guesses to confirm. The main answers are picture tiles; click
+ * one to change it. Every other answer is behind "See all answers", each with where it came from. Accepting it makes the document.
  */
-function review({ a, actions, data, state, arch }) {
+function review(ctx) {
+  const { a, actions, state, arch } = ctx;
   const v = v2Of(a);
-  const rv = (v.review = v.review && typeof v.review === 'object' ? v.review : { done: false, off: {}, skip: {} });
-  rv.off = rv.off || {};
-  const qTiles = routeReviewTiles(data, state);
-  /* The kind of game is a tile like the others (2026-12-21, Edward: "the kind of game should be just like any of the other
-   * settings ... Don't make it change the kind, because that confuses people"): unticked, it is asked later on its own page. */
-  const extras = routeReviewExtras(data, state);
-  const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
-  box.value = a.desc || '';
-  const update = button({ label: 'Update from my description', variant: 'quiet', onClick: () => {
-    const words = cleanWords(box.value);
-    if (words) actions.describeUse(words, { again: true });
-  } });
-  const toggle = (key) => actions.routeChange(() => { rv.off[key] = !rv.off[key]; });
-  /* 2026-12-21, Edward: no reason line ("You named Doom", "Known from Doom") and no Change link. A tile is its picture, the
-   * question, the answer and a tick; an unticked tile is asked later. */
-  const shell = (key, iconNode, title, answer) => {
-    const off = Boolean(rv.off[key]);
-    const id = `rv-${key.replace(/\W+/g, '-')}`;
-    return h(
-      'div',
-      { class: `g-review-tile${off ? ' is-off' : ''}`, 'data-tile': key },
-      h('input', { type: 'checkbox', id, class: 'g-review-check', ...(off ? {} : { checked: true }), 'aria-label': `${title}: ${answer}. Tick means this is right`, on: { change: () => toggle(key) } }),
-      h('label', { for: id, class: 'g-review-body' },
-        iconNode || null,
-        h('span', { class: 'g-review-text' }, h('span', { class: 'g-review-title' }, title), h('b', { class: 'g-review-answer' }, answer))),
-      off ? h('span', { class: 'g-review-off' }, 'We will ask you') : null
-    );
-  };
-  const extraTile = (x) => {
-    const el = shell(x.key, tileIcon(x.iconKind, x.key, x.id), x.label, x.answer);
-    if (x.key === 'pack' && el && el.setAttribute) el.setAttribute('data-kind', x.id);
-    return el;
-  };
-  /* Where it is set, what it is about and (from a named game) how it looks: the AI's sure guesses (2026-12-21, world-lists.js). */
-  const worldList = (v.world && Array.isArray(v.world.tiles) ? v.world.tiles : []);
-  const worldTile = (x) => shell(x.key, x.look ? h('span', { class: 'g-review-pic' }, lookPicture('styles', x.look, 'g-review-look')) : worldIcon(x.icon), x.label, x.answer);
-  const qTile = (q) => {
-    const value = v.answers[q.key];
-    const first = Array.isArray(value) ? value[0] : value;
-    return shell(q.key, v2AnswerIcon(q.key, first), shortQuestion(q), answerWords(q, value));
-  };
-  const keep = () => actions.routeChange((r) => {
-    const vv = v2Of(r);
-    const st = (vv.review = vv.review || { done: false, off: {}, skip: {} });
-    st.skip = {};
-    for (const q of qTiles) if (!st.off[q.key]) { st.skip[q.key] = true; if (vv.guessed) delete vv.guessed[q.key]; }
-    for (const x of extras) if (!st.off[x.key]) st.skip[x.key] = true;
-    /* A kind kept on this page is the creator's: nothing changes it behind their back. */
-    if (st.skip.pack && vv.guessed) delete vv.guessed.pack;
-    for (const x of worldList) if (!st.off[x.key]) st.skip[x.key] = true;
-    st.done = true;
-    st.pending = false;
-  }, { advance: true });
-  const any = qTiles.length + extras.length + worldList.length;
+  const games = v.games || [];
+  const { main, groups } = reviewAnswers(arch, a, { world: designRows(ctx) });
+  const open = (row) => (row.screen ? actions.go({ screen: row.screen }) : actions.routeEdit(row.step));
+  const tile = (row) => h(
+    'button',
+    { type: 'button', class: `g-review-tile${isGuess(row) ? ' is-guess' : ''}`, 'data-tile': row.key, 'data-id': row.id || '', 'aria-label': `${row.label}: ${row.answer}. ${sourceText(row, games)}. Change it`, on: { click: () => open(row) } },
+    h('span', { class: 'g-review-art' }, rowPicture(row, a)),
+    h('span', { class: 'g-review-title' }, row.label),
+    h('b', { class: 'g-review-answer' }, row.answer),
+    isGuess(row) ? h('span', { class: 'g-review-guess' }, 'Guess') : null
+  );
+  const line = (row) => h(
+    'button',
+    { type: 'button', class: `g-review-row${isGuess(row) ? ' is-guess' : ''}`, 'data-row': row.key, on: { click: () => open(row) } },
+    h('span', { class: 'g-review-row-label' }, row.label),
+    h('span', { class: 'g-review-row-answer' }, row.answer),
+    h('span', { class: 'g-review-row-source' }, sourceText(row, games))
+  );
+  const total = groups.reduce((n, g) => n + g.rows.length, 0);
+  const all = h('details', { class: 'g-review-all', ...(state.reviewOpen ? { open: true } : {}), on: { toggle: (e) => { state.reviewOpen = e.target.open; } } },
+    h('summary', {}, `See all ${total} answers`),
+    h('p', { class: 'g-meta-line' }, 'Click an answer to change it. "AI on" is what the AI remembers of the game you named, so it can be wrong.'),
+    /* The optional parts nobody can guess: reference pictures, what it must always keep and never be. */
+    h('p', { class: 'g-meta-line' }, link('Add reference pictures or rules for the look', () => actions.go({ screen: 'styleguide' })), ' (optional)'),
+    h('div', { class: 'g-review-groups' }, ...groups.map((g) => h('section', { class: 'g-review-group' }, h('h2', { class: 'g-section is-small' }, g.title), ...g.rows.map(line)))));
+  const guessed = main.filter(isGuess).length;
   return {
     title: "Here's your game",
-    help: any ? 'This is what we understood from your words. Untick anything that is wrong and we will ask you about it. Whatever stays ticked is not asked again.' : 'Nothing in your words settled a question for certain, so we will ask them with our best guess ready.',
-    nodes: [
-      h('div', { class: 'g-review-desc' }, h('label', { class: 'g-meta-line', for: 'review-text' }, 'Your description: change it, then update'), box, h('div', { class: 'g-review-actions' }, update)),
-      any ? h('div', { class: 'g-review-tiles' }, ...extras.map(extraTile), ...worldList.map(worldTile), ...qTiles.map(qTile)) : null
-    ],
+    help: guessed ? 'Click anything that is wrong. The ones marked Guess are worth a look.' : 'Click anything that is wrong.',
+    nodes: [ctx.busy ? thinkingChip(ctx) : null, h('div', { class: 'g-review-top' }, describeAgain(ctx), nameBox(ctx)), h('div', { class: 'g-review-tiles' }, ...main.map(tile)), all],
     ready: true,
-    footer: [button({ label: 'Looks right, continue', variant: 'primary', iconName: 'arrow', onClick: keep })]
+    footer: [button({ label: 'Make my design document', variant: 'primary', iconName: 'arrow', onClick: () => actions.routeFinish() })]
   };
+}
+
+/** The creator's words, with a way to change them: that starts the answers again. */
+function describeAgain({ a, actions, state }) {
+  if (!state.reviewDesc) {
+    return h('p', { class: 'g-review-desc' }, a.desc ? h('q', {}, a.desc) : 'No description.', ' ', link(a.desc ? 'Change it' : 'Describe it', () => { state.reviewDesc = true; actions.routeChange(() => {}); }));
+  }
+  const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
+  box.value = a.desc || '';
+  return h('div', { class: 'g-review-desc' }, box, h('div', { class: 'g-review-actions' },
+    button({ label: 'Update my game', variant: 'secondary', onClick: () => { const words = cleanWords(box.value); state.reviewDesc = false; if (words) actions.describeUse(words, { again: true }); } }),
+    button({ label: 'Cancel', variant: 'quiet', onClick: () => { state.reviewDesc = false; actions.routeChange(() => {}); } })));
+}
+
+/** The game's name: optional, with one idea to take. */
+function nameBox({ state, actions, nameBanks }) {
+  const input = h('input', { type: 'text', id: 'review-name', class: 'g-input', maxlength: '60', placeholder: 'Name it (you can do this later)', 'aria-label': 'Name of your game', autocomplete: 'off', on: { input: () => actions.typeName(input.value) } });
+  input.value = state.gameName || '';
+  const ideas = state.gameName || !nameBanks ? [] : suggestionsFor(nameBanks, recordFromState(state), 0);
+  const idea = ideas.find((i) => i.tone === 'epic') || ideas[0];
+  return h('div', { class: 'g-review-name' }, input, idea ? h('span', { class: 'g-meta-line' }, 'Idea: ', link(idea.name, () => { actions.typeName(idea.name); actions.routeChange(() => {}); })) : null);
 }
 
 /* ----------------------------------- the steps ----------------------------------- */
@@ -549,42 +646,7 @@ const STEPS = {
     };
   },
 
-  /* The kind of game (2026-12-14; kinds 2026-12-21): the three kinds closest to the answers so far, every kind by family on
-   * the page, and "a mix". The kind brings its pack (route/kinds.js). */
-  pack({ a, actions, arch }) {
-    const { top } = kindChoices(arch, a);
-    const v = a.v2 || {};
-    const chosen = v.pack ? (v.pack === 'none' ? 'none' : (kindOf(a) || {}).id || null) : null;
-    const fromWords = isGuessed(a, 'pack') && chosen && chosen !== 'none';
-    const def = fromWords ? chosen : top[0] ? top[0].id : 'none';
-    const pending = !v.pack;
-    const shown = chosen || def;
-    const pick = (id) => actions.routeChange((r) => { unguess(r, 'pack'); chooseKind(r, id); });
-    const shortlist = top.some((p) => p.id === shown) || shown === 'none' || !KIND_BY_ID.get(shown) ? top : [KIND_BY_ID.get(shown), ...top].slice(0, 3);
-    const option = (p, i) => kindOption(p, { checked: shown === p.id, tags: p.id === def ? ['Suggested'] : [], onPick: () => pick(p.id) });
-    const nodes = [cards({ name: 'Closest kinds of game', options: shortlist.map(option) })];
-    const showAll = Boolean(a.showPacks);
-    if (showAll) nodes.push(sectionHeading('Every kind of game, by family', { small: true }), kindBrowser({ a, actions, chosenId: shown, onPick: pick, name: 'Every kind of game' }));
-    else nodes.push(h('p', { class: 'g-meta-line' }, link('Show every kind of game, by family', () => actions.routeChange((r) => (r.showPacks = true)))));
-    nodes.push(
-      cards({
-        name: 'None of these',
-        options: [{ value: 'none', icon: packIcon('none'), label: 'None of these: it is a mix', note: 'Pick from every Fortnite setup next. The questions that belong to one kind of game are left out.', checked: shown === 'none', tags: def === 'none' ? ['Suggested'] : [], onPick: () => pick('none') }]
-      })
-    );
-    return {
-      ready: true,
-      commit: pending ? () => actions.routeChange((r) => { unguess(r, 'pack'); chooseKind(r, def); }, { advance: true }) : null,
-      title: 'Which kind of game is it closest to?',
-      help: top.length ? 'These fit your answers best, or look through every kind. The kind you pick adds its own few questions and its usual starting numbers.' : 'Pick the closest, or a mix.',
-      nodes
-    };
-  },
-
-  type(ctx) {
-    if (ctx.arch && ctx.a.v2 && ctx.a.v2.pack) return packSetups(ctx);
-    return verbSetups(ctx);
-  },
+  type: verbSetups,
 
   also({ a, actions }) {
     const t = E.typeObj(a);
@@ -815,7 +877,7 @@ const STEPS = {
       : { ...sessionGate, title: a.structure === 'matches' ? 'How long is one match?' : 'How long is one mission?', help: 'The play session length is already fixed by this setup.', nodes };
   },
 
-  rules({ a, actions, state }) {
+  rules({ a, actions, arch }) {
     const nodes = [];
     /* The suggestion for a rules question nobody has answered yet is its first option (the most common one is listed first). Next saves them. */
     const askable = (q) => q.auto === undefined && !q.text && !q.optional && q.options && q.options.length;
@@ -824,7 +886,7 @@ const STEPS = {
     const open = E.questions(a).filter((q) => askable(q) && unanswered(q));
     for (const q of E.questions(a)) {
       /* An answer already settled by earlier choices needs no choice, so it is not shown (it still goes in the document). */
-      if (q.auto !== undefined) continue;
+      if (q.auto !== undefined || (arch && isDerivedRule(a, q))) continue;
       const block = [sectionHeading(q.prompt, { small: true })];
       if (q.note) block.push(note(q.note));
       if (q.auto !== undefined) {
@@ -849,9 +911,11 @@ const STEPS = {
               like: o.like,
               icon: ruleIcon(q, o, a),
               checked: cur.includes(o.value),
-              tags: def !== null && o.value === def ? ['Suggested'] : [],
+              tags: def !== null && o.value === def && !arch ? ['Suggested'] : [],
               onPick: (on) =>
                 actions.routeChange((r) => {
+                  /* Picked here: it no longer follows the design's own answers. */
+                  if (r.v2 && r.v2.ruleGuess) delete r.v2.ruleGuess[q.id];
                   if (q.multi) {
                     const set = new Set(cur);
                     if (on) set.add(o.value);
@@ -875,52 +939,6 @@ const STEPS = {
     };
   }
 };
-
-/**
- * The closest Fortnite setup for the kind of game picked (2026-12-14, v2-route.js PACK_SETUPS): the pack's own setups that
- * fit the player count, nearest first; or, for a mix or when asked, every setup grouped by what players mostly do.
- */
-function packSetups({ a, actions, arch }) {
-  const { list, all, ownCount, fitCount } = setupChoices(a);
-  const packId = a.v2.pack;
-  const packRow = packId !== 'none' ? arch.qdata.packs.find((p) => p.id === packId) : null;
-  /* Named as the kind of game the creator picked (route/kinds.js); the setups are still the pack's. */
-  const pack = packRow ? { ...packRow, name: (kindOf(a) || packRow).name } : null;
-  const b = E.bandObj(a);
-  const first = list.find((s) => !b || E.typeBandOk(s.t, a.band)) || list[0];
-  const def = first ? first.t.id : null;
-  const pending = !a.type && Boolean(def);
-  const option = (s) => ({
-    value: s.t.id,
-    label: s.t.label,
-    note: s.t.setup,
-    like: s.t.like,
-    tags: [...(s.t.id === def ? ['Suggested'] : []), ...(b && !E.typeBandOk(s.t, a.band) ? ['Does not fit'] : [])],
-    icon: gameTypeIcon(s.t.maps[0]),
-    checked: (a.type || def) === s.t.id,
-    onPick: () => actions.routeChange((r) => chooseSetup(r, s.t.id))
-  });
-  const nodes = [];
-  if (!all) {
-    nodes.push(cards({ name: 'Closest setups', dense: true, options: list.map(option) }));
-    nodes.push(h('p', { class: 'g-meta-line' }, link('Show every setup instead', () => actions.routeChange((r) => (r.showAll = true)))));
-  } else {
-    if (pack && !fitCount) nodes.push(note(ownCount ? `None of the setups for ${pack.name.toLowerCase()} fit ${b ? b.short.toLowerCase() : 'this player count'}, so every setup is shown.` : 'Every setup is shown.'));
-    else if (pack) nodes.push(h('p', { class: 'g-meta-line' }, link(`Only show the setups for ${pack.name.toLowerCase()}`, () => actions.routeChange((r) => (r.showAll = false)))));
-    for (const verb of D.VERBS) {
-      const group = list.filter((s) => s.verb === verb.id);
-      if (!group.length) continue;
-      nodes.push(h('h2', { class: 'g-section is-small' }, verb.label), cards({ name: `Setups ${verb.label}`, dense: true, options: group.map(option) }));
-    }
-  }
-  return {
-    ready: true,
-    commit: pending ? () => actions.routeChange((r) => chooseSetup(r, def), { advance: true }) : null,
-    title: 'Which Fortnite setup fits closest?',
-    help: `${pack ? `${pack.name}, ` : ''}${b ? b.short.toLowerCase() : ''}. This picks the island type the build starts from: the devices, the rules page and the document follow it.`,
-    nodes
-  };
-}
 
 /** The setups for one activity: the route before the design questions v2 (the architecture data was not loaded). */
 function verbSetups({ a, actions }) {

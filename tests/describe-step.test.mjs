@@ -121,21 +121,25 @@ test('routeSteps carries the new step for a fresh game', () => {
 });
 
 test('the description answers the design questions v2: only real answers to real questions survive', async () => {
-  const { acceptAnswers, buildAnswersPrompt, createDescribeAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
+  const { createDescribeAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
+  const { acceptRead, buildReadPrompt } = await import('../server/describe-read.mjs');
   const qdata = loadQuestions();
-  const prompt = buildAnswersPrompt('Like Slay the Spire', qdata);
-  assert.match(prompt, /failure: What happens when a player fails or dies\?/);
-  assert.ok(!/\nplatform: /.test(prompt), 'no question a Fortnite island has no choice about');
-  const got = acceptAnswers({ failure: 'run-over', activity: ['cards', 'fight', 'nonsense'], session: 'forever', platform: 'pc', pack: 'card-game', bogus: 'x' }, qdata);
-  assert.deepEqual(got, { answers: { failure: 'run-over', activity: ['cards', 'fight'] }, pack: 'card-game', kind: 'card-game', why: {}, sure: [], game: null, packSure: false });
-  /* 2026-12-21: the AI picks a kind of game (route/kinds.js), and its pack comes with it. */
-  assert.match(prompt, /soulslike = Soulslike: /);
-  const k = acceptAnswers({ kind: 'soulslike', pack: 'racing' }, qdata);
-  assert.equal(k.kind, 'soulslike');
-  assert.equal(k.pack, 'action-rpg');
-  assert.equal(acceptAnswers({ kind: 'no-such-kind' }, qdata).kind, null);
+  const prompt = buildReadPrompt('Like Slay the Spire', qdata);
+  assert.match(prompt, /\bfailure\b/);
+  assert.match(prompt, /\bsoulslike\b/, 'it is given every kind of game');
+  assert.ok(!/\nplatform\b/.test(prompt), 'no question a Fortnite island has no choice about');
+  const got = acceptRead({ kind: 'card-game', answers: { failure: 'run-over', activity: ['cards', 'fight', 'nonsense'], session: 'forever', platform: 'pc', bogus: 'x' } }, qdata);
+  assert.deepEqual(got.answers, { failure: 'run-over', activity: ['cards', 'fight'] });
+  assert.equal(got.kind, 'card-game');
+  assert.equal(got.pack, 'card-game');
+  assert.equal(got.conf.failure, 'likely', 'no game named: an answer is only likely');
+  const k = acceptRead({ kind: 'soulslike' }, qdata);
+  assert.equal(k.pack, 'action-rpg', 'its group comes with the kind');
+  assert.equal(acceptRead({ kind: 'no-such-kind' }, qdata).kind, null);
   const off = await createDescribeAnswers({ env: {} })({ text: 'A card game' });
-  assert.deepEqual(off, { ok: true, answers: {}, pack: null, kind: null, guessed: false, reason: 'off' });
+  assert.equal(off.ok, true);
+  assert.equal(off.reason, 'off');
+  assert.deepEqual(off.answers, {});
   assert.equal((await createDescribeAnswers({ env: {} })({ text: '' })).ok, false);
 });
 
@@ -151,30 +155,30 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
   assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
 });
 
-test('a named game the first reading answered thinly is filled from what the AI knows of it', async () => {
-  const D = await import('../server/describe-answers.mjs');
-  const got = { answers: { view: 'first-person' }, pack: 'team-shooter', why: { view: 'Known from Doom' }, sure: ['view'], game: 'Doom', packSure: true };
-  const merged = D.mergeGameFacts(got, { answers: { players: ['solo'], carry: ['nothing'], view: 'third-person', enemies: ['chase'] }, pack: 'solo-shooter' }, 'Doom');
-  assert.equal(merged.answers.view, 'first-person', 'the first reading stands');
-  assert.deepEqual(merged.answers.players, ['solo']);
-  assert.ok(merged.sure.includes('players') && merged.sure.includes('enemies'));
-  /* 2026-12-21 (Edward: "why can't we have these questions automatically answered as well?"): a named game's "nothing" is known
-   * (Doom carries nothing between runs), so it is a tile, not a question. */
-  assert.ok(merged.sure.includes('carry'), 'a named game\'s "nothing" is known');
-  assert.equal(merged.pack, 'solo-shooter', 'a team shooter guess gives way to the game\'s own kind');
-  assert.match(D.buildGamePrompt('Doom', D.loadQuestions()), /never a team shooter/);
-  /* An answer the first reading only guessed (no quote) gives way to the game's own. */
-  const guessed = D.mergeGameFacts({ answers: { timeControl: 'pause' }, why: {}, sure: [], game: 'Doom' }, { answers: { timeControl: 'none' } }, 'Doom');
-  assert.equal(guessed.answers.timeControl, 'none');
-  assert.ok(guessed.sure.includes('timeControl'));
+test('what the AI remembers of a named game says so, and never counts as the creator\'s words', async () => {
+  const { acceptRead } = await import('../server/describe-read.mjs');
+  const { loadQuestions } = await import('../server/describe-answers.mjs');
+  const qdata = loadQuestions();
+  const reply = { games: ['Celeste'], kind: 'platformer', answers: { view: 'side', carry: ['nothing'], players: 'solo' }, said: { view: 'side on' }, unsure: { players: { or: 'couch', why: 'could be either' }, view: { or: 'side' } } };
+  const got = acceptRead(reply, qdata, 'a game like Celeste, side on');
+  assert.equal(got.game, 'Celeste');
+  assert.equal(got.conf.carry, 'game');
+  assert.match(got.why.carry, /^From what the AI knows of Celeste/);
+  assert.equal(got.conf.view, 'said', 'their words settle it');
+  assert.equal(got.conf.players, 'unsure', 'two answers as likely are put to the creator');
+  const lost = acceptRead({ ...reply, said: { view: 'top down' } }, qdata, 'a game like Celeste, side on');
+  assert.notEqual(lost.conf.view, 'said', 'a quote that is not in the description settles nothing');
 });
 
-test('a game name the page sends counts only when the description names it', async () => {
-  const D = await import('../server/describe-answers.mjs');
-  assert.equal(D.namedIn('Doom', 'Doom clone with updated graphics'), 'Doom');
-  assert.equal(D.namedIn('Fall Guys', 'A Fall Guys-like party game'), 'Fall Guys');
-  assert.equal(D.namedIn('Doom', 'a cosy farming game'), '');
-  assert.equal(D.namedIn('', 'Doom clone'), '');
+test('a game counts as named only when the description names it', async () => {
+  const { isNamed } = await import('../server/describe-read.mjs');
+  assert.ok(isNamed('Doom', 'Doom clone with updated graphics'));
+  assert.ok(isNamed('Fall Guys', 'A Fall Guys-like party game'));
+  assert.ok(isNamed('Counter-Strike 2', 'a 5v5 counter strike game'));
+  assert.ok(isNamed('Overwatch', 'like overwach but cosy'), 'one slip of the finger');
+  assert.ok(!isNamed('Doom', 'a cosy farming game'));
+  assert.ok(!isNamed('The Legend of Zelda', 'an adventure game with a dragon'), 'a game the words only bring to mind');
+  assert.ok(!isNamed('Mario Party', 'something fun, a party with my friends'));
 });
 
 test('no kind of game says "pause to think and give orders" unless it is a real-time-with-pause game', async () => {

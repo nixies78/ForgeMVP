@@ -22,7 +22,7 @@ import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
-import { archOf, askedQuestions, guideSteps, guidePlan, reviewTiles, reviewExtras, settleRoute, stepDone, stepTitle } from '../route/v2-route.js';
+import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
 export const SCREENS = [
   'home',
@@ -374,6 +374,8 @@ export function nextDesignStep(dataset, state, lib = null) {
   if ((step.screen === 'experience' || step.screen === 'signoff') && !d.nameAsked) return { screen: 'name', qId: null };
   if (step.screen === 'signoff') {
     const confirmed = d.confirmed || {};
+    /* The review screen showed these as best guesses, each with a way to change it. */
+    if (archOf(dataset) && d.route && d.route.v2 && d.route.v2.review && d.route.v2.review.done && d.route.v2.auto) return step;
     if (!confirmed.team) return { screen: 'team', qId: null };
     if (!confirmed.logicBy && !skipsScreen(record, 'logic')) return { screen: 'logic', qId: null };
     if (!confirmed.assetsBy && !skipsScreen(record, 'assets')) return { screen: 'assets', qId: null };
@@ -477,7 +479,8 @@ export function progressFor(dataset, state, options = {}) {
       return PROGRESS.scope;
     case 'route': {
       const list = routeSteps(dataset, state);
-      const at = Math.max(0, list.indexOf(routeStepOf(dataset, state)));
+      const found = list.indexOf(routeStepOf(dataset, state));
+      const at = found < 0 ? list.length - 1 : found;
       return Math.round(PROGRESS.routeBase + (at / Math.max(list.length, 1)) * PROGRESS.routeBand);
     }
     case 'category':
@@ -569,7 +572,10 @@ export function routeAnswers(dataset, state) {
   connectRoute(dataset);
   d.route = Object.assign(RE.newState(), d.route);
   /* A light purpose (a jam, learning, for fun, a portfolio, a pitch) is not asked the age rating: the best guess stands. */
-  if (isLight(d) && !d.route.age) d.route.age = RATING_GUESS;
+  if (isLight(d) && !d.route.age) {
+    d.route.age = RATING_GUESS;
+    if (archOf(dataset)) v2Of(d.route).ageGuess = true;
+  }
   RE.normalize(d.route);
   settleRoute(archOf(dataset), d.route);
   return d.route;
@@ -587,36 +593,21 @@ export function routeSteps(dataset, state) {
   return RE.stepsFor(a).filter((s) => s !== 'summary' && !(light && s === 'age'));
 }
 
-/** The question keys on a page that holds several (a "b.<key>" step), or [] for any other step. */
-export function routeBatch(dataset, state, step) {
-  const arch = archOf(dataset);
-  const a = routeAnswers(dataset, state);
-  if (!arch || !a) return [];
-  return guidePlan(arch, a, { depth: depthFor(state.design), light: isLight(state.design) }).batches.get(step) || [];
+/**
+ * Is the guide still filling in the game: the description is read and the review screen is not accepted yet. Every page opened from the
+ * route then (the feeling, the brand, every setting...) goes back to it, both ways.
+ */
+export function inReview(dataset, state) {
+  const v = archOf(dataset) && state.design && state.design.route && state.design.route.v2;
+  return Boolean(v && v.auto && v.review && !v.review.done);
 }
 
-/** The questions the review screen shows as ticked tiles. */
-export function routeReviewTiles(dataset, state) {
-  const arch = archOf(dataset);
-  const a = routeAnswers(dataset, state);
-  return arch && a ? reviewTiles(arch, a, { depth: depthFor(state.design), light: isLight(state.design) }) : [];
-}
-
-/** The route's own choices shown as tiles too (how many play, the kind of game, the setup) when the words settled them. */
-export function routeReviewExtras(dataset, state) {
-  const arch = archOf(dataset);
-  const a = routeAnswers(dataset, state);
-  return arch && a ? reviewExtras(arch, a) : [];
-}
-
-/** The questions still to ask after the review: asked, not a tile, not a must-ask (those have their own pages). Counts only. */
-export function routeUnsure(dataset, state) {
-  const arch = archOf(dataset);
-  const a = routeAnswers(dataset, state);
-  if (!arch || !a) return [];
-  const opts = { depth: depthFor(state.design), light: isLight(state.design) };
-  const tiles = new Set(reviewTiles(arch, a, opts).map((q) => q.key));
-  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !tiles.has(q.key));
+/** The next question still to ask, or the review screen: where Next goes from any page of the route. */
+export function routeNextStep(dataset, state) {
+  const steps = routeSteps(dataset, state);
+  const a = routeAnswers(dataset, state) || RE.newState();
+  const asked = (a.v2 && a.v2.asked) || [];
+  return steps.find((s) => keyOfStep(s) && !asked.includes(keyOfStep(s))) || 'review';
 }
 
 const planOpts = (state) => ({ depth: depthFor(state.design), light: isLight(state.design) });
@@ -638,6 +629,8 @@ export function routeStepOf(dataset, state) {
   const steps = routeSteps(dataset, state);
   if (state.routeStep && steps.includes(state.routeStep)) return state.routeStep;
   const a = routeAnswers(dataset, state) || RE.newState();
+  /* A page opened from the review screen to change one answer. */
+  if (state.routeStep && archOf(dataset) && canShow(archOf(dataset), a, state.routeStep, planOpts(state))) return state.routeStep;
   return steps.find((s) => !doneOn(dataset, a, s, planOpts(state))) || steps[steps.length - 1];
 }
 
@@ -856,6 +849,9 @@ function baseTrail(dataset, state) {
 
 /* ------------------------------- predecessors ------------------------------- */
 
+/** Screens whose Back is their own while the review screen is open: the route itself, and pages inside another page. */
+const REVIEW_KEEPS = new Set(['route', 'home', 'scope', 'restriction', 'artstyle', 'artfamily', 'minimap', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish']);
+
 /**
  * Where "Back" goes from each screen, decided by name rather than inferred.
  *
@@ -867,10 +863,17 @@ function baseTrail(dataset, state) {
 export function predecessor(dataset, state, lib = null) {
   const list = questions(dataset, state);
   const viaRoute = cameThroughRoute(dataset, state);
+  if (inReview(dataset, state) && !REVIEW_KEEPS.has(state.screen)) return { screen: 'route', step: state.design.route.v2.review.seen ? 'review' : routeStepOf(dataset, state) };
   switch (state.screen) {
     case 'route': {
       const steps = routeSteps(dataset, state);
-      const at = steps.indexOf(routeStepOf(dataset, state));
+      const step = routeStepOf(dataset, state);
+      const at = steps.indexOf(step);
+      if (archOf(dataset)) {
+        if (at < 0 || (state.routeEdit && step !== 'review' && step !== 'describe')) return { screen: 'route', step: 'review' };
+        /* From the review screen, Back is the description: every question has a tile here already. */
+        if (step === 'review') return { screen: 'route', step: 'describe' };
+      }
       return at > 0 ? { screen: 'route', step: steps[at - 1] } : { screen: 'scope' };
     }
     case 'category':
@@ -958,6 +961,8 @@ export function predecessor(dataset, state, lib = null) {
     case 'starter':
       return { screen: 'assets' };
     case 'signoff':
+      /* The document made from the review screen goes back to it. */
+      if (archOf(dataset) && state.design.route && state.design.route.v2 && state.design.route.v2.auto) return routeExit(dataset, state);
       return { screen: lib && lib.worldLists ? 'starter' : 'assets' };
     case 'downloads':
       return { screen: 'signoff' };

@@ -3,15 +3,15 @@
  * big load of games to see how accurately it can nail it ... some kind of reporting on this").
  *
  * For each game it types the creator's words, makes the same AI calls the "Describe your game" page makes (server/describe-answers.mjs
- * and server/describe-world.mjs), builds the same "Here's your game" tiles the page builds (route/v2-route.js, world-lists.js), and
- * scores every tile against the game's answer key: the kind of game, how many play, every pre-answered question, where it is set,
+ * and server/describe-world.mjs), works out the same answers the page does (route/v2-route.js, route/review.js), counts the questions
+ * still asked, and scores every answer against the game's answer key: the kind of game, how many play, every pre-answered question, where it is set,
  * what it is about and how it looks. No browser and no walk-through, so it is cheap. The Fortnite setup has no key and is not scored.
  *
  *   node tools/review-bench.mjs [--set top100|kinds629] [--model <id>|deepseek] [--limit N] [--estimate]
  *
  *   --set top100     tests/bench/top100.json, 100 well-known games with full keys (tools/review-bench-keys.mjs). The default.
  *   --set kinds629   tests/bench/kinds-benchmark.json, 629 games keyed by kind only ("a game like <title>"): the kind tile only.
- *   --model          a GenMedia model (default gemini-2.5-flash-lite, the app's own default), or "deepseek": OpenRouter DeepSeek,
+ *   --model          a GenMedia model (default: the one the app reads descriptions with), or "deepseek": OpenRouter DeepSeek,
  *                    the hosted site's model. DeepSeek runs only when FORGE_BENCH_OPENROUTER_KEY is set in the environment (a key
  *                    for this benchmark only); without it, nothing is sent to OpenRouter.
  *   --limit N        a stratified sample of N games (every kind family and platform keeps its share).
@@ -25,20 +25,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDescribeAnswers, loadQuestions } from '../server/describe-answers.mjs';
 import { createDescribeWorld, loadWorldLists } from '../server/describe-world.mjs';
-import { OPENROUTER_MODEL } from '../server/genmedia.mjs';
+import { OPENROUTER_MODEL, READ_MODEL } from '../server/genmedia.mjs';
 import { publishRuns } from '../server/test-runs.mjs';
 import * as V from '../public/js/route/v2-route.js';
 import { RouteEngine } from '../public/js/route/apply.js';
 import { KIND_BY_ID, FAMILIES } from '../public/js/route/kinds.js';
+import { answerRows } from '../public/js/route/review.js';
 import { worldTiles } from '../public/js/world-lists.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNS_DIR = path.join(root, '.local', 'test-runs');
-export const DEFAULT_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_MODEL = READ_MODEL;
 /** Dollars per million tokens (in, out): an estimate; GenMedia does not report a price per call. OpenRouter reports its own cost. */
-export const PRICES = { 'gemini-2.5-flash-lite': [0.1, 0.4], 'gemini-2.5-flash': [0.3, 2.5], 'claude-haiku-4-5': [1, 5], 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], deepseek: [0.3, 1.2], default: [3, 15] };
-/** Rough tokens a game (in, out): the reading, the named game's facts, the world. */
-const TOKENS = { answers: [8700, 500], facts: [8300, 900], world: [5100, 250] };
+export const PRICES = { 'gemini-3.1-flash-lite': [0.25, 1.5], 'gemini-2.5-flash-lite': [0.1, 0.4], 'gemini-2.5-flash': [0.3, 2.5], 'claude-haiku-4-5': [1, 5], 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], deepseek: [0.3, 1.2], default: [3, 15] };
+/** Rough tokens a game (in, out): the one reading, and the world. */
+const TOKENS = { answers: [13000, 1100], world: [5100, 250] };
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -92,62 +93,38 @@ export function stratified(games, n, groupOf) {
 }
 
 /**
- * The review screen for these words, as the page builds it (guide/app.js describeUse, settle): the hand-written sheet of a game
- * the words name, the AI's reading (and, for a named game, how that game plays), the keyword layer, the kind and the setup.
+ * What the guide makes of these words, as the page does it (guide/app.js describeUse): the AI's one reading, the hand-written sheet of a
+ * game they name, the kind of game for the rest (route/v2-route.js settleDescribed), then the review screen's rows and the questions
+ * still asked (route/decide.js).
  */
-export async function reviewFor(text, { arch, answer, world, lib }) {
+export async function reviewFor(text, { arch, answer, world, lib, depth = 'full' }) {
   const a = RouteEngine.newState();
   a.desc = text;
   V.v2Of(a);
-  let namedGame = '';
-  const settle = () => {
-    const known = V.knownGame(arch, text) || (namedGame ? V.knownGameByName(arch, namedGame) : null);
-    if (known) {
-      const name = known.name || String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      if (!namedGame) namedGame = name;
-      const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
-      V.applyGuesses(arch, a, { ...known, why: { ...why, pack: `You named ${name}` }, sure: Object.keys(known.answers || {}), keepSure: true, packSure: Boolean(known.pack) });
-    }
-    V.applySuggestions(arch, a, text);
-    RouteEngine.normalize(a);
-    V.settlePack(arch, a);
-    V.autoSetup(a, known && known.setup);
-    RouteEngine.normalize(a);
-    V.settleRoute(arch, a);
-  };
-  settle();
-  const sheetGame = V.knownGame(arch, text);
-  const hint = sheetGame ? sheetGame.name || String(sheetGame.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '';
   const t0 = Date.now();
-  const [fromAi, got] = await Promise.all([answer(hint ? { text, game: hint } : { text }), world ? world({ text }) : null]);
+  const [fromAi, got] = await Promise.all([answer({ text }), world ? world({ text }) : null]);
   const ms = Date.now() - t0;
-  if (fromAi && fromAi.ok) {
-    if (fromAi.game) namedGame = String(fromAi.game).slice(0, 60);
-    V.applyGuesses(arch, a, { answers: fromAi.answers || {}, pack: fromAi.pack || null, kind: fromAi.kind || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
-    settle();
-  }
-  const v = a.v2;
-  const extras = V.reviewExtras(arch, a);
-  const qTiles = V.reviewTiles(arch, a, { depth: 'full' });
+  V.settleDescribed(arch, a, { text, read: fromAi && fromAi.ok && !fromAi.reason ? fromAi : null });
+  if (got && got.ok && !got.reason) a.v2.world = got;
+  const asked = world ? V.askList(arch, a, { depth }) : V.askList(arch, a, { depth }).filter((k) => k !== 'world-setting');
+  const rows = answerRows(arch, a);
   const wTiles = got && got.ok ? worldTiles(lib, got) : [];
-  const tileKeys = new Set(qTiles.map((q) => q.key));
-  const asked = V.askedQuestions(arch, a, { depth: 'full' }).filter((q) => !String(q.key).includes('.') && !tileKeys.has(q.key)).length;
-  return { a, v, extras, qTiles, wTiles, world: got, ai: fromAi, ms, asked, kind: (V.kindOf(a) || {}).id || null, aiFailed: !(fromAi && fromAi.ok && !fromAi.reason) };
+  return { a, v: a.v2, rows, wTiles, world: got, ai: fromAi, ms, asked: asked.length, askedKeys: asked, kind: (V.kindOf(a) || {}).id || null, aiFailed: !(fromAi && fromAi.ok && !fromAi.reason) };
 }
 
 /** Score one game's tiles against its key: [{ tile, got, want, ok }] (ok null when the key has no answer). */
 export function scoreTiles(review, key) {
   const rows = [];
-  const { v, extras, qTiles, wTiles, world } = review;
-  for (const x of extras) {
+  const { v, rows: answers, wTiles, world } = review;
+  for (const x of answers) {
     if (x.key === 'pack') rows.push({ tile: 'kind', got: x.id, want: key.kind || null, ok: key.kind ? x.id === key.kind : null, family: key.kind ? FAMILY_OF.get(x.id) === FAMILY_OF.get(key.kind) : null });
     else if (x.key === 'players') rows.push({ tile: 'players', got: v.playersId, want: key.players || null, ok: key.players ? [].concat(key.players).includes(v.playersId) : null }); // a key may list every way it is played
-    else rows.push({ tile: x.key === 'type' ? 'setup' : x.key, got: x.answer, want: null, ok: null });
-  }
-  for (const q of qTiles) {
-    const got = v.answers[q.key];
-    const want = key[q.key];
-    rows.push({ tile: q.key, got, want: want === undefined ? null : want, ok: want === undefined ? null : compatible(got, want) });
+    else if (x.icon !== 'v2') rows.push({ tile: x.key === 'type' ? 'setup' : x.key, got: x.answer, want: null, ok: null });
+    else {
+      const got = v.answers[x.key] === undefined ? x.id : v.answers[x.key]; // not stored: the usual answer the design falls back on
+      const want = key[x.key];
+      rows.push({ tile: x.key, got, want: want === undefined ? null : want, ok: want === undefined ? null : compatible(got, want), source: x.source });
+    }
   }
   for (const t of wTiles) {
     if (t.key === 'world-setting') rows.push({ tile: 'setting', got: world.setting, want: key.setting || null, ok: key.setting ? world.setting === key.setting : null });
@@ -204,8 +181,8 @@ export function summarise(games) {
 export function estimate(model, games, set) {
   const [pi, po] = PRICES[model] || PRICES.default;
   const per = set === 'kinds629'
-    ? (TOKENS.answers[0] + TOKENS.facts[0]) * pi + (TOKENS.answers[1] + TOKENS.facts[1]) * po
-    : (TOKENS.answers[0] + TOKENS.facts[0] + TOKENS.world[0]) * pi + (TOKENS.answers[1] + TOKENS.facts[1] + TOKENS.world[1]) * po;
+    ? TOKENS.answers[0] * pi + TOKENS.answers[1] * po
+    : (TOKENS.answers[0] + TOKENS.world[0]) * pi + (TOKENS.answers[1] + TOKENS.world[1]) * po;
   return Math.round((games * per) / 1e4) / 100;
 }
 
@@ -249,7 +226,7 @@ async function main() {
       const rows = scoreTiles(review, g.key || {});
       const right = rows.filter((r) => r.ok === true).length;
       const wrongList = rows.filter((r) => r.ok === false).map((r) => ({ key: r.tile, got: r.got, want: r.want }));
-      run.games.push({ id: g.id, name: g.name, platform: g.platform, description: g.description, kindGot: review.kind, kindWant: (g.key || {}).kind || null, kindShown: rows.some((r) => r.tile === 'kind'), asked: review.asked, ms: review.ms, aiFailed: review.aiFailed, rows, review: { tiles: rows.length, right, wrong: wrongList.length, wrongList, packMatch: (g.key || {}).kind ? review.kind === g.key.kind : null, packGot: review.kind, packWant: (g.key || {}).kind || null } });
+      run.games.push({ id: g.id, name: g.name, platform: g.platform, description: g.description, kindGot: review.kind, kindWant: (g.key || {}).kind || null, kindShown: rows.some((r) => r.tile === 'kind'), asked: review.asked, askedKeys: review.askedKeys, ms: review.ms, aiFailed: review.aiFailed, rows, review: { tiles: rows.length, right, wrong: wrongList.length, wrongList, packMatch: (g.key || {}).kind ? review.kind === g.key.kind : null, packGot: review.kind, packWant: (g.key || {}).kind || null } });
       console.log(`${g.name}: ${rows.length} tiles, ${right} right, ${wrongList.length} wrong, kind ${review.kind}${(g.key || {}).kind && review.kind !== g.key.kind ? ` (want ${g.key.kind})` : ''}`);
       if (run.games.length % 10 === 0) save();
     }

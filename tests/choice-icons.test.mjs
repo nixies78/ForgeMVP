@@ -166,8 +166,8 @@ test('every kind of game on the pack step, and "a mix", has its picture and its 
   assert.equal(q.packs.length, 24);
   for (const p of [...q.packs, { id: 'none' }]) await onDisk(packIconPath(p.id), p.id);
   const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
-  assert.match(route, /icon: packIcon\(p\.id\)/, 'the pack cards show their picture');
-  assert.match(route, /icon: packIcon\('none'\)/, 'so does "a mix"');
+  assert.match(route, /icon: packIcon\(k\.id\)/, 'the kind cards show their picture');
+  assert.match(route, /case 'pack': return packIcon\(/, 'so does its tile on the review screen, "a mix" too');
 });
 
 test('a missing picture takes the box away instead of breaking the card', async () => {

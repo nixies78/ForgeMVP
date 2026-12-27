@@ -26,6 +26,9 @@ import D from './route-data.js';
 import { allQuestions, resolve } from '../architecture/questions.js';
 import { suggestAll, kindInPack, kindScores } from './suggest.js';
 import { KINDS, KIND_BY_ID, defaultKindOf, kindOfGame } from './kinds.js';
+import { MOST_ASKED, isVague, openQuestions, saysPlayers, tellingWords } from './decide.js';
+import { CONTRADICTIONS, EXTRA_FACTS, ruleGuess } from './facts.js';
+import { RATING_GUESS } from '../age-rating.js';
 
 /** The tier each project depth asks up to (project-scope.js DEPTHS). No scope yet: standard. */
 export const DEPTH_TIER = { sketch: 0, standard: 1, full: 2, production: 3 };
@@ -152,162 +155,152 @@ export function askedQuestions(arch, a, { depth = null, light = false } = {}) {
     .filter((q) => q && !GUIDE_SKIP.has(q.key) && tierOf(q) <= tier && !(light && q.key === 'business'));
 }
 
-/**
- * Questions that get a page of their own when they are asked (the game's ending and its money), and are asked whenever the words
- * do not settle them. (2026-12-21, Edward: when the creator names a known game, that game settles them: "we have pretty much the
- * answer to everything".) The age rating is always asked.
- */
-export const MUST_ASK = new Set(['win', 'failure', 'business']);
-
-/** The most questions on one page of the unsure ones. */
-export const BATCH_SIZE = 6;
-
-export const batchStep = (firstKey) => `b.${firstKey}`;
-export const isBatch = (step) => typeof step === 'string' && step.startsWith('b.');
+/* ------------------------------------------------------------------------------------------------ */
+/* What is settled, what is still asked                                                             */
+/* ------------------------------------------------------------------------------------------------ */
 
 /**
- * The questions the review screen shows as ticked tiles: those the creator's own words back (the AI quoted them, a game was
- * named, or a plain keyword said so), within the depth, never a must-ask and never a kind-of-game question.
+ * Where an answer came from: 'you' (the creator picked it), 'said' (their own words), 'game' (known from a game they named), 'likely'
+ * (the AI's best answer), 'unsure' (the AI's, with another about as likely), 'kind' (usual for this kind of game), 'fits' (changed to
+ * agree with another answer), 'usual' (nothing says; the question's own usual answer), or null when there is none.
  */
-export function reviewTiles(arch, a, opts = {}) {
-  const v = a && a.v2;
-  if (!v || !v.sure || !v.answers) return [];
-  return askedQuestions(arch, a, opts).filter((q) => q.stage !== 'feel' && !String(q.key).includes('.') && v.sure[q.key] && v.answers[q.key] !== undefined);
+export function sourceOf(a, key) {
+  const v = (a && a.v2) || {};
+  const conf = (v.conf || {})[key] || null;
+  if (key === 'players') return !a.band ? null : a.bandGuess ? conf || 'likely' : 'you';
+  if (key === 'pack') return !v.pack ? null : (v.guessed || {}).pack ? conf || ((v.sure || {}).pack ? 'game' : 'kind') : 'you';
+  if (key === 'type') return !a.type ? null : v.typeGuess ? 'likely' : 'you';
+  if (key === 'age') return !a.age ? null : v.ageGuess ? ((v.facts || {}).age ? 'likely' : 'usual') : 'you';
+  if (key.startsWith('rule.')) return (v.ruleGuess || {})[key.slice(5)] ? 'fits' : 'you';
+  if (!v.answers || v.answers[key] === undefined) return 'usual';
+  if (!(v.guessed || {})[key]) return 'you';
+  return conf || ((v.sure || {})[key] ? 'said' : (v.suggested || {})[key] ? 'kind' : 'likely');
+}
+/** Sources that are somebody's word for it, not a guess: the creator's, or the rules of a game they named. */
+const FIRM = new Set(['you', 'said', 'game']);
+export const isFirm = (a, key) => FIRM.has(sourceOf(a, key));
+
+/** Why a question is still open: 'unknown' (nothing answers it), 'either' (two answers about as likely), or null (settled). */
+function doubtOf(a) {
+  const v = a.v2 || {};
+  const kindChosen = sourceOf(a, 'pack') === 'you';
+  return (key) => {
+    const src = sourceOf(a, key);
+    if (FIRM.has(src)) return null;
+    if (src === 'fits') return null; // it follows from an answer they gave
+    if (key === 'pack') return !v.pack ? 'unknown' : src === 'unsure' || v.vague || !v.read ? 'either' : null;
+    if (key === 'players' && a.band === 'solo' && kindChosen && ONLY_SOLO.has((kindOf(a) || {}).id)) return null;
+    if (key === 'players') return !a.band ? 'unknown' : src === 'unsure' || v.vague || !v.read ? 'either' : null;
+    if (key === 'world-setting') {
+      const w = v.world || {};
+      if (w.picked) return null;
+      if (!w.setting) return 'unknown';
+      return (w.conf || {}).setting === 'guess' || (v.vague && !(w.sure || {}).setting) ? 'either' : null;
+    }
+    if (src === 'unsure') return kindChosen && v.readKind !== v.kind ? null : 'either';
+    /* A kind of game says how its players stand to each other; a vague description on its own does not. */
+    if (key === 'sides' && !kindChosen && (v.vague || src === 'usual')) return 'either';
+    /* A mix of kinds has no answer sheet to fall back on. */
+    if (src === 'usual' && v.pack === 'none') return 'unknown';
+    return null;
+  };
+}
+
+/** The first of the chosen kind's own questions: it decides what sort of that kind the game is. */
+const firstOwnOf = (qs) => (qs.find((q) => q.stage === 'pack') || {}).key || null;
+
+/**
+ * The questions the guide asks, in order: those already answered on a page of their own (so Back and the count stay put), then the
+ * ones still open, never more than MOST_ASKED in all. See decide.js for the rule.
+ */
+export function askList(arch, a, { depth = null, light = false } = {}) {
+  const v = a.v2 || {};
+  const qs = askedQuestions(arch, a, { depth, light });
+  const here = new Set(['pack', 'players', 'world-setting', ...qs.map((q) => q.key)]);
+  const done = (v.asked || []).filter((k) => here.has(k));
+  const most = depth === 'sketch' ? MOST_ASKED.sketch : (v.games || []).length ? MOST_ASKED.named : MOST_ASKED.open;
+  const doubt = doubtOf(a);
+  const open = openQuestions([...here].filter((k) => !done.includes(k)), doubt, firstOwnOf(qs));
+  /* The kind of game settles most of the others, so nothing that hangs on it is lined up before it is known. */
+  const kindOpen = open.length && open[0].key === 'pack';
+  return [...done, ...open.filter((x) => !kindOpen || ['pack', 'players', 'world-setting'].includes(x.key)).map((x) => x.key).slice(0, Math.max(0, most - done.length))];
+}
+
+/** The route step that asks one key, and the key a step asks. */
+export const stepOfKey = (key) => (key === 'pack' || key === 'players' || key === 'age' || key === 'type' ? key : key === 'world-setting' ? 'setting' : stepFor(key));
+export const keyOfStep = (step) => keyOf(step) || (step === 'setting' ? 'world-setting' : ['pack', 'players', 'age', 'type'].includes(step) ? step : null);
+
+/** The creator answered this on its own page (picked it, or pressed Next on what was highlighted). */
+export function markAsked(a, key) {
+  const v = v2Of(a);
+  v.asked = Array.isArray(v.asked) ? v.asked : [];
+  if (!v.asked.includes(key)) v.asked.push(key);
+}
+
+/** Steps that are never on the way, only opened from the review screen to change an answer. */
+export const EDIT_STEPS = new Set(['players', 'age', 'pack', 'type', 'who', 'phases', 'rules', 'setting']);
+/** May this step be shown: it is on the way, or it changes an answer the design has. */
+export function canShow(arch, a, step, opts = {}) {
+  if (guideSteps(arch, a, opts).includes(step)) return true;
+  if (!a.v2 || !a.v2.auto) return false;
+  if (EDIT_STEPS.has(step)) return !['who', 'phases', 'rules'].includes(step) || Boolean(E.typeObj(a));
+  const key = keyOf(step);
+  return Boolean(key && !GUIDE_SKIP.has(key) && v2Resolve(arch, a).asked.some((x) => x.key === key));
 }
 
 /**
- * Tiles for the route's own choices (not design questions), when the words settled them: how many play, the kind of game, and the
- * closest Fortnite setup. Each { key, label, answer, why, iconKind, id }.
+ * The route's steps in order: the description, the questions it left open (askList), and the review screen, where every answer can
+ * be changed. (Until 2026-12-27 every answer that was only a guess had a page: about 36 questions for a well-known game.)
  */
-export function reviewExtras(arch, a) {
-  const v = a && a.v2;
-  if (!v || !v.sure) return [];
-  const out = [];
-  if (v.sure.players && v.playersId && a.band) {
-    const pq = (arch.qdata.questions || []).find((q) => q.id === 'players');
-    const ans = pq && pq.answers.find((x) => x.id === v.playersId);
-    if (ans) out.push({ key: 'players', label: 'How many play', answer: a.band === 'small' && v.playersId === 'online-small' ? 'Two to four' : ans.label, why: (v.why || {}).players || '', iconKind: 'v2', id: ans.id });
-  }
-  if (v.sure.pack && v.pack && v.pack !== 'none') {
-    const k = kindOf(a);
-    if (k) out.push({ key: 'pack', label: 'Kind of game', answer: k.name, why: (v.why || {}).pack || '', iconKind: 'pack', id: k.id });
-  }
-  if (v.sure.type && a.type) {
-    const t = setupOf(a.type);
-    if (t) out.push({ key: 'type', label: 'Closest Fortnite setup', answer: t.t.label, why: (v.why || {}).type || '', iconKind: 'gametype', id: (t.t.maps || [])[0] || a.type });
-  }
-  return out;
+export function guideSteps(arch, a, opts = {}) {
+  const v = a.v2 || {};
+  const steps = ['describe'];
+  if (v.review && v.review.pending) steps.push('matching');
+  if (v.auto) for (const key of askList(arch, a, opts)) steps.push(stepOfKey(key));
+  steps.push('review');
+  return steps;
 }
 
 /**
- * When the kind of game is backed by a named game and no setup is picked yet, pick the pack's first setup that fits the player
- * count, so the setup does not need a page of its own (the creator can untick it on the review screen).
+ * A setup for the kind of game, so the setup is not a question: the one the AI or a named game points at when the kind offers it and it
+ * fits the player count, else the kind's first that fits. Picked again when the kind or the player count changes; never over the creator's.
  */
 export function autoSetup(a, prefer = null) {
   const v = a && a.v2;
-  if (!v || !v.sure || !v.sure.pack || !v.pack || v.pack === 'none' || a.type) return;
-  const list = setupChoices(a).list;
-  const first = (prefer && list.find((x) => x.t.id === prefer)) || list.find((x) => (PACK_SETUPS[v.pack] || []).includes(x.t.id)) || null;
+  if (!v || !v.pack) return;
+  if (a.type && !v.typeGuess) return;
+  const own = setupChoices({ ...a, showAll: false });
+  const pool = own.all ? own.list.filter((x) => E.typeBandOk(x.t, a.band)) : own.list;
+  const list = pool.length ? pool : own.list;
+  if (a.type && !prefer && list.some((x) => x.t.id === a.type)) return;
+  /* A mix of kinds: the first setup that does what players mostly do. */
+  const verb = v.pack === 'none' ? VERB_FOR_ACTIVITY[[].concat((v.answers || {}).activity || [])[0]] : null;
+  const first = (prefer && list.find((x) => x.t.id === prefer)) || (verb && list.find((x) => x.verb === verb)) || list[0];
   if (!first) return;
-  chooseSetup(a, first.t.id);
-  v.sure.type = true;
-  v.why = v.why || {};
-  v.why.type = (v.why.pack || 'Closest to your kind of game');
+  if (a.type !== first.t.id) chooseSetup(a, first.t.id);
+  v.typeGuess = true;
 }
+const VERB_FOR_ACTIVITY = { fight: 'fight', shoot: 'fight', race: 'move', score: 'move', solve: 'solve', deduce: 'solve', build: 'build', manage: 'build', talk: 'social', survive: 'survive', music: 'party', collect: 'explore', explore: 'explore', sneak: 'survive', defend: 'plan', cards: 'plan', minigames: 'party' };
 
 /**
- * The kind of game, kept in line with the answers: a guess nothing backs is the pack the answers rank first. A kind the words were
- * read as (the AI picked it) stays, sure or not (2026-12-21, Edward: "Don't make it change the kind, because that confuses
- * people"; a 100-game check found battle royales and Spider-Man swapped to Single-player shooter here); one that is not sure is
- * asked on its own page with that kind ready.
+ * With no kind of game read from the words, the pack the answers rank first stands as the guess.
  */
 export function settlePack(arch, a) {
   const v = a && a.v2;
-  if (!v || !v.guessed || !v.guessed.pack || (v.sure && v.sure.pack) || v.kindSaid) return;
+  if (!v || v.kindSaid || FIRM.has(sourceOf(a, 'pack'))) return;
+  if (v.pack && !(v.guessed && v.guessed.pack)) return;
   const top = packChoices(arch, a).top[0];
-  if (top && top.id !== v.pack) choosePack(a, top.id);
-}
-
-/** Does this game get the review screen: it has a description and something in it backs an answer. */
-export const hasReview = (arch, a, opts = {}) => Boolean(a && a.desc && (a.v2 && a.v2.review || reviewTiles(arch, a, opts).length || reviewExtras(arch, a).length));
-
-/**
- * The steps and, after the review, the pages that hold several questions: { steps, batches: Map(step -> keys) }. Before the
- * review is done every question is its own step (as before). After it, the questions the creator confirmed there are gone, the
- * must-asks stay single, and the rest go up to BATCH_SIZE to a page.
- */
-export function guidePlan(arch, a, { depth = null, light = false } = {}) {
-  const qs = askedQuestions(arch, a, { depth, light });
-  const rv = a.v2 && a.v2.review;
-  const done = Boolean(rv && rv.done);
-  const skip = done && rv.skip ? rv.skip : {};
-  const batches = new Map();
-  const group = (list) => {
-    const out = [];
-    let chunk = [];
-    const flush = () => {
-      if (chunk.length === 1) out.push(stepFor(chunk[0].key));
-      else if (chunk.length) {
-        const id = batchStep(chunk[0].key);
-        batches.set(id, chunk.map((q) => q.key));
-        out.push(id);
-      }
-      chunk = [];
-    };
-    for (const q of list) {
-      if (skip[q.key]) continue;
-      if (!done || MUST_ASK.has(q.key)) { flush(); out.push(stepFor(q.key)); continue; }
-      chunk.push(q);
-      if (chunk.length >= BATCH_SIZE) flush();
-    }
-    flush();
-    return out;
-  };
-  const steps = ['describe'];
-  if (rv && rv.pending) steps.push('matching');
-  if (hasReview(arch, a, { depth, light })) steps.push('review');
-  if (!skip.players) steps.push('players');
-  if (!light) steps.push('age');
-  steps.push(...group(qs.filter((q) => q.stage === 'core' || q.stage === 'shape')));
-  if (!skip.pack) steps.push('pack');
-  if (!a.v2 || !a.v2.pack) return { steps, batches };
-  if (!skip.type) steps.push('type');
-  if (!E.typeObj(a)) return { steps, batches };
-  steps.push(...group(qs.filter((q) => q.stage === 'pack' || q.stage === 'systems')));
-  const own = E.stepsFor(a);
-  if (own.includes('who') && whoStillAsks(a)) steps.push('who');
-  if (own.includes('phases')) steps.push('phases');
-  if (own.includes('rules')) steps.push('rules');
-  steps.push(...group(qs.filter((q) => q.stage === 'feel')));
-  return { steps, batches };
-}
-
-/**
- * The route's steps in order. Before the pack: the description, the review of what the words back, the player count, the age
- * rating, then the basics and the shape. Then the pack and the closest Fortnite setup; once there is a setup, the pack's and
- * the systems' questions, the route's own pages that still have something to ask (teams, a big match's flow, the setup's
- * rules), and the feel questions.
- */
-export function guideSteps(arch, a, opts = {}) {
-  return guidePlan(arch, a, opts).steps;
-}
-
-/** "How do players play together?" is still a page when the sides answer did not settle it, or teams need a size. */
-function whoStillAsks(a) {
-  const side = sideMode(a);
-  if (side === 'solo') return false; // one player plays with nobody, whatever size the nearest setup is made for
-  return !side || a.mode !== side || a.mode === 'teams' || E.effBand(a) === 'any';
+  if (!top || top.id === v.pack) return;
+  choosePack(a, top.id);
+  v.guessed = v.guessed || {};
+  v.guessed.pack = true;
 }
 
 /** Is one step answered? */
-export function stepDone(arch, a, step, opts = {}) {
+export function stepDone(arch, a, step) {
   if (step === 'matching') return false;
   if (step === 'review') return Boolean(a.v2 && a.v2.review && a.v2.review.done);
-  if (isBatch(step)) {
-    /* The page's questions depend on the project's depth, so it must be asked with the same one. */
-    const keys = (guidePlan(arch, a, opts).batches.get(step)) || [];
-    return keys.length > 0 && keys.every((k) => stepDone(arch, a, stepFor(k)));
-  }
+  if (step === 'setting') return Boolean(a.v2 && a.v2.world && a.v2.world.setting);
   const key = keyOf(step);
   if (key) {
     const got = (a.v2 && a.v2.answers || {})[key];
@@ -327,7 +320,7 @@ export function stepTitle(arch, a, step) {
   if (step === 'pack') return 'Kind of game';
   if (step === 'review') return 'Your game';
   if (step === 'matching') return 'Matching';
-  if (isBatch(step)) return 'A few more';
+  if (step === 'setting') return 'Where it is set';
   return E.STEP_TITLE[step] || 'How it plays';
 }
 
@@ -369,6 +362,17 @@ export function kindOf(a) {
   if (own && own.pack === v.pack) return own;
   const said = a.desc ? kindInPack(a.desc, v.pack) : null;
   return (said && KIND_BY_ID.get(said.id)) || defaultKindOf(v.pack);
+}
+
+/**
+ * The kinds to offer on the question page, the best first: the one that stands, the AI's second thought, those of the games they named,
+ * the others the AI thought of; with none of those, the closest by the answers so far.
+ */
+export function kindsToOffer(arch, a, n = 4) {
+  const v = v2Of(a);
+  const now = (kindOf(a) || {}).id;
+  const named = [now, (v.alt || {}).pack, ...(v.mixKinds || []), ...(v.otherKinds || [])];
+  return [...new Set([...named, ...kindChoices(arch, a).top.map((k) => k.id)])].filter((id) => KIND_BY_ID.has(id)).slice(0, Math.max(n, new Set(named.filter(Boolean)).size > n ? n + 1 : n));
 }
 
 /** Pick a kind of game ('none' for a mix): its pack comes with it (choosePack). */
@@ -468,7 +472,8 @@ function ticksFrom(r, answers) {
   if (m.has('dialogue') || m.has('timeline')) t.story = true;
   if (m.has('economy') || m.has('shop')) t.economy = true;
   if (m.has('building') || m.has('production') || m.has('voxels')) t.building = true;
-  if (m.has('perception') || act.includes('sneak')) t.stealth = true;
+  /* Enemies that notice you by sight and sound are not a stealth game: Doom's do too (2026-12-27). */
+  if (act.includes('sneak') || r.pack === 'horror-stealth') t.stealth = true;
   if (list(r.effective.movement).includes('platformer')) t.jumps = true;
   if (m.has('vehicles')) t.vehicles = true;
   if (m.has('pickups') || m.has('inventory')) t.loot = true;
@@ -489,7 +494,12 @@ export function settleRoute(arch, a) {
   if (!arch || !a || !a.v2) return a;
   const v = v2Of(a);
   const ans = v.answers;
+  if (v.auto) agree(arch, a);
   const r = v2Resolve(arch, a);
+  if (v.auto && (!a.age || v.ageGuess)) {
+    a.age = (v.facts || {}).age || a.age || RATING_GUESS;
+    v.ageGuess = true;
+  }
   const visit = VISIT_FOR_SESSION[list(ans.session)[0]];
   if (visit) a.visit = visit;
   const world = list(ans.worldShape)[0];
@@ -515,12 +525,86 @@ export function settleRoute(arch, a) {
       const pick = q && q.auto === undefined && !q.multi ? wanted.find((v) => q.options.some((o) => o.value === v)) : null;
       if (pick) a.q[id] = pick;
     };
+    if (v.auto) settleRules(a, r);
     prefill('loop_win', LOOP_WIN_FOR[list(ans.win)[0]] || []);
     prefill('respawns', RESPAWNS_FOR[list(ans.failure)[0]] || []);
     if (list(ans.failure)[0] === 'knocked') prefill('reboot', ['yes']);
   }
   E.normalize(a);
   return a;
+}
+
+/**
+ * Two answers that cannot both be true (facts.js CONTRADICTIONS): the one that is only a guess gives way. An answer the creator gave,
+ * or their words say, is never touched; when only those disagree, both stand and the review screen shows them. (One player on their own
+ * settles more than a few words the AI read as "each side wins its own way", so there only a picked answer stands.)
+ */
+function agree(arch, a) {
+  const v = a.v2;
+  const known = new Map(allQuestions(arch.qdata, v.pack).map((q) => [q.key, q]));
+  for (let pass = 0; pass < 4; pass += 1) {
+    const now = v2Resolve(arch, a).effective;
+    const ctx = { solo: a.band === 'solo' };
+    let changed = false;
+    for (const c of CONTRADICTIONS) {
+      if (!c.bad(now, ctx)) continue;
+      const fix = Object.entries(c.fix(now, ctx)).filter(([k]) => known.has(k) && now[k] !== undefined);
+      if (!fix.length || fix.some(([k, val]) => (c.id.startsWith('solo-') ? ['you'] : ['you', 'said']).includes(sourceOf(a, k)) && JSON.stringify(list(val)) !== JSON.stringify(list(now[k])))) continue;
+      for (const [k, val] of fix) {
+        const q = known.get(k);
+        const ids = list(val).filter((x) => q.answers.some((o) => o.id === x));
+        if (!ids.length || JSON.stringify(ids) === JSON.stringify(list(now[k]))) continue;
+        guess(v, k, q.multi ? (q.max ? ids.slice(0, q.max) : ids) : ids[0], 'fits', c.say);
+        changed = true;
+      }
+      if (changed) break;
+    }
+    if (!changed) return;
+  }
+}
+
+/** Put a guess on the route, with where it came from and why. */
+function guess(v, key, value, conf, why = '') {
+  for (const f of ['guessed', 'conf', 'why', 'alt']) v[f] = v[f] && typeof v[f] === 'object' ? v[f] : {};
+  v.answers[key] = value;
+  v.guessed[key] = true;
+  v.conf[key] = conf;
+  delete v.alt[key];
+  if (why) v.why[key] = String(why).slice(0, 120); else delete v.why[key];
+  if (v.sure) { if (conf === 'said' || conf === 'game') v.sure[key] = true; else delete v.sure[key]; }
+  if (v.suggested && conf !== 'kind') delete v.suggested[key];
+}
+
+/**
+ * The setup's own rules, worked out from the design's answers (facts.js ruleGuess) instead of asked again: how the fights are arranged,
+ * what players earn, how a round is won. A guess follows the design when it changes; one the creator picked stays.
+ */
+function settleRules(a, r) {
+  const v = a.v2;
+  v.ruleGuess = v.ruleGuess && typeof v.ruleGuess === 'object' ? v.ruleGuess : {};
+  const facts = v.facts || {};
+  const ctx = { answers: { ...r.effective }, facts, age: a.age, typeId: a.type, winWanted: LOOP_WIN_FOR[list(r.effective.win)[0]] || [], respawnsWanted: RESPAWNS_FOR[list(r.effective.failure)[0]] || [] };
+  if (a.mode === 'teams' && !v.whoPicked) {
+    if (facts.teamCount && E.effBand(a) !== 'big') a.numTeams = String(facts.teamCount);
+    if (facts.teamSize) a.teamSize = String(facts.teamSize);
+  }
+  if (E.effBand(a) === 'big' && (!a.phases || v.phaseGuess)) { a.phases = facts.bigMatch || (list(r.effective.hazards).includes('zone') ? 'zone' : 'open'); v.phaseGuess = true; }
+  E.normalize(a);
+  /* An answer can bring another question (rounds bring how many), so it is done until nothing is left. */
+  for (let pass = 0; pass < 4; pass += 1) {
+    let changed = false;
+    for (const q of E.questions(a)) {
+      if (q.auto !== undefined || q.text || !(q.options || []).length) continue;
+      if (a.q[q.id] !== undefined && !v.ruleGuess[q.id]) continue;
+      const value = ruleGuess(q, ctx) ?? (q.multi ? [q.options[0].value] : q.options[0].value);
+      if (JSON.stringify(a.q[q.id]) === JSON.stringify(value)) continue;
+      a.q[q.id] = value;
+      v.ruleGuess[q.id] = true;
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  for (const id of Object.keys(v.ruleGuess)) if (a.q[id] === undefined) delete v.ruleGuess[id];
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -547,7 +631,7 @@ export function architectureOf(arch, route) {
     tuning: r.tuning,
     knownGaps: r.knownGaps,
     derived: r.derived,
-    guessed: r.asked.filter((x) => x.defaulted && !GUIDE_SKIP.has(x.key)).map((x) => x.key)
+    guessed: r.asked.filter((x) => (x.defaulted || !isFirm(route, x.key)) && !GUIDE_SKIP.has(x.key)).map((x) => x.key)
   };
 }
 
@@ -564,7 +648,7 @@ export function v2Sections(arch, route) {
       .map((x) => {
         const q = all.get(x.key);
         const labels = x.chosen.map((id) => (q.answers.find((o) => o.id === id) || {}).label).filter(Boolean);
-        return `${q.prompt} ${labels.join('; ')}${x.defaulted ? ' (best guess)' : ''}.`.replace(/\.\.$/, '.');
+        return `${q.prompt} ${labels.join('; ')}${x.defaulted || !isFirm(route, x.key) ? ' (best guess)' : sourceOf(route, x.key) === 'game' ? ` (${(whyOf(route, x.key) || 'known from the game you named').replace(/^(.)/, (m) => m.toLowerCase())})` : ''}.`.replace(/\.\.$/, '.');
       });
   const kind = kindOf(route);
   if (kind) out.push({ id: 'v2-pack', title: 'Kind of game', step: 'pack', lines: [`${kind.name}: ${kind.line}`] });
@@ -620,25 +704,39 @@ function namesOf(id) {
  * The longest name found wins (Pokemon GO over Pokemon), then the first mentioned. Null when none is named.
  */
 export function knownGame(arch, text) {
+  const best = gamesIn(arch, text)[0];
+  return best ? sheetGame(arch, best.id) : null;
+}
+
+/** How many of the games laid out by hand the words name ("Mario Kart meets Rocket League" names two). */
+export const knownGames = (arch, text) => gamesIn(arch, text).map((x) => x.id);
+
+/** Every game the words name, the longest name first; a name inside a longer one ("pokemon" in "pokemon go") does not count. */
+function gamesIn(arch, text) {
   const sheets = arch && arch.sheets;
-  if (!sheets) return null;
+  if (!sheets) return [];
   const hay = words(text);
-  let best = null;
+  const found = [];
   for (const id of Object.keys(sheets)) {
     if (id.startsWith('_') || id.endsWith('-claude')) continue;
     for (const name of namesOf(id)) {
       const at = hay.indexOf(` ${name} `);
       if (at < 0) continue;
-      if (!best || name.length > best.len || (name.length === best.len && at < best.at)) best = { id, len: name.length, at };
+      found.push({ id, len: name.length, at });
       break;
     }
   }
-  return best ? sheetGame(arch, best.id) : null;
+  found.sort((x, y) => y.len - x.len || x.at - y.at);
+  return found.filter((x, i) => !found.slice(0, i).some((y) => x.at < y.at + y.len + 1 && y.at < x.at + x.len + 1));
 }
 
 /** The closest Fortnite setup for a named game where the kind of game's first setup is wrong for it (Doom is a solo shooter against
  * computer enemies, not a quest RPG). */
 const GAME_SETUPS = { 'doom-eternal': 'f_pve' };
+/** What the core sheet cannot say: the answers to the kind of game's own questions. */
+const GAME_OWN = { 'doom-eternal': { 'solo-shooter.fights': 'arenas', 'solo-shooter.secrets': 'keys', world: 'run' } };
+/** Games on the hand-written sheets whose fighting is blood and gore. */
+const GORY = new Set(['doom-eternal']);
 /** How a game is called on a tile when its sheet id says more than the creator did ("doom" is Doom, not Doom Eternal). */
 const GAME_NAMES = { 'doom-eternal': 'Doom', 'fortnite-br': 'Fortnite', 'portal-2': 'Portal 2', 'zelda-botw': 'Zelda: Breath of the Wild' };
 
@@ -669,6 +767,7 @@ function sheetGame(arch, id) {
     const ids = v.split('+').map((x) => x.trim()).filter(Boolean);
     answers[k] = multi.has(k) ? ids : ids[0];
   }
+  Object.assign(answers, GAME_OWN[best.id] || {});
   const kind = kindOfGame(best.id);
   const pack = kind ? { id: kind.pack } : (arch.qdata.packs || []).find((p) => (p.like || []).includes(best.id));
   return { id: best.id, answers, pack: pack ? pack.id : null, kind: kind ? kind.id : null, setup: GAME_SETUPS[best.id] || null, name: GAME_NAMES[best.id] || null };
@@ -693,14 +792,42 @@ export function saysSmallGroup(text) {
 
 const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
 
-export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, why = {}, sure = [], keepSure = false, packSure = false } = {}) {
+export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, why = {}, sure = [], keepSure = false, packSure = false, conf = {}, alt = {}, kindConf = null } = {}) {
   const v = v2Of(a);
+  v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
+  v.alt = v.alt && typeof v.alt === 'object' ? v.alt : {};
   v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
   const sureSet = new Set(Array.isArray(sure) ? sure : Object.keys(sure || {}));
   v.guessed = v.guessed && typeof v.guessed === 'object' ? v.guessed : {};
   const taken = [];
-  const all = new Map(allQuestions(arch.qdata, null).map((q) => [q.key, q]));
-  for (const [key, value] of Object.entries(answers)) {
+  const entries = Object.entries(answers).sort(([x], [y]) => (y === 'players') - (x === 'players'));
+  let packDone = false;
+  let all = null;
+  /* The kind of game goes on after the player count and before the answers that belong to it. */
+  const applyPack = () => {
+    packDone = true;
+    /* Doom is one person walking through a game shooting things: a team shooter or a battle royale is never the match for one player. */
+    /* A kind of game (route/kinds.js) brings its pack. */
+    let k = kind ? KIND_BY_ID.get(kind) || null : null;
+    if (k) pack = k.pack;
+    if (pack && TEAM_ONLY_PACKS.has(pack) && v.playersId === 'solo') { pack = null; k = null; }
+    if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
+      if (v.pack !== pack) choosePack(a, pack);
+      if (k) v.kind = k.id;
+      /* A kind read from the words (the AI's, or a named game's) is never swapped for another behind the creator's back (settlePack). */
+      v.kindSaid = Boolean(k);
+      v.guessed.pack = true;
+      if (packSure) v.sure.pack = true;
+      else delete v.sure.pack;
+      if (kindConf) v.conf.pack = kindConf; else if (packSure) v.conf.pack = 'game'; else delete v.conf.pack;
+      if (alt.kind && kindConf === 'unsure') v.alt.pack = alt.kind; else delete v.alt.pack;
+      if (typeof why.pack === 'string' && why.pack) { v.why = v.why || {}; v.why.pack = why.pack; }
+      taken.push('pack');
+    }
+    all = new Map(allQuestions(arch.qdata, v.pack).map((q) => [q.key, q]));
+  };
+  for (const [key, value] of entries) {
+    if (key !== 'players' && !packDone) applyPack();
     if (key === 'players') {
       /* A named game's sheet lists every way it is played (solo+couch+online-small); when the creator's words say friends or
        * co-op, the first of those that is not solo is the player count (2026-12-21: Overcooked 2 and Phasmophobia came out solo). */
@@ -714,6 +841,7 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
         a.bandGuess = true;
         v.playersId = first;
         if (sureSet.has('players')) { v.sure.players = true; if (typeof why.players === 'string') { v.why = v.why || {}; v.why.players = why.players; } } else delete v.sure.players;
+        v.conf.players = conf.players || (sureSet.has('players') ? 'game' : 'likely');
         taken.push('players');
       }
       continue;
@@ -736,23 +864,11 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
     if (typeof why[key] === 'string' && why[key].trim()) { v.why = v.why || {}; v.why[key] = why[key].trim().slice(0, 120); }
     else if (v.why) delete v.why[key];
     if (v.suggested) delete v.suggested[key];
+    v.conf[key] = conf[key] || (sureSet.has(key) ? 'game' : 'likely');
+    if (alt[key] !== undefined && v.conf[key] === 'unsure') v.alt[key] = alt[key]; else delete v.alt[key];
     taken.push(key);
   }
-  /* Doom is one person walking through a game shooting things: a team shooter or a battle royale is never the match for one player. */
-  /* A kind of game (route/kinds.js) brings its pack. */
-  let k = kind ? KIND_BY_ID.get(kind) || null : null;
-  if (k) pack = k.pack;
-  if (pack && TEAM_ONLY_PACKS.has(pack) && v.playersId === 'solo') { pack = null; k = null; }
-  if (pack && (!v.pack || v.guessed.pack) && (arch.qdata.packs || []).some((p) => p.id === pack)) {
-    if (v.pack !== pack) choosePack(a, pack);
-    if (k) v.kind = k.id;
-    /* A kind read from the words (the AI's, or a named game's) is never swapped for another behind the creator's back (settlePack). */
-    v.kindSaid = Boolean(k);
-    v.guessed.pack = true;
-    if (packSure) v.sure.pack = true;
-    else delete v.sure.pack;
-    taken.push('pack');
-  }
+  if (!packDone) applyPack();
   return taken;
 }
 
@@ -768,7 +884,9 @@ export function applySuggestions(arch, a, text = a && a.desc) {
   v.why = v.why && typeof v.why === 'object' ? v.why : {};
   v.suggested = v.suggested && typeof v.suggested === 'object' ? v.suggested : {};
   /* "A co-op game for four friends" is two to four players, not the five to sixteen an online game usually is (2026-12-27). */
+  v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
   if ((!a.band || a.bandGuess) && a.band !== 'solo' && saysSmallGroup(text)) {
+    v.conf.players = 'said';
     a.band = 'small';
     a.bandGuess = true;
     v.playersId = 'online-small';
@@ -777,7 +895,7 @@ export function applySuggestions(arch, a, text = a && a.desc) {
     v.why.players = 'You wrote how many play';
   }
   const questions = allQuestions(arch.qdata, null).filter((q) => !GUIDE_SKIP.has(q.key));
-  const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, kind: v.kind || null, answers: v.answers });
+  const suggestions = suggestAll(questions, text, { pack: v.guessed.pack ? v.pack : null, kind: v.auto && v.pack ? (kindOf(a) || {}).id || null : v.kind || null, sheet: Boolean(v.auto && v.pack && v.pack !== 'none'), answers: v.answers });
   const taken = [];
   for (const q of questions) {
     const key = q.key;
@@ -785,7 +903,7 @@ export function applySuggestions(arch, a, text = a && a.desc) {
     if (v.answers[key] !== undefined && !(v.guessed[key] && mine)) continue; // the creator's, or another guess's
     const s = suggestions[key];
     if (!s) {
-      if (mine) { delete v.answers[key]; delete v.guessed[key]; delete v.why[key]; delete v.suggested[key]; if (v.sure) delete v.sure[key]; }
+      if (mine) { delete v.answers[key]; delete v.guessed[key]; delete v.why[key]; delete v.suggested[key]; if (v.sure) delete v.sure[key]; delete v.conf[key]; }
       continue;
     }
     v.answers[key] = s.ids.length === 1 && !q.multi ? s.ids[0] : s.ids;
@@ -796,6 +914,8 @@ export function applySuggestions(arch, a, text = a && a.desc) {
     v.sure = v.sure && typeof v.sure === 'object' ? v.sure : {};
     if (s.source === 'keyword') v.sure[key] = true;
     else delete v.sure[key];
+    v.conf[key] = s.source === 'keyword' ? 'said' : 'kind';
+    if (v.alt) delete v.alt[key];
     taken.push(key);
   }
   return taken;
@@ -825,6 +945,11 @@ export function forgetDescribed(a, v = v2Of(a)) {
   v.suggested = {};
   v.world = null;
   v.kindSaid = false;
+  for (const f of ['conf', 'alt', 'facts', 'ruleGuess']) v[f] = {};
+  v.asked = (v.asked || []).filter((k) => sourceOf(a, k) === 'you');
+  Object.assign(v, { games: [], otherKinds: [], mixKinds: [], vague: false, read: false, readKind: null });
+  if (v.ageGuess) a.age = null;
+  if (v.typeGuess) { a.type = null; a.verb = null; a.q = {}; v.typeGuess = false; }
 }
 
 /** The reason an answer was suggested, or ''. */
@@ -835,7 +960,122 @@ export function unguess(a, key) {
   if (a.v2 && a.v2.guessed) delete a.v2.guessed[key];
   if (a.v2 && a.v2.why) delete a.v2.why[key];
   if (a.v2 && a.v2.suggested) delete a.v2.suggested[key];
+  for (const f of ['sure', 'conf', 'alt']) if (a.v2 && a.v2[f]) delete a.v2[f][key];
 }
 
 /** Was this answer guessed from the description? */
 export const isGuessed = (a, key) => Boolean(a && a.v2 && a.v2.guessed && a.v2.guessed[key]);
+
+/* ------------------------------------------------------------------------------------------------ */
+/* From a description to a filled-in game                                                           */
+/* ------------------------------------------------------------------------------------------------ */
+
+/** A game's name as it is shown. */
+export const gameNameOf = (known) => (known ? known.name || String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '');
+
+/**
+ * Fill in everything the words, the AI and a named game settle, in one order for the page and the benchmark alike:
+ *   1. the AI's read of the description (server/describe-read.mjs), when it has arrived;
+ *   2. a game named from the 61 laid out by hand, whose sheet wins over the AI's memory of it, but never over the creator's own words, and
+ *      never when they mix two games;
+ *   3. the kind of game's usual answers for whatever is left;
+ *   4. the closest Fortnite setup, its rules, and answers that disagree put right.
+ * Called once without `read` (at once, and all there is when the AI cannot be reached) and again when it lands. Returns the named game.
+ */
+export function settleDescribed(arch, a, { text = a.desc, read = null } = {}) {
+  const v = v2Of(a);
+  v.auto = true;
+  const ok = Boolean(read && read.ok !== false && !read.reason);
+  const byHand = knownGames(arch, text);
+  const games = ok && (read.games || []).length ? read.games : byHand.map((id) => gameNameOf(sheetGame(arch, id)));
+  const mix = games.length > 1 || byHand.length > 1;
+  if (ok) {
+    v.read = true;
+    v.facts = { ...(read.facts || {}), ...(read.arrange ? { arrange: read.arrange } : {}) };
+    v.readKind = read.kind || null;
+    v.otherKinds = (read.otherKinds || []).filter((id) => KIND_BY_ID.has(id));
+    /* The answer arrived after the creator picked another kind of game: only what their words or a named game say still counts. */
+    if (sourceOf(a, 'pack') === 'you' && v.kind !== read.kind) read = { ...read, answers: Object.fromEntries(Object.entries(read.answers || {}).filter(([k]) => FIRM.has((read.conf || {})[k]))) };
+    const firm = Object.keys(read.conf || {}).filter((k) => read.conf[k] === 'said' || read.conf[k] === 'game');
+    applyGuesses(arch, a, { answers: read.answers || {}, pack: read.pack || null, kind: read.kind || null, why: { ...(read.why || {}), pack: (read.why || {}).kind || '' }, conf: read.conf || {}, alt: { ...(read.alt || {}), kind: read.kindAlt || null }, kindConf: read.kindConf || 'likely', sure: firm, packSure: read.kindConf === 'game' });
+  }
+  v.games = games.slice(0, 3);
+  v.vague = isVague(text, games.length);
+  const known = mix ? null : knownGame(arch, text) || (games.length ? knownGameByName(arch, games[0]) : null);
+  if (known) {
+    const why = `Known from ${gameNameOf(known)}`;
+    applyGuesses(arch, a, { ...known, why: { ...Object.fromEntries(Object.keys(known.answers).map((k) => [k, why])), pack: why }, sure: Object.keys(known.answers), keepSure: true, packSure: Boolean(known.pack) });
+  }
+  /* Doom is gore: the AI's "serious" is a notch short. A gentler word ("Doom for kids") stands. */
+  if (known && GORY.has(known.id) && [undefined, 'realistic'].includes((v.facts || {}).violence)) v.facts = { ...(v.facts || {}), violence: 'graphic' };
+  /* Two games of different kinds, and hardly a word on how they go together: a farm with shooting in it, or a shooter with a farm? */
+  v.mixKinds = mix ? [...new Set([...byHand.map((id) => sheetGame(arch, id)), ...games.map((name) => knownGameByName(arch, name))].map((g) => g && g.kind).filter(Boolean))] : [];
+  if (v.mixKinds.length > 1 && tellingWords(text) < SAYS_THE_MIX && (v.guessed || {}).pack && new Set(v.mixKinds.map((id) => KIND_BY_ID.get(id).pack)).size > 1) v.conf.pack = 'unsure';
+  if (saysPlayers(text) && a.bandGuess && v.conf && v.conf.players !== 'unsure') v.conf.players = 'said';
+  fillFromKind(arch, a, text);
+  /* A handful of friends on the same side is two to four players, not the five to sixteen of a lobby. */
+  if (a.bandGuess && v.playersId === 'online-small' && list(v.answers.sides)[0] === 'coop' && !/\b([5-9]|1[0-6]|five|six|eight|ten|twelve)\b/i.test(String(text || ''))) a.band = 'small';
+  autoSetup(a, (known && known.setup) || (ok && read.setup) || null);
+  E.normalize(a);
+  settleRoute(arch, a);
+  return { known, games: v.games, mix };
+}
+
+/** With this many telling words a description of two games says how they mix ("the fights are played with cards"). */
+const SAYS_THE_MIX = 6;
+
+/** The kind of game's usual answers for whatever nothing else has settled, and a pack when no kind was read. */
+export function fillFromKind(arch, a, text = a.desc) {
+  applySuggestions(arch, a, text);
+  const before = a.v2.pack;
+  settlePack(arch, a);
+  if (a.v2.pack !== before) applySuggestions(arch, a, text);
+}
+
+/**
+ * The creator changed something others hang on (the kind of game, how many play): guesses made for the old choice go, the new one's
+ * usual answers come in, and the setup and the rules follow. What they picked, wrote, or named a game for stays.
+ */
+/* Kinds whose very name says how many play, and the kind they become when the creator says otherwise: a single-player shooter for
+ * five is a co-op one. */
+const FOR_ONE = { 'coop-shooter': 'solo-shooter', 'coop-horror': 'horror-stealth' };
+const FOR_MORE = { 'solo-shooter': 'coop-shooter' };
+const ONLY_SOLO = new Set(['solo-shooter']);
+
+export function refill(arch, a, key) {
+  const v = v2Of(a);
+  if (!v.auto) return;
+  if (key === 'players' && a.band) {
+    const to = (a.band === 'solo' ? FOR_ONE : FOR_MORE)[(kindOf(a) || {}).id];
+    if (to) {
+      chooseKind(a, to);
+      v.guessed = { ...(v.guessed || {}), pack: true };
+      v.conf = { ...(v.conf || {}), pack: 'fits' };
+      v.why = { ...(v.why || {}), pack: 'It follows from how many play' };
+      v.kindSaid = true; // the keywords do not swap it back
+      refill(arch, a, 'pack');
+      return;
+    }
+  }
+  if (key === 'pack' && ONLY_SOLO.has((kindOf(a) || {}).id) && !isFirm(a, 'players')) {
+    a.band = 'solo';
+    a.bandGuess = true;
+    v.playersId = 'solo';
+    v.conf = { ...(v.conf || {}), players: 'kind' };
+  }
+  if (key === 'pack' && v.kind !== v.readKind) {
+    for (const k of Object.keys(v.guessed || {})) {
+      if (k === 'pack' || ['said', 'game'].includes(sourceOf(a, k))) continue;
+      for (const f of ['answers', 'guessed', 'conf', 'why', 'alt', 'suggested', 'sure']) if (v[f]) delete v[f][k];
+    }
+    if (v.facts) delete v.facts.arrange;
+  }
+  if (key === 'pack' || key === 'players') {
+    fillFromKind(arch, a);
+    autoSetup(a);
+  }
+  E.normalize(a);
+  settleRoute(arch, a);
+}
+
+export { EXTRA_FACTS };

@@ -4,8 +4,8 @@
  *
  *   node tools/pilot-kit.mjs support/pilot/coin-rush.json [--out <dir>] [--game-id G-XXXXXXXX]
  *
- * 1. Walks the live guide route (public/js/route + guide/state) with the pilot file's answers. Any page the file does not
- *    answer takes the guide's default, the way a creator who clicks on would, and is listed as a default taken.
+ * 1. Answers every question of the design (public/js/route), page by page, with the pilot file's answers. Any the file does not
+ *    answer takes its default, and is listed as a default taken.
  * 2. Builds the design document from the record (gdd-pro.js) and writes it as GDD.md.
  * 3. Writes TECH-SPEC.md: the architecture block (pack, modules, strategies, settings), where each part lives in UEFN
  *    (core.json roles), the components to write from the UEFN pack's templates, the tuning table and the level layout.
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseData } from '../public/js/guide/data.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
-import { createState, recordFromState, routeStepOf, routeStepDone } from '../public/js/guide/state.js';
+import { createState, recordFromState, routeAnswers } from '../public/js/guide/state.js';
 import { applyRouteToState, routeSummary, connectRoute, RouteEngine as E, RouteData as D } from '../public/js/route/apply.js';
 import * as V from '../public/js/route/v2-route.js';
 import { buildProDocument } from '../public/js/gdd-pro.js';
@@ -61,6 +61,26 @@ export async function loadGuide() {
 }
 
 /**
+ * The next question the pilot has not answered yet, or null. The guide itself asks a creator only what it cannot work out
+ * (route/decide.js); a pilot file is a complete answer sheet, so every question of its depth is gone through.
+ */
+function nextOpen(arch, a, { depth, light }) {
+  if (!a.descDone) return 'describe';
+  if (!a.band) return 'players';
+  if (!light && !a.age) return 'age';
+  const open = (stages) => V.askedQuestions(arch, a, { depth, light }).find((q) => stages.includes(q.stage) && a.v2.answers[q.key] === undefined);
+  let q = open(['core', 'shape']);
+  if (q) return V.stepFor(q.key);
+  if (!a.v2.pack) return 'pack';
+  if (!a.type) return 'type';
+  q = open(['pack', 'systems']);
+  if (q) return V.stepFor(q.key);
+  for (const step of ['who', 'phases', 'rules']) if (E.stepsFor(a).includes(step) && !E.stepComplete(a, step)) return step;
+  q = open(['feel']);
+  return q ? V.stepFor(q.key) : null;
+}
+
+/**
  * Walk the route with the pilot's answers. Returns { state, walked, defaults }: every step in order, and the steps where
  * the guide's default was taken because the pilot file said nothing.
  */
@@ -85,9 +105,9 @@ export function walkPilot({ dataset, arch }, pilot) {
   const walked = [];
   const defaults = [];
   for (let guard = 0; guard < 120; guard++) {
-    const step = routeStepOf(dataset, state);
-    if (routeStepDone(dataset, state, step)) break;
-    a = state.design.route; // routeStepOf replaces the route object each call
+    a = routeAnswers(dataset, state); // a new route object each call
+    const step = nextOpen(arch, a, { depth: d.depth, light: ['jam', 'fun', 'learn'].includes(d.purpose) });
+    if (!step) break;
     walked.push(step);
     const key = V.keyOf(step);
     if (step === 'describe') a.descDone = true;

@@ -13,9 +13,9 @@
 
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
-import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf } from './state.js';
+import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf, routeNextStep, inReview } from './state.js';
 import { RouteEngine, applyRouteToState, routeSummary } from '../route/apply.js';
-import { archOf, architectureOf, applyGuesses, applySuggestions, autoSetup, forgetDescribed, knownGame, knownGameByName, settlePack, settleRoute, v2Of } from '../route/v2-route.js';
+import { archOf, architectureOf, forgetDescribed, keyOfStep, markAsked, refill, settleDescribed, settleRoute, stepOfKey, unguess, v2Of } from '../route/v2-route.js';
 import { writeBackCamera } from '../route/topics.js';
 import { LOOK_FIELDS, familyOfStyle, hudList, hudString, lookEntry, stylesIn } from '../design-looks.js';
 import { loadLibrary } from '../gdd-library.js';
@@ -50,7 +50,7 @@ import { renderShape } from './screens/shape.js';
 import { renderSetting } from './screens/setting.js';
 import { renderTheme } from './screens/theme.js';
 import { renderStarter } from './screens/starter.js';
-import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, worldTiles, MAX_THEMES } from '../world-lists.js';
+import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
 import { applyLookGuesses, readLookWords, markTheirs, newRef, tidyRefs, traitsFor, guessKind, MAX_REFS, MAX_TEXT } from '../look-direction.js';
@@ -375,7 +375,7 @@ function resumeDescribe(ctx) {
   const a = ctx.state.design.route;
   const rv = a && a.v2 && a.v2.review;
   if (!rv || !rv.pending) return;
-  if (ctx.state.screen === 'route' && ctx.state.routeStep === 'matching' && a.desc) ctx.actions.describeUse(a.desc);
+  if (ctx.state.screen === 'route' && ctx.state.routeStep === 'matching' && a.desc) ctx.actions.describeUse(a.desc, { again: true });
   else rv.pending = false;
 }
 
@@ -709,6 +709,54 @@ function createActions(ctx) {
     routeGo: (step) => navigate(ctx, { screen: 'route', step }),
 
     /**
+     * The creator answers one question (route/v2-route.js askList) or changes one from the review screen: `mutate` puts the answer on
+     * the route, it stops being a guess, what hangs on it follows (refill), and the guide goes to the next question still open or to
+     * the review screen. Picking what was already highlighted is an answer too.
+     */
+    routeAnswer(key, mutate = null, { stay = false } = {}) {
+      const arch = archOf(data);
+      const onTheWay = arch && routeSteps(data, state).includes(stepOfKey(key));
+      /* Last: every call of routeAnswers hands over a new route object. */
+      const a = routeAnswers(data, state);
+      if (!a || !arch) return;
+      if (mutate) mutate(a);
+      unguess(a, key);
+      if (key === 'age') v2Of(a).ageGuess = false;
+      if (key === 'type') v2Of(a).typeGuess = false;
+      if (key === 'players') a.bandGuess = false;
+      if (onTheWay) markAsked(a, key);
+      /* The same fact on How it plays follows the newer answer. */
+      const own = { ...(state.design.own || {}) };
+      for (const f of OWN_FIELDS[key] || []) delete own[f];
+      state.design.own = own;
+      RouteEngine.normalize(a);
+      refill(arch, a, key);
+      invalidateSignoff(ctx);
+      if (stay) renderScreen(ctx);
+      else actions.routeNext();
+    },
+
+    /** Open one answer's page from the review screen; it comes back there. */
+    routeEdit(step) {
+      state.routeEdit = true;
+      navigate(ctx, { screen: 'route', step });
+    },
+
+    /** The setting picked on the route's own page (one of the AI's few, or null to keep the one shown). */
+    routeSetting(id) {
+      const a = routeAnswers(data, state);
+      if (!a || !a.v2) return;
+      const w = (a.v2.world = a.v2.world || { settings: [], themes: [], styles: [], sure: {} });
+      w.setting = id || w.setting;
+      w.picked = true;
+      state.design.confirmed = { ...state.design.confirmed, setting: false };
+      if (w.setting) setWorldSetting(state.design, ctx.lib, w.setting);
+      if (routeSteps(data, state).includes('setting')) markAsked(a, 'world-setting');
+      invalidateSignoff(ctx);
+      actions.routeNext();
+    },
+
+    /**
      * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
      * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
      */
@@ -717,7 +765,9 @@ function createActions(ctx) {
       const words = skip ? '' : cleanWords(text);
       const before = cleanWords(a.desc || '');
       a.descDone = true;
+      state.routeEdit = false;
       const forget = () => {
+        reopenReview(state);
         forgetDescribedLook(state.design, a);
         if (archOf(data)) forgetDescribed(a, v2Of(a));
       };
@@ -732,52 +782,38 @@ function createActions(ctx) {
         invalidateSignoff(ctx);
       }
       /* Back to this page and Next with the same words: they have been read, so what was ticked and unticked stays. */
-      if (words && words === before && !again && a.v2 && a.v2.review && a.v2.review.read) {
+      if (words && words === before && !again && a.v2 && a.v2.auto && a.v2.read) {
         actions.routeNext();
         return;
+      }
+      /* Nothing written: the few questions that decide the game are asked, and its kind fills in the rest. */
+      if (!words && archOf(data) && !(skip && before)) {
+        settleDescribed(archOf(data), a, { text: '' });
+        if (!a.v2.review) a.v2.review = { done: false, seen: false, pending: false };
       }
       if (words) {
         a.desc = words;
         state.design.desc = words;
         invalidateSignoff(ctx);
-        /* The design questions v2 (2026-12-14, Edward): the description also picks their answers. The AI call answers what the
-         * words say, each with the words that back it; a game it names from the 61 laid out by hand (Slay the Spire, Hades...)
-         * gives its own answers, which win; plain keywords add more. Only an answer the creator's own words back counts as sure
-         * (route.v2.sure): the review screen shows those, and every other question is asked (2026-12-21, Edward).
-         * The wait happens here, on the Describe page, behind a spinner (not on the question pages): this call is awaited for
-         * up to 20 s. The chat call that reads the look (tone, style...) is not: it fills in behind. */
+        /* The words settle as much of the game as they can (2026-12-27, Edward: "only pick out the ones that we don't know the answers
+         * to"): one AI call reads them and answers every question from what it knows of the games they name, a hand-written sheet wins
+         * for the 61 games that have one, and the kind of game fills in the rest (route/v2-route.js settleDescribed). Only what is
+         * still open after that, and would change the design, is asked (route/decide.js); the rest is on the review screen, guesses
+         * marked. The wait is its own full screen ("Working out your game..."), up to 20 s; the chat call that reads the look is not
+         * waited for. */
         const arch = archOf(data);
-        /* The wait is its own full screen ("Matching up your choices...", 2026-12-21, Edward), not the question pages. */
         if (arch) {
           const v0 = v2Of(a);
-          /* "Update from my description" starts from the new words (2026-12-21, Edward: "slay the spire" stayed a Single-player
-           * shooter after a Doom run). What the earlier words set, ticked on the review screen or guessed, is cleared; only what
-           * the creator picked on a question page of their own stays. */
-          /* So does going Back to this page and typing something else (2026-12-27: that way still kept the first game's answers). */
+          /* New words start clean: what the earlier ones set goes, what the creator picked on a page of its own stays. */
           if (again || (before && before !== words)) forget();
-          v0.review = { off: {}, skip: {}, done: false, pending: true };
+          v0.review = { done: false, seen: false, pending: true };
           navigate(ctx, { screen: 'route', step: 'matching' });
         }
-        const settle = () => {
+        const settle = (read = null) => {
           if (!arch) return;
           const live = routeAnswers(data, state) || a;
-          /* A game the words name outright, or one the AI recognised ("doom but with updated graphics"): its hand-written sheet settles it. */
-          const known = knownGame(arch, words) || (state.design.namedGame ? knownGameByName(arch, state.design.namedGame) : null);
-          if (known) {
-            const name = known.name || String(known.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-            if (!state.design.namedGame) state.design.namedGame = name;
-            const why = Object.fromEntries(Object.keys(known.answers || {}).map((k) => [k, `You named ${name}`]));
-            applyGuesses(arch, live, { ...known, why: { ...why, pack: `You named ${name}` }, sure: Object.keys(known.answers || {}), keepSure: true, packSure: Boolean(known.pack) });
-          }
-          /* What the AI and a named game left: the rules layer (route/suggest.js) fills the rest from the words, with a reason each. */
-          applySuggestions(arch, live, words);
-          RouteEngine.normalize(live);
-          /* A kind of game nothing backs follows the answers (a solo game is never a team shooter); one a named game backs gets
-           * its closest setup too, so neither needs a page. */
-          settlePack(arch, live);
-          autoSetup(live, known && known.setup);
-          RouteEngine.normalize(live);
-          settleRoute(arch, live);
+          const got = settleDescribed(arch, live, { text: words, read });
+          state.design.namedGame = got.mix ? '' : String(got.games[0] || '').slice(0, 60);
         };
         state.design.namedGame = '';
         applyLookGuesses(state.design, readLookWords(words), ctx.lib);
@@ -795,30 +831,21 @@ function createActions(ctx) {
         const waited = { done: false };
         if (arch) {
           ctx.busy = (ctx.busy || 0) + 1;
-          /* A game the words name from the hand-written sheets goes with the words, so the server asks how that game plays at the
-           * same time as it reads the words (2026-12-21): every question it can answer is then a tile, not a page. */
-          const sheetGame = knownGame(arch, words);
-          const gameHint = sheetGame ? sheetGame.name || String(sheetGame.id || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '';
-          const answered = late(postJson('/api/describe-answers', gameHint ? { text: words, game: gameHint } : { text: words }), 30000).then((fromAi) => {
-            if (current() && fromAi && fromAi.ok) {
-              const live = routeAnswers(data, state) || a;
-              if (!fromAi.reason && live.v2 && live.v2.review) live.v2.review.read = true;
-              if (fromAi.game) state.design.namedGame = String(fromAi.game).slice(0, 60);
-              applyGuesses(arch, live, { answers: fromAi.answers || {}, pack: fromAi.pack || null, kind: fromAi.kind || null, why: fromAi.why || {}, sure: fromAi.sure || [], packSure: Boolean(fromAi.packSure) });
-              settle();
-            }
+          const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
+            if (current() && fromAi && fromAi.ok) settle(fromAi);
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
             return true;
           });
           waits.push(answered);
-          /* Where it is set, what it is about and how it looks (2026-12-21, server/describe-world.mjs): the sure ones become review
-           * tiles; every guess is offered first on its page. */
+          /* Where it is set, what it is about and how it looks (server/describe-world.mjs). */
           ctx.busy = (ctx.busy || 0) + 1;
           const world = late(postJson('/api/describe-world', { text: words }), 30000).then((got) => {
             if (current() && got && got.ok) {
               const live = routeAnswers(data, state) || a;
-              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, sure: got.sure || {}, tiles: worldTiles(ctx.lib, got) };
+              /* A setting the creator already picked stays. */
+              const mine = (state.design.confirmed || {}).setting ? { setting: state.design.worldSetting || null, picked: true } : {};
+              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, sure: got.sure || {}, conf: got.conf || {}, ...mine };
               state.design.worldGuess = { settings: got.settings || [], themes: got.themes || [], artStyles: got.styles || [], game: got.game || null };
             }
           }).catch(() => {}).then(() => {
@@ -840,8 +867,9 @@ function createActions(ctx) {
           /* The look too (2026-12-14, the design council): the feeling, references, style, colours, light, keep and never
            * the words name, each a guess tagged on its page ("From your description"), never over a choice. */
           if (state.design.tone && state.design.tone !== toneBefore && !state.design.confirmed.tone) state.design.fromDesc = { ...(state.design.fromDesc || {}), tone: 'guess' };
-          settle();
-          saveSession(sessionStore(), state);
+          if (arch) settleRoute(arch, routeAnswers(data, state) || a);
+          if (state.screen === 'route' && state.routeStep === 'review') refresh();
+          else saveSession(sessionStore(), state);
         });
         await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 20000))]);
         waited.done = true;
@@ -854,8 +882,7 @@ function createActions(ctx) {
           /* Only from the waiting page itself: a creator who left it is not pulled back. It is replaced in the history, so the
            * browser's Back goes to the description and not to a page that has finished waiting. */
           if (state.screen === 'route' && state.routeStep === 'matching') {
-            const steps = routeSteps(data, state);
-            navigate(ctx, { screen: 'route', step: steps.includes('review') ? 'review' : steps[steps.indexOf('describe') + 1] || steps[0] }, { replace: true });
+            navigate(ctx, { screen: 'route', step: routeNextStep(data, state) }, { replace: true });
           }
           return;
         }
@@ -865,6 +892,16 @@ function createActions(ctx) {
 
     routeNext() {
       const steps = routeSteps(data, state);
+      if (archOf(data)) {
+        const step = routeStepOf(data, state);
+        if (step === 'review') { actions.routeFinish(); return; }
+        const next = routeNextStep(data, state);
+        const v = (state.design.route || {}).v2 || {};
+        /* An answer changed from the finished document goes straight back to it. */
+        if (next === 'review' && v.review && v.review.done && step !== 'describe') { actions.routeFinish(); return; }
+        navigate(ctx, { screen: 'route', step: next });
+        return;
+      }
       const at = steps.indexOf(routeStepOf(data, state));
       if (at >= 0 && at < steps.length - 1) navigate(ctx, { screen: 'route', step: steps[at + 1] });
       else actions.routeFinish();
@@ -879,10 +916,15 @@ function createActions(ctx) {
         navigate(ctx, { screen: 'route', step: 'type' });
         return;
       }
+      if (archOf(data)) {
+        settleReview(ctx);
+        acceptReview(ctx);
+        invalidateSignoff(ctx);
+        navigate(ctx, { screen: 'signoff' });
+        return;
+      }
       if (state.gameTypeKey !== key) switchGameType(ctx, key);
       applyRouteToState(state, data, ctx.lib);
-      /* The setting, theme and look tiles left ticked on the review screen (2026-12-21, world-lists.js). */
-      applyWorldReview(state.design, a, ctx.lib);
       invalidateSignoff(ctx);
       goNext(ctx);
     },
@@ -1154,6 +1196,7 @@ function createActions(ctx) {
       state.design.settingText = id === 'your-own' ? String(text || '').trim().slice(0, 80) : '';
       state.design.worldSetting = settingOfPlace(ctx.lib, id);
       state.design.confirmed = { ...state.design.confirmed, setting: true };
+      settingPicked(ctx);
       invalidateSignoff(ctx);
       goNext(ctx);
     },
@@ -1162,6 +1205,7 @@ function createActions(ctx) {
     chooseWorldSetting(id) {
       if (!setWorldSetting(state.design, ctx.lib, id)) return;
       state.settingGroup = null;
+      settingPicked(ctx);
       invalidateSignoff(ctx);
       goNext(ctx);
     },
@@ -2100,6 +2144,73 @@ function switchGameType(ctx, gameTypeKey) {
   fillDefaults(ctx);
 }
 
+/** The How it plays fields each design question decides (design.own holds the ones changed there since). */
+const OWN_FIELDS = { players: ['playerCount', 'players'], sides: ['players'], session: ['session'], win: ['win'], view: ['camera'], worldShape: ['world'] };
+
+/**
+ * Before the review screen is drawn, and again when it is accepted: everything the route and the description settled goes onto the
+ * design, so every tile has a value. Values nobody picked stay guesses.
+ */
+function settleReview(ctx) {
+  const { data, lib, state } = ctx;
+  const a = routeAnswers(data, state);
+  const key = a && RouteEngine.effMaps(a).find((id) => data.gameTypes[id]);
+  if (!key) return false;
+  if (state.gameTypeKey !== key) switchGameType(ctx, key);
+  applyRouteToState(state, data, lib);
+  applyWorldReview(state.design, a, lib);
+  fillDefaults(ctx);
+  guessProfile(ctx);
+  return true;
+}
+
+/** The review screen is accepted: whatever was not picked stands as a best guess, and the document has everything it needs. */
+function acceptReview(ctx) {
+  const { data, lib, state } = ctx;
+  const d = state.design;
+  reopenReview(state);
+  const mine = { confirmed: { ...d.confirmed }, experience: Boolean(state.experienceChosen), brand: state.brandKey };
+  const record = completeRecord({ ...recordFromState(state), brandKey: state.brandKey || 'original' }, { lib, dataset: data });
+  settleAsGuesses(record);
+  for (const f of ['logicBy', 'assetsBy']) if (mine.confirmed[f]) record.confirmed[f] = true;
+  applyRecordToState(state, record, data);
+  state.design.nameAsked = true;
+  state.design.reviewKept = mine;
+  const v = v2Of(state.design.route);
+  v.review = { ...(v.review || {}), seen: true, pending: false, done: true };
+}
+
+/** A setting picked on the full setting page answers the route's own setting question too. */
+function settingPicked(ctx) {
+  const { data, state } = ctx;
+  const a = routeAnswers(data, state);
+  if (!archOf(data) || !a || !a.v2 || !a.v2.auto) return;
+  a.v2.world = { settings: [], themes: [], styles: [], sure: {}, ...(a.v2.world || {}), setting: state.design.worldSetting || null, picked: true };
+  if (routeSteps(data, state).includes('setting')) markAsked(a, 'world-setting');
+}
+
+/** Back on the review screen, or new words: only what the creator picked counts as picked again. */
+function reopenReview(state) {
+  const d = state.design;
+  const mine = d.reviewKept;
+  if (!mine) return;
+  d.confirmed = { ...mine.confirmed };
+  state.experienceChosen = mine.experience;
+  state.brandKey = mine.brand;
+  state.previewBrandKey = mine.brand;
+  delete d.reviewKept;
+}
+
+/** What picking on a page settles, so a pick made after the document was made is still the creator's when the review opens again. */
+const PICKED_ON = { setting: ['setting'], theme: ['theme'], tone: ['tone'], lookpick: ['lookPick', 'artStyle', 'artFamily'], artfamily: ['artFamily', 'artStyle', 'lookPick'], artstyle: ['artStyle', 'artFamily', 'lookPick'], colours: ['palette'], refs: ['refs'], keepnever: ['keepNever'], look: ['look'], styleguide: ['styleGuide'], camera: ['camera'], controls: ['controls'], win: ['win'], shape: ['shape'], team: ['team'], logic: ['logicBy'], assets: ['assetsBy'], starter: ['starter'] };
+function keepPick(state) {
+  const mine = state.design && state.design.reviewKept;
+  if (!mine) return;
+  for (const f of PICKED_ON[state.screen] || []) if (state.design.confirmed[f]) mine.confirmed[f] = true;
+  if (state.screen === 'experience') mine.experience = true;
+  if (state.screen === 'brand' || state.screen === 'restriction') mine.brand = state.brandKey;
+}
+
 /** Every record field the game type's guesses fill: the shape, how it plays, the tone and how it looks. */
 const FILLED_FIELDS = [...SHAPE_FIELDS, ...PLAY_FIELDS, 'tone', ...LOOK_FIELDS];
 
@@ -2158,7 +2269,9 @@ function afterLookPage(ctx) {
 function guessProfile(ctx) {
   const { lib, state } = ctx;
   const d = state.design;
-  if (!state.gameTypeKey || !d || !state.experienceChosen) return;
+  /* The guide's review screen shows these as best guesses before the experience page is ever opened. */
+  const early = Boolean(d && d.route && d.route.v2 && d.route.v2.auto);
+  if (!state.gameTypeKey || !d || (!state.experienceChosen && !early)) return;
   const record = { gameTypeKey: state.gameTypeKey, playerCount: d.playerCount, experienceLevel: state.experienceLevel, team: d.team, timeAvailable: d.timeAvailable, logicBy: d.logicBy, assetsBy: d.assetsBy, brandKey: state.brandKey, confirmed: d.confirmed };
   applyProfileDefaults(record, lib);
   d.team = record.team;
@@ -2174,6 +2287,7 @@ function guessProfile(ctx) {
 function setPlay(ctx, field, value) {
   const d = ctx.state.design;
   d[field] = value;
+  d.own = { ...(d.own || {}), [field]: true };
   if (field !== 'camera') return;
   /* One source of truth: the view answer on the plan follows the camera picked here (route/topics.js). */
   writeBackCamera(d.route, value);
@@ -2188,6 +2302,12 @@ function setPlay(ctx, field, value) {
 
 async function goNext(ctx, options = {}) {
   const { data, lib, state } = ctx;
+  keepPick(state);
+  /* A page opened from the review screen goes back to it. */
+  if (state.screen !== 'route' && inReview(data, state)) {
+    navigate(ctx, { screen: 'route', step: routeNextStep(data, state) }, options);
+    return;
+  }
   if (state.gameTypeKey) {
     fillDefaults(ctx);
     guessProfile(ctx);
@@ -2352,6 +2472,14 @@ function renderScreen(ctx) {
   /* A message about something on one page ("write a few words first") goes when that page does. */
   if (state.notice && state.notice.on && state.notice.on !== state.screen) state.notice = null;
   ensureFront(ctx);
+  if (state.screen === 'route' && archOf(data) && routeStepOf(data, state) === 'review') {
+    reopenReview(state);
+    state.routeEdit = false;
+    if (settleReview(ctx)) {
+      const v = v2Of(state.design.route);
+      v.review = { ...(v.review || {}), seen: true, done: false };
+    }
+  }
   const renderer = SCREENS[state.screen] || SCREENS.home;
   /* The business case page is not a stop any more, so the document makes its own rough one from the answers (guesses, marked as such). */
   if (state.screen === 'signoff' && ctx.lib && ctx.lib.business && state.gameTypeKey && !state.design.business) {

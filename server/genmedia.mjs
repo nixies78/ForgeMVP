@@ -18,6 +18,11 @@ import path from 'node:path';
 export const genmediaBase = (env = process.env) => String((env && env.GENMEDIA_BASE_URL) || '').trim().replace(/\/+$/, '');
 /** Fast and cheap: the business case and the chat turns. */
 export const FAST_MODEL = 'gemini-2.5-flash-lite';
+/**
+ * Reading a description (describe-answers.mjs, describe-world.mjs): as quick as FAST_MODEL and right more often. For 100 well-known games
+ * (2026-12-27) it answered 78% as their keys do, where FAST_MODEL answered about 71%.
+ */
+export const READ_MODEL = 'gemini-3.1-flash-lite';
 /** The longer detailed-document write wants a stronger model; the same service, one setting to change. */
 export const WRITE_MODEL = 'gemini-2.5-flash';
 
@@ -40,7 +45,7 @@ export function genmediaConfig(env = process.env, job = 'fast') {
     return { provider: 'openrouter-deepseek', model: env.FORGE_AI_OPENROUTER_MODEL || OPENROUTER_MODEL, ready: ok, why: ok ? '' : 'No OpenRouter key is set for this server (OPENROUTER_API_KEY).' };
   }
   const ready = Boolean(env.GENMEDIA_API_KEY && env.GENMEDIA_API_KEY.trim() && genmediaBase(env));
-  const model = (job === 'write' ? env.FORGE_AI_WRITE_MODEL : env.FORGE_AI_MODEL) || (job === 'write' ? WRITE_MODEL : FAST_MODEL);
+  const model = (job === 'write' ? env.FORGE_AI_WRITE_MODEL : (job === 'read' && env.FORGE_AI_READ_MODEL) || env.FORGE_AI_MODEL) || { write: WRITE_MODEL, read: READ_MODEL }[job] || FAST_MODEL;
   return { provider: 'genmedia', model, ready, why: ready ? '' : 'No GenMedia key or address is set for this server (GENMEDIA_API_KEY and GENMEDIA_BASE_URL).' };
 }
 

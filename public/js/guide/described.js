@@ -71,6 +71,12 @@ export function forgetDescribedLook(design, route = null) {
   const kept = (v.review && v.review.skip) || {};
   const got = v.world || {};
   const c = { ...(design.confirmed || {}) };
+  /* The world the guide guessed (route.v2.auto): whatever was not picked goes. */
+  if (v.auto) {
+    if (!c.setting) Object.assign(design, { worldSetting: null, setting: null, settingText: '' });
+    if (!c.theme) design.themes = '';
+    if (!c.artStyle && !c.lookPick) Object.assign(design, { artStyle: null, artFamily: null });
+  }
   if (kept['world-setting'] && got.setting && design.worldSetting === got.setting) {
     Object.assign(design, { worldSetting: null, setting: null, settingText: '' });
     delete c.setting;

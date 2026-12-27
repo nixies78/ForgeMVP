@@ -32,6 +32,7 @@ export function wordsMatch(games = bench.games) {
 /** The AI matcher (first reading of the description only), 8 at a time. */
 export async function aiMatch(games = bench.games) {
   const D = await import('../server/describe-answers.mjs');
+  const R = await import('../server/describe-read.mjs');
   const G = await import('../server/genmedia.mjs');
   const qdata = D.loadQuestions();
   const cfg = G.genmediaConfig(process.env, 'fast');
@@ -42,8 +43,8 @@ export async function aiMatch(games = bench.games) {
     while (next < games.length) {
       const i = next++;
       try {
-        const reply = await G.callGenMedia({ model: cfg.model, prompt: D.buildAnswersPrompt(text(games[i]), qdata), maxTokens: 1400, temperature: 0.1, timeoutMs: 30000, reasoning: 'off', application: 'ForgeMVP kinds benchmark' });
-        picks[i] = D.acceptAnswers(G.parseJsonReply(reply), qdata, text(games[i])).kind;
+        const reply = await G.callGenMedia({ model: cfg.model, prompt: R.buildReadPrompt(text(games[i]), qdata), maxTokens: 3000, temperature: 0.1, timeoutMs: 30000, reasoning: 'off', application: 'ForgeMVP kinds benchmark' });
+        picks[i] = R.acceptRead(G.parseJsonReply(reply), qdata, text(games[i])).kind;
       } catch { fails += 1; }
     }
   };

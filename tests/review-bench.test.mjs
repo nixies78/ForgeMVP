@@ -33,6 +33,17 @@ test('the sample keeps every group\'s share', () => {
   assert.equal(B.stratified(games, 0, (x) => x.g).length, 60);
 });
 
+test('the benchmark works Doom out the way the page does: nothing to ask, and the AI being off is counted', async () => {
+  const read = async (p) => JSON.parse(await readFile(new URL(`../${p}`, import.meta.url), 'utf8'));
+  const arch = { qdata: await read('public/data/architecture/questions.json'), core: await read('public/data/architecture/core.json'), sheets: await read('public/data/architecture/question-answers.json') };
+  const off = await B.reviewFor('Doom but with updated graphics', { arch, answer: async () => ({ ok: true, reason: 'off' }) });
+  assert.equal(off.kind, 'solo-shooter');
+  assert.equal(off.asked, 0);
+  assert.equal(off.aiFailed, true);
+  const rows = B.scoreTiles(off, { kind: 'solo-shooter', players: 'solo', view: 'first-person' });
+  for (const t of ['kind', 'players', 'view']) assert.equal(rows.find((r) => r.tile === t).ok, true, t);
+});
+
 test('DeepSeek runs only with the benchmark\'s own OpenRouter key; GenMedia runs never carry an OpenRouter key', () => {
   assert.equal(B.modelEnv('deepseek', {}), null);
   const ds = B.modelEnv('deepseek', { FORGE_BENCH_OPENROUTER_KEY: 'test-value', OPENROUTER_API_KEY: 'other' });
@@ -47,8 +58,7 @@ test('DeepSeek runs only with the benchmark\'s own OpenRouter key; GenMedia runs
 test('tiles are scored against the key: kind, players (any listed), questions, setting, theme and style', () => {
   const review = {
     v: { playersId: 'solo', answers: { view: 'first-person', activity: ['shoot', 'explore'] } },
-    extras: [{ key: 'pack', id: 'solo-shooter' }, { key: 'players' }, { key: 'type', answer: 'Fight computer-controlled enemies' }],
-    qTiles: [{ key: 'view' }, { key: 'activity' }],
+    rows: [{ key: 'pack', id: 'solo-shooter', icon: 'pack' }, { key: 'players', icon: 'band' }, { key: 'type', answer: 'Fight computer-controlled enemies', icon: 'gametype' }, { key: 'view', icon: 'v2' }, { key: 'activity', icon: 'v2' }],
     wTiles: [{ key: 'world-setting' }, { key: 'world-theme' }, { key: 'world-style' }],
     world: { setting: 'hellscape', themes: ['demons-and-occult'], styles: ['grounded'] }
   };

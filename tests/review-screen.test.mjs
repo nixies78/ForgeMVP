@@ -1,7 +1,7 @@
 /**
- * The review screen after Describe (2026-12-21, Edward): the answers the creator's words back are shown as ticked tiles; once
- * the creator continues, those questions are not asked, the must-asks stay on their own pages, and every other question is asked
- * a few to a page with the suggestion highlighted.
+ * What the guide works out from a description, what it still asks, and the review screen (2026-12-27, Edward: "only pick out the ones that
+ * we don't know the answers to in order for them to go through manually and select"). The rule is in route/decide.js, the facts that
+ * follow from one another in route/facts.js, the screen's rows in route/review.js.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,112 +9,141 @@ import { readFile } from 'node:fs/promises';
 
 const readJson = async (p) => JSON.parse(await readFile(new URL(`../${p}`, import.meta.url), 'utf8'));
 const V = await import('../public/js/route/v2-route.js');
-const { RouteEngine } = await import('../public/js/route/apply.js');
+const { RouteEngine, connectRoute } = await import('../public/js/route/apply.js');
+const { parseData } = await import('../public/js/guide/data.js');
+const { IMPACT, ASK_FROM, MOST_ASKED } = await import('../public/js/route/decide.js');
+const { contradictionsIn } = await import('../public/js/route/facts.js');
+const { answerRows, reviewAnswers, isGuess } = await import('../public/js/route/review.js');
 const arch = { qdata: await readJson('public/data/architecture/questions.json'), core: await readJson('public/data/architecture/core.json'), sheets: await readJson('public/data/architecture/question-answers.json') };
+const dataset = parseData(await readJson('public/data/uefn_device_logic.json'));
+dataset.arch = arch;
+connectRoute(dataset);
 
-function route(words) {
+/** These words worked out, with the AI's reading (none: the AI is off). */
+function settled(text, read = null) {
   const a = RouteEngine.newState();
-  a.band = 'small';
-  a.desc = words;
+  a.desc = text;
   V.v2Of(a);
-  V.applyGuesses(arch, a, { answers: { view: 'top-down', camera: 'follow', session: 'match', win: 'timer', money: ['none'] }, sure: ['view', 'camera'], pack: 'management' });
-  V.applySuggestions(arch, a, words);
+  V.settleDescribed(arch, a, { text, read });
   return a;
 }
+const asks = (a) => V.askList(arch, a, { depth: 'full' }).filter((k) => k !== 'world-setting'); // where it is set is the other AI call's
+const reading = (over = {}) => ({ ok: true, answers: {}, conf: {}, alt: {}, why: {}, facts: {}, games: [], kind: null, pack: null, kindConf: 'likely', otherKinds: [], ...over });
+/** The creator's own pick on a page or a tile, as the guide saves it. */
+function picks(a, key, set) {
+  set(a);
+  V.unguess(a, key);
+  if (key === 'players') a.bandGuess = false;
+  V.markAsked(a, key);
+  RouteEngine.normalize(a);
+  V.refill(arch, a, key);
+}
 
-test('only answers the words back become tiles, and never a must-ask', () => {
-  const a = route('A tiny pizza shop, top-down, with a follow camera. Games last 20 minutes.');
-  const tiles = V.reviewTiles(arch, a, { depth: 'full' }).map((q) => q.key);
-  assert.ok(tiles.includes('view') && tiles.includes('camera'), 'sure answers are tiles');
-  assert.ok(!tiles.includes('win'), 'how it ends is asked while nothing the creator said settles it');
-  assert.ok(!tiles.includes('session'), 'a guess nothing quoted is not a tile');
-  assert.ok(V.hasReview(arch, a, { depth: 'full' }));
-  assert.ok(V.guideSteps(arch, a, { depth: 'full' }).includes('review'), 'the review is a step after Describe');
+test('Doom, as Edward typed it: no question at all, and nothing in it is wrong', () => {
+  for (const text of ['Doom but with updated graphics', 'doom but with updated grpahics']) {
+    const a = settled(text);
+    assert.deepEqual(asks(a), [], text);
+    const eff = V.v2Resolve(arch, a).effective;
+    assert.equal(V.kindOf(a).id, 'solo-shooter');
+    assert.equal(a.band, 'solo');
+    assert.equal(a.type, 'f_pve');
+    assert.deepEqual([].concat(eff.activity), ['shoot'], 'no stealth in Doom');
+    assert.notEqual([].concat(eff.world)[0], 'save', 'its world does not last as long as the save file');
+    assert.deepEqual(contradictionsIn(eff, { solo: true }), []);
+    assert.equal(a.v2.facts.violence, 'graphic');
+  }
 });
 
-test('no description or nothing sure: no review step', () => {
-  const a = RouteEngine.newState();
-  V.v2Of(a);
-  assert.ok(!V.guideSteps(arch, a, { depth: 'full' }).includes('review'));
-  const b = route('x');
-  b.v2.sure = {};
-  b.v2.review = undefined;
-  assert.ok(!V.guideSteps(arch, b, { depth: 'full' }).includes('review'));
+test('where the fights are laid out is one fact: arenas in the levels, whichever page shows it', () => {
+  const a = settled('Doom but with updated graphics');
+  assert.equal(a.v2.answers['solo-shooter.fights'], 'arenas');
+  assert.equal(a.q.arrange, 'f_coopshoot', 'the setup rule follows it');
+  assert.ok(!answerRows(arch, a).some((r) => r.key === 'rule.arrange'), 'and it is listed once');
 });
 
-test('after Continue the ticked questions are skipped, the must-asks stay single and the rest come several to a page', () => {
-  const a = route('A tiny pizza shop, top-down, with a follow camera.');
-  const opts = { depth: 'full' };
-  const before = V.guidePlan(arch, a, opts).steps.filter((s) => s.startsWith('q.')).length;
-  const tiles = V.reviewTiles(arch, a, opts).map((q) => q.key);
-  a.v2.review = { done: true, off: {}, skip: Object.fromEntries(tiles.map((k) => [k, true])) };
-  const plan = V.guidePlan(arch, a, opts);
-  for (const k of tiles) assert.ok(!plan.steps.includes(V.stepFor(k)) && ![...plan.batches.values()].some((ks) => ks.includes(k)), `${k} is not asked`);
-  assert.ok(plan.steps.includes(V.stepFor('win')), 'a question that gets its own page keeps it');
-  assert.ok(plan.batches.size > 0, 'unsure questions are grouped');
-  for (const keys of plan.batches.values()) assert.ok(keys.length >= 2 && keys.length <= V.BATCH_SIZE);
-  const after = plan.steps.length;
-  assert.ok(after < before + 5, 'fewer pages than one per question');
-  const asked = new Set([...plan.steps.filter((s) => V.keyOf(s)).map(V.keyOf), ...[...plan.batches.values()].flat()]);
-  const everyAsked = V.askedQuestions(arch, a, opts).filter((q) => (q.stage === 'core' || q.stage === 'shape') && !tiles.includes(q.key)).map((q) => q.key);
-  for (const k of everyAsked) assert.ok(asked.has(k), `${k} is still asked`);
+test('being a guess is no reason to ask: only a big choice with no answer, or two as likely, is asked', () => {
+  const read = reading({ kind: 'platformer', pack: 'platformer', answers: { players: 'solo', view: 'side', win: 'finish', save: 'checkpoint' }, conf: { players: 'likely', view: 'likely', win: 'likely', save: 'unsure' }, alt: { save: 'anytime' } });
+  const text = 'A side-scrolling platform game about a lost robot climbing a frozen lighthouse to relight it';
+  assert.deepEqual(asks(settled(text, read)), [], 'likely answers and a small doubt (saving) are not asked');
+  const torn = settled(text, reading({ ...read, conf: { ...read.conf, view: 'unsure' }, alt: { view: 'third-person' } }));
+  assert.deepEqual(asks(torn), ['view'], 'two views as likely, and it changes the design: asked');
+  for (const k of ['difficulty', 'business', 'session', 'save', 'age']) assert.ok((IMPACT[k] || 0) < ASK_FROM, `${k} is never asked`);
 });
 
-test('an unticked tile is asked again', () => {
-  const a = route('A tiny pizza shop, top-down, with a follow camera.');
-  a.v2.review = { done: true, off: { view: true }, skip: { camera: true } };
-  const plan = V.guidePlan(arch, a, { depth: 'full' });
-  const asked = new Set([...plan.steps.filter((s) => V.keyOf(s)).map(V.keyOf), ...[...plan.batches.values()].flat()]);
-  assert.ok(asked.has('view') && !asked.has('camera'));
+test('a vague line asks a handful at most, the kind of game first, and each answer makes the list shorter', () => {
+  for (const text of ['a shooting game', 'something fun to play with my friends', 'a scary game', '']) {
+    const a = settled(text);
+    const first = V.askList(arch, a, { depth: 'full' });
+    assert.ok(first.length >= 1 && first.length <= MOST_ASKED.open, `"${text}": ${first}`);
+    assert.equal(first[0], 'pack', text);
+  }
+  const a = settled('a shooting game');
+  picks(a, 'pack', (r) => V.chooseKind(r, 'solo-shooter'));
+  assert.deepEqual(asks(a), ['pack'], 'a single-player shooter does not need asking how many play');
+  assert.equal(a.band, 'solo');
 });
 
-test('the description wait is on the Describe page and the review screen draws without errors', async () => {
+test('two games that do not fit together, and hardly a word on how: the kind is asked; with more words it is not', () => {
+  const read = reading({ kind: 'life-sim', pack: 'life-sim', games: ['Doom', 'Stardew Valley'] });
+  assert.deepEqual(asks(settled('a game like Doom and Stardew Valley', read)).slice(0, 1), ['pack']);
+  const cards = settled('like Hades but the fights are played with cards like Slay the Spire', reading({ kind: 'action-roguelike', pack: 'action-rpg', games: ['Hades', 'Slay the Spire'], answers: { players: 'solo' }, conf: { players: 'game' }, kindConf: 'game' }));
+  assert.ok(!asks(cards).includes('pack'));
+});
+
+test('an answer the creator gave is never replaced, not by a later reading and not by another answer', () => {
+  const a = settled('Doom but with updated graphics');
+  picks(a, 'view', (r) => { r.v2.answers.view = 'third-person'; });
+  V.settleDescribed(arch, a, { read: reading({ kind: 'solo-shooter', pack: 'solo-shooter', games: ['Doom'], answers: { view: 'first-person' }, conf: { view: 'game' }, kindConf: 'game' }) });
+  assert.equal(a.v2.answers.view, 'third-person');
+  assert.equal(V.sourceOf(a, 'view'), 'you');
+  picks(a, 'players', (r) => { r.band = 'small'; });
+  assert.equal(a.v2.answers.view, 'third-person');
+  assert.equal(a.band, 'small');
+});
+
+test('changing one answer moves what hangs on it: Doom for a lobby is a co-op shooter, marked as a guess', () => {
+  const a = settled('Doom but with updated graphics');
+  picks(a, 'players', (r) => { r.band = 'lobby'; });
+  assert.equal(V.kindOf(a).id, 'coop-shooter');
+  assert.equal(V.sourceOf(a, 'pack'), 'fits');
+  assert.equal([].concat(V.v2Resolve(arch, a).effective.view)[0], 'first-person', 'what Doom says still stands');
+  assert.deepEqual(contradictionsIn(V.v2Resolve(arch, a).effective, { solo: false }), []);
+  assert.deepEqual(asks(a), ['players'], 'and nothing new is asked');
+});
+
+test('answers that cannot both be true are put right', () => {
+  const read = reading({ kind: 'match3', pack: 'board-puzzle', answers: { players: 'solo', sides: 'teams', voting: 'yes', turnOrder: 'alternate' }, conf: { players: 'said', sides: 'likely', voting: 'likely', turnOrder: 'likely' } });
+  const a = settled('A single player match three puzzle game with cats and a garden to restore between levels', read);
+  assert.deepEqual(contradictionsIn(V.v2Resolve(arch, a).effective, { solo: true }), []);
+});
+
+test('the review shows every answer once, says where each came from, and marks the guesses', () => {
+  const a = settled('A cosy farming game where you fix up an old island, for two to four friends');
+  const { main, groups } = reviewAnswers(arch, a);
+  const rows = groups.flatMap((g) => g.rows);
+  assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, 'one fact, one row');
+  for (const m of main) assert.ok(rows.includes(m), `${m.key} is under See all answers too`);
+  for (const r of rows) assert.ok(r.answer && r.source, `${r.key} has an answer and a source`);
+  assert.ok(!isGuess(rows.find((r) => r.key === 'players')), 'their own words are not a guess');
+  assert.ok(rows.filter(isGuess).length > 10, 'what was filled in says so');
+  picks(a, 'view', (r) => { r.v2.answers.view = 'isometric'; });
+  assert.ok(!isGuess(answerRows(arch, a).find((r) => r.key === 'view')), 'an answer they picked is not a guess');
+});
+
+test('every answer on the review can be opened and changed', () => {
+  for (const text of ['Doom but with updated graphics', 'a game like Fall Guys', 'a farming game']) {
+    const a = settled(text);
+    a.v2.review = { done: false, seen: true, pending: false };
+    for (const r of answerRows(arch, a)) assert.ok(V.canShow(arch, a, r.step, { depth: 'full' }), `${text}: ${r.key}`);
+  }
+});
+
+test('the guide waits for the reading on its own screen and leaves the review by one button', async () => {
   const app = await readFile(new URL('../public/js/guide/app.js', import.meta.url), 'utf8');
-  assert.match(app, /await Promise\.race\(\[Promise\.all\(waits\)/, 'Next waits for the answers call before moving on');
+  assert.match(app, /await Promise\.race\(\[Promise\.all\(waits\)/, 'it never waits for ever');
   const route = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
-  assert.match(route, /status\.replaceChildren\(waitingChip\(\)\)/, 'the spinner is on the Describe page');
-  assert.match(route, /Looks right, continue/);
-});
-
-test('a named game settles how it ends too: it becomes a tile, not a page', () => {
-  const a = route('Doom clone');
-  V.applyGuesses(arch, a, { answers: { win: 'finish', failure: 'checkpoint' }, sure: ['win', 'failure'] });
-  const tiles = V.reviewTiles(arch, a, { depth: 'full' }).map((q) => q.key);
-  assert.ok(tiles.includes('win') && tiles.includes('failure'));
-});
-
-test('"Doom clone" names the game, and a solo game is never settled on a team shooter', () => {
-  const known = V.knownGame(arch, 'Doom clone with updated graphics');
-  assert.equal(known && known.id, 'doom-eternal');
-  assert.equal(known.pack, 'solo-shooter');
-  const a = RouteEngine.newState();
-  a.band = 'solo';
-  a.desc = 'Doom clone with updated graphics';
-  V.v2Of(a);
-  V.applyGuesses(arch, a, { pack: 'team-shooter' });
-  V.settlePack(arch, a);
-  assert.notEqual(a.v2.pack, 'team-shooter', 'a guess nothing backs follows the answers');
-  V.applyGuesses(arch, a, { ...known, why: {}, sure: Object.keys(known.answers), keepSure: true, packSure: true });
-  assert.equal(a.v2.pack, 'solo-shooter');
-  V.autoSetup(a);
-  assert.ok(a.type, 'a named game gets its closest setup, so the setup needs no page');
-  assert.ok(V.reviewExtras(arch, a).some((x) => x.key === 'pack') && V.reviewExtras(arch, a).some((x) => x.key === 'type'));
-  a.v2.review = { done: true, off: {}, skip: { pack: true, type: true, players: true } };
-  const steps = V.guideSteps(arch, a, { depth: 'full' });
-  assert.ok(!steps.includes('pack') && !steps.includes('type') && !steps.includes('players'));
-});
-
-test('the server counts what the AI knows of a named game as sure, only when the game is named in the description', async () => {
-  const { acceptAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
-  const qd = loadQuestions();
-  const reply = { view: 'first-person', activity: ['shoot'], pack: 'solo-shooter', game: { name: 'Doom', quote: 'Doom clone' }, fromGame: ['view', 'activity'] };
-  const yes = acceptAnswers(reply, qd, 'A Doom clone with updated graphics');
-  assert.deepEqual(yes.sure.sort(), ['activity', 'view']);
-  assert.equal(yes.packSure, true);
-  assert.match(yes.why.view, /Doom/);
-  const no = acceptAnswers(reply, qd, 'A cooking game');
-  assert.deepEqual(no.sure, []);
-  assert.equal(no.packSure, false);
+  assert.match(route, /Make my design document/);
+  assert.doesNotMatch(route, /Looks right, continue/);
 });
 
 test('"nothing" is dropped from a list that has something else, and a named game becomes the first game to compare with', async () => {
@@ -143,8 +172,8 @@ test('Doom as Edward typed it is the Doom sheet, the AI\'s "Doom" finds it too, 
   V.v2Of(b);
   V.applyGuesses(arch, b, { ...known, sure: Object.keys(known.answers), keepSure: true, packSure: true });
   assert.equal(b.v2.pack, 'solo-shooter');
-  assert.ok(b.v2.sure.players && b.v2.playersId === 'solo', 'the player count is a tile, not a question');
-  assert.ok(V.reviewTiles(arch, b, { depth: 'full' }).length >= 8, 'a named game fills the review screen');
+  assert.ok(b.v2.sure.players && b.v2.playersId === 'solo', 'the player count is known, not a question');
+  assert.ok(answerRows(arch, b).filter((r) => !isGuess(r)).length >= 8, 'a named game fills the review screen');
 });
 
 test('every review tile has a picture: setups, kinds of game and every core answer', async () => {
@@ -161,8 +190,8 @@ test('every review tile has a picture: setups, kinds of game and every core answ
   V.v2Of(a);
   V.applyGuesses(arch, a, { answers: { players: ['solo'] }, pack: 'action-rpg', sure: ['players'], packSure: true });
   V.autoSetup(a);
-  const type = V.reviewExtras(arch, a).find((x) => x.key === 'type');
-  assert.ok(type && type.iconKind === 'gametype' && type.id, 'the Fortnite setup tile has its game type picture');
+  const type = answerRows(arch, a).find((x) => x.key === 'type');
+  assert.ok(type && type.icon === 'gametype' && type.id, 'the Fortnite setup tile has its game type picture');
 });
 
 test('Doom gets the solo fight-computer-enemies setup, not the quest RPG one', () => {
@@ -220,19 +249,6 @@ test('"Update from my description" starts from the new words: a Doom run then "s
   assert.equal(V.kindOf(a).id, 'deckbuilder');
 });
 
-test('the kind of game is a normal tile on the review screen (no panel, no "Change the kind")', async () => {
-  const src = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
-  assert.ok(!/kindPanel|Change the kind/.test(src));
-  const a = RouteEngine.newState();
-  a.desc = 'slay the spire';
-  V.v2Of(a);
-  const sts = V.knownGame(arch, a.desc);
-  V.applyGuesses(arch, a, { ...sts, sure: Object.keys(sts.answers), packSure: true });
-  const pack = V.reviewExtras(arch, a).find((x) => x.key === 'pack');
-  assert.equal(pack.label, 'Kind of game');
-  assert.equal(pack.id, 'deckbuilder');
-});
-
 test('a kind the AI read from the words is never swapped behind the creator\'s back (PUBG Mobile stayed a battle royale)', () => {
   const a = RouteEngine.newState();
   a.desc = 'PUBG Mobile style battle royale with 100 players';
@@ -242,5 +258,4 @@ test('a kind the AI read from the words is never swapped behind the creator\'s b
   RouteEngine.normalize(a);
   V.settlePack(arch, a);
   assert.equal(V.kindOf(a).id, 'battle-royale');
-  assert.ok(!V.reviewExtras(arch, a).some((x) => x.key === 'pack'), 'not sure: no tile, so the kind page asks, with it ready');
 });

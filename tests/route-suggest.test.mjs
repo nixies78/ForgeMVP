@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ARCHETYPES, SUGGESTED_QUESTION_IDS, NOT_ASKED, archetypeOf, suggestFor, suggestAll } from '../public/js/route/suggest.js';
 import { applySuggestions, applyGuesses, unguess, whyOf } from '../public/js/route/v2-route.js';
-import { acceptAnswers } from '../server/describe-answers.mjs';
+import { acceptRead } from '../server/describe-read.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const qdata = JSON.parse(await readFile(path.join(root, 'public/data/architecture/questions.json'), 'utf8'));
@@ -121,21 +121,22 @@ test('new words replace the old suggestions, and an AI guess is not overwritten 
   assert.equal(whyOf(b, 'health'), 'one touch kills');
 });
 
-test('an AI answer counts as sure only when the words it quotes are really in the description', () => {
+test('an AI answer counts as said only when the words it quotes are really in the description', () => {
   const text = 'A Zelda-like with hearts and quests.';
-  const out = acceptAnswers({ health: 'health', tasks: 'yes', hazards: 'yes', quote: { health: 'Hearts', tasks: 'a fishing minigame', zzz: 'x' } }, qdata, text);
+  const out = acceptRead({ kind: 'zelda-like', answers: { health: 'health', tasks: 'yes', hazards: 'yes' }, said: { health: 'Hearts', tasks: 'a fishing minigame', zzz: 'x' } }, qdata, text);
   assert.deepEqual(out.answers.health, 'health');
-  assert.deepEqual(out.sure, ['health'], 'the quote that is in the text counts; the invented one does not; no quote, not sure');
+  assert.deepEqual(Object.keys(out.conf).filter((k) => out.conf[k] === 'said'), ['health'], 'the quote that is in the text counts; the invented one does not; no quote, not said');
   assert.match(out.why.health, /Hearts/);
-  assert.equal(out.why.tasks, undefined);
-  assert.deepEqual(acceptAnswers('nonsense', qdata), { answers: {}, pack: null, kind: null, why: {}, sure: [], game: null, packSure: false });
+  assert.doesNotMatch(String(out.why.tasks), /fishing/);
+  assert.deepEqual(acceptRead('nonsense', qdata).answers, {});
+  assert.equal(acceptRead('nonsense', qdata).kind, null);
 });
 
-test('the guide shows one Suggested marker and the reason, with no separate "use the suggested answer" link', async () => {
+test('the guide marks a guess in two words, with no separate "use the suggested answer" link', async () => {
   const route = await readFile(path.join(root, 'public/js/guide/screens/route.js'), 'utf8');
-  assert.ok(route.includes("tags: guessed ? (cur.includes(o.id) ? ['Suggested'] : [])"), 'the badge on a suggested card is just Suggested');
+  assert.match(route, /class: 'g-ask-guess' \}, 'Our guess'/, 'a guess is marked Our guess, in as many words');
   assert.doesNotMatch(route, /tags:[^\n]*From your description/, 'no long badge that overflows the card');
   assert.doesNotMatch(route, /Use the (suggested|usual) answer/, 'the redundant links are gone: the suggestion is already selected and Next takes it');
   const app = await readFile(path.join(root, 'public/js/guide/app.js'), 'utf8');
-  assert.match(app, /applySuggestions\(arch, live, words\)/);
+  assert.match(app, /settleDescribed\(/);
 });

@@ -14,10 +14,11 @@ import { fileURLToPath } from 'node:url';
 
 import { parseData } from '../public/js/guide/data.js';
 import { loadLibrary } from '../public/js/gdd-library.js';
-import { createState, recordFromState, routeSteps, routeStepOf, routeStepDone } from '../public/js/guide/state.js';
+import { createState, recordFromState, routeAnswers, routeSteps, routeNextStep } from '../public/js/guide/state.js';
 import { applyRouteToState, looksLikeRoute, routeSummary, RouteEngine as E, RouteData as D, connectRoute } from '../public/js/route/apply.js';
 import { recordToQuery, recordFromQuery } from '../public/js/design-record.js';
 import * as V from '../public/js/route/v2-route.js';
+import { MOST_ASKED } from '../public/js/route/decide.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = async (rel) => JSON.parse(await readFile(path.join(root, rel), 'utf8'));
@@ -27,32 +28,36 @@ dataset.arch = arch;
 const lib = await loadLibrary((file) => readJson(`public/data/library/${file}`));
 connectRoute(dataset);
 
-/** Walk the route the way a creator would, taking the usual answer (or the first) at every step. Returns the steps walked. */
-function walk(state, { band = 'lobby', pack = null } = {}) {
-  const walked = [];
-  for (let guard = 0; guard < 100; guard++) {
-    const step = routeStepOf(dataset, state);
-    if (routeStepDone(dataset, state, step)) break;
-    const a = state.design.route;
+/** Go through the route the way a creator would: `text` (or nothing), then each question still asked, then the review. Returns the steps. */
+function walk(state, { arch = dataset.arch, text = '', band = 'lobby', pack = null } = {}) {
+  let a = routeAnswers(dataset, state);
+  a.desc = text;
+  a.descDone = true;
+  V.settleDescribed(arch, a, { text });
+  a.v2.review = { done: false, seen: false, pending: false };
+  const walked = ['describe'];
+  for (let guard = 0; guard < 30; guard++) {
+    const step = routeNextStep(dataset, state);
+    a = routeAnswers(dataset, state);
+    if (step === 'review') break;
+    assert.ok(!walked.includes(step), `${step} is not asked twice`);
     walked.push(step);
-    const key = V.keyOf(step);
-    if (step === 'describe') a.descDone = true;
-    else if (step === 'players') a.band = band;
-    else if (step === 'age') a.age = 'pegi12';
-    else if (key) {
+    const key = V.keyOfStep(step);
+    if (key === 'pack') V.choosePack(a, pack || (V.packChoices(arch, a).top[0] || { id: 'none' }).id);
+    else if (key === 'players') { a.band = band; a.bandGuess = false; }
+    else if (key === 'world-setting') a.v2.world = { setting: 'modern-city', picked: true };
+    else if (V.keyOf(step)) {
       const q = V.v2Question(arch, a, key);
       const pick = q.default || q.answers[0].id;
       a.v2.answers[key] = q.multi ? [pick] : pick;
-    } else if (step === 'pack') V.choosePack(a, pack || (V.packChoices(arch, a).top[0] || { id: 'none' }).id);
-    else if (step === 'type') V.chooseSetup(a, V.setupChoices(a).list[0].t.id);
-    else if (step === 'who') a.mode = a.mode || E.allowedModes(a)[0];
-    else if (step === 'phases') a.phases = D.PHASES[0][0];
-    else if (step === 'rules') {
-      for (const q of E.questions(a)) if (q.auto === undefined && !q.optional && !q.text && a.q[q.id] === undefined) a.q[q.id] = q.multi ? [q.options[0].value] : q.options[0].value;
     } else assert.fail(`no way to answer step ${step}`);
+    V.unguess(a, key);
+    V.markAsked(a, key);
     E.normalize(a);
-    V.settleRoute(arch, a);
+    V.refill(arch, a, key);
   }
+  a.v2.review.done = true;
+  walked.push('review');
   return walked;
 }
 
@@ -75,30 +80,30 @@ test('every question has a depth tier, and every kind of game leads to real Fort
   assert.deepEqual(Object.keys(V.PACK_SETUPS).sort(), arch.qdata.packs.map((p) => p.id).sort(), 'no setups for a pack that does not exist');
 });
 
-test('the project scope decides how deep the questions go: a jam asks the fewest, a production the most', () => {
-  const counts = {};
+test('however deep the project, only a handful of questions is asked, and the route reaches a game type', () => {
   for (const [purpose, depth] of [['jam', 'sketch'], ['fun', 'standard'], ['release', 'full'], ['production', 'production']]) {
     const state = fresh(purpose, depth);
     const walked = walk(state);
-    counts[depth] = walked.length;
     assert.equal(walked[0], 'describe', 'the description comes first, after the scope page');
-    assert.ok(walked.includes('pack') && walked.includes('type'), `${depth}: the kind of game and the setup are always asked`);
+    assert.equal(walked.at(-1), 'review', 'the review screen comes last');
+    assert.ok(walked.includes('pack'), `${depth}: with nothing written the kind of game is asked`);
+    assert.ok(walked.length - 2 <= MOST_ASKED.open, `${depth}: ${walked.join()}`);
     assert.ok(!walked.some((s) => ['q.players', 'q.platform', 'q.controls', 'q.orientation', 'q.playSpace'].includes(s)), 'nothing a Fortnite island has no choice about');
     const r = applyRouteToState(state, dataset, null);
     assert.equal(r.ok, true, `${depth}: the route reaches a game type`);
     assert.ok(dataset.gameTypes[state.gameTypeKey]);
   }
-  assert.ok(counts.sketch <= 14, `a game jam answers a handful of questions (${counts.sketch})`);
-  assert.ok(counts.sketch < counts.standard && counts.standard < counts.full && counts.full <= counts.production, JSON.stringify(counts));
 });
 
-test('a light purpose is not asked the age rating or the business model', () => {
-  const state = fresh('fun', 'full');
-  const walked = walk(state);
-  assert.ok(!walked.includes('age') && !walked.includes('q.business'));
-  const release = fresh('release', 'full');
-  const walked2 = walk(release);
-  assert.ok(walked2.includes('age') && walked2.includes('q.business'));
+test('the age rating and the business model are never asked: they are answered, and can be changed from the review', () => {
+  for (const [purpose, depth] of [['fun', 'full'], ['release', 'full']]) {
+    const state = fresh(purpose, depth);
+    const walked = walk(state);
+    assert.ok(!walked.includes('age') && !walked.includes('q.business'));
+    const a = routeAnswers(dataset, state);
+    assert.ok(a.age, 'the age rating has an answer');
+    assert.ok(V.canShow(arch, a, 'age', { depth }) && V.canShow(arch, a, 'q.business', { depth }));
+  }
 });
 
 test('every kind of game reaches a game type, for one player and for a lobby', () => {
@@ -182,9 +187,9 @@ test('a description that names a known game picks its answers, ticked as guesses
   assert.equal(a.v2.answers.session, 'minutes', "an answer the creator gave is never replaced");
   assert.ok(!taken.includes('session'));
   assert.equal(a.v2.pack, known.pack);
-  /* walking on, the guessed pages are already answered */
-  const walked = walk(state);
-  assert.ok(!walked.includes('q.failure') && !walked.includes('pack'), 'the guessed answers count as answered');
+  /* walking on, nothing the game answers is asked */
+  const walked = walk(fresh('fun', 'standard'), { arch: withSheets, text: 'like Slay the Spire, but with pirates' });
+  assert.deepEqual(walked, ['describe', 'setting', 'review'], 'only the place, which a second AI call answers on the page');
   V.unguess(a, 'failure');
   assert.ok(!V.isGuessed(a, 'failure'));
 });

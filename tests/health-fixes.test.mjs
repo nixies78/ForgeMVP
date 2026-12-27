@@ -90,17 +90,23 @@ test('the AI service: one bad answer while waiting is asked again, and a service
   await assert.rejects(callGenMedia({ model: 'm', prompt: 'p', env, fetchImpl: hangs, pollMs: 1, timeoutMs: 1000 }));
 });
 
-test('when the reading comes back unusable, what is known of the named game is still used', async () => {
+test('when the reading comes back unusable it is asked for once more, then the page carries on without it', async () => {
   const env = { FORGE_AI_PROVIDER: 'openrouter-deepseek', OPENROUTER_API_KEY: 'not-real' };
-  const fetchImpl = async (url, init) => {
-    const facts = JSON.parse(init.body).messages[0].content.startsWith('You know the video game');
-    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: facts ? '{"view":"top-down"}' : 'Sorry, I cannot.' } }] }) };
-  };
+  let calls = 0;
+  const say = (content) => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content } }] }) });
   const log = console.error; console.error = () => {};
   try {
-    const got = await createDescribeAnswers({ env, fetchImpl, qdata: arch.qdata })({ text: 'like Hades but with cats', game: 'Hades' });
-    assert.equal(got.answers.view, 'top-down');
-    assert.equal(got.game, 'Hades');
+    const second = await createDescribeAnswers({ env, fetchImpl: async () => say((calls += 1) === 1 ? 'Sorry, I cannot.' : '{"kind":"action-roguelike","games":["Hades"],"answers":{"view":"isometric"}}'), qdata: arch.qdata })({ text: 'like Hades but with cats' });
+    assert.equal(calls, 2);
+    assert.equal(second.game, 'Hades');
+    assert.equal(second.answers.view, 'isometric');
+    const never = await createDescribeAnswers({ env, fetchImpl: async () => say('Sorry, I cannot.'), qdata: arch.qdata })({ text: 'like Hades but with cats' });
+    assert.equal(never.ok, true);
+    assert.equal(never.reason, 'failed');
+    /* The hand-written sheet still knows the game. */
+    const a = RouteEngine.newState(); a.desc = 'like Hades but with cats'; V.v2Of(a);
+    V.settleDescribed(arch, a, { read: never });
+    assert.equal(V.kindOf(a).id, 'action-roguelike');
   } finally { console.error = log; }
 });
 
@@ -132,21 +138,18 @@ test('"four friends" is two to four players; a squad of four in a big match is n
   const read = (desc) => { const a = RouteEngine.newState(); a.desc = desc; V.v2Of(a); V.applySuggestions(arch, a, desc); return a; };
   const a = read('A co-op game for four friends running a haunted hotel');
   assert.equal(a.band, 'small');
-  assert.equal(V.reviewExtras(arch, a).find((x) => x.key === 'players').answer, 'Two to four');
   assert.notEqual(read('100 players in squads of four friends').band, 'small');
 });
 
-test('a page of several questions is not finished before any is answered, whatever the depth', () => {
+test('a question is not finished before it is answered', () => {
   const a = RouteEngine.newState();
   Object.assign(a, { desc: 'x', band: 'small', age: '12' });
   V.v2Of(a);
-  a.v2.pack = 'management';
-  a.v2.review = { done: true, off: {}, skip: {} };
-  for (const depth of ['sketch', 'standard', 'full', 'production']) {
-    const plan = V.guidePlan(arch, a, { depth });
-    assert.ok(plan.batches.size);
-    for (const step of plan.batches.keys()) assert.equal(V.stepDone(arch, a, step, { depth }), false, `${depth} ${step}`);
-  }
+  for (const key of ['view', 'activity', 'win']) assert.equal(V.stepDone(arch, a, V.stepFor(key)), false, key);
+  a.v2.answers.activity = [];
+  assert.equal(V.stepDone(arch, a, V.stepFor('activity')), false, 'an empty list is no answer');
+  a.v2.answers.view = 'side';
+  assert.equal(V.stepDone(arch, a, V.stepFor('view')), true);
 });
 
 test('a game for one player is not asked how players play together', () => {

@@ -12,7 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FAMILIES, KINDS, KIND_BY_ID, PACK_DEFAULT_KIND, defaultKindOf, kindOfGame } from '../public/js/route/kinds.js';
 import { archetypeOf, suggestAll } from '../public/js/route/suggest.js';
-import { chooseKind, choosePack, kindOf, kindChoices, applyGuesses, reviewExtras, v2Sections, architectureOf, knownGame } from '../public/js/route/v2-route.js';
+import { answerRows } from '../public/js/route/review.js';
+import { chooseKind, choosePack, kindOf, kindChoices, applyGuesses, v2Sections, architectureOf, knownGame } from '../public/js/route/v2-route.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const qdata = JSON.parse(fs.readFileSync(path.join(root, 'public/data/architecture/questions.json'), 'utf8'));
@@ -107,7 +108,7 @@ test('the AI\'s kind is taken with its pack, shows on the review screen and in t
   applyGuesses(arch, a, { kind: 'soulslike', packSure: true, why: { pack: 'You named Elden Ring' } });
   assert.equal(a.v2.pack, 'action-rpg');
   assert.equal(a.v2.kind, 'soulslike');
-  const tile = reviewExtras(arch, a).find((x) => x.key === 'pack');
+  const tile = answerRows(arch, a).find((x) => x.key === 'pack');
   assert.equal(tile.answer, 'Soulslike');
   assert.equal(tile.id, 'soulslike');
   assert.match(v2Sections(arch, a).find((s) => s.id === 'v2-pack').lines[0], /^Soulslike: /);

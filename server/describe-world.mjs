@@ -9,7 +9,7 @@
  * only from a named game; so the style is never sure without one.
  *
  * POST /api/describe-world  { text }  ->  { ok: true, setting, settings: [up to 3], themes: [1-2], styles: [up to 3], game,
- *                                         sure: { setting, themes, style } }
+ *                                         sure: { setting, themes, style }, conf: { setting, themes, style: sure|likely|guess } }
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,7 +64,7 @@ const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((x) => typeof x
 
 /** Keep only real ids, in order, without repeats. */
 export function acceptWorld(reply, lists, text = '') {
-  const out = { setting: null, settings: [], themes: [], styles: [], game: null, sure: { setting: false, themes: false, style: false } };
+  const out = { setting: null, settings: [], themes: [], styles: [], game: null, sure: { setting: false, themes: false, style: false }, conf: {} };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const { world, styles } = lists;
   out.settings = [...new Set(list(reply.setting).concat(list(reply.settings)).filter((id) => world.settings[id]))].slice(0, 3);
@@ -77,6 +77,8 @@ export function acceptWorld(reply, lists, text = '') {
   const first = plain(name).trim().split(' ').sort((a, b) => b.length - a.length)[0] || '';
   if (name && first.length >= 3 && plain(text).includes(` ${first}`)) out.game = name;
   const conf = reply.conf && typeof reply.conf === 'object' ? reply.conf : {};
+  /* How sure the AI said it was, for the review screen and for whether the setting is worth asking (public/js/route/decide.js). */
+  for (const f of ['setting', 'themes', 'style']) if (['sure', 'likely', 'guess'].includes(conf[f])) out.conf[f] = conf[f];
   out.sure.setting = Boolean(out.setting && conf.setting === 'sure');
   out.sure.themes = Boolean(out.themes.length && conf.themes === 'sure');
   /* Style is sure only from a named game, and only when that game had one look (a second style means versions differ). */
@@ -88,7 +90,7 @@ export function createDescribeWorld({ env = process.env, fetchImpl = fetch, poll
   return async (body) => {
     const text = cleanStr(body && body.text, MAX_DESCRIPTION);
     if (!text) return { ok: false, error: 'Write a few words first.' };
-    const cfg = genmediaConfig(env, 'fast');
+    const cfg = genmediaConfig(env, 'read');
     const empty = (reason) => ({ ok: true, ...acceptWorld(null, { world: { settings: {}, themes: {} }, styles: {} }), guessed: false, reason });
     if (!cfg.ready) return empty('off');
     const l = lists || loadWorldLists();

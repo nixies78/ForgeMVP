@@ -195,91 +195,94 @@ test('every step pins its own footer, and the screens that keep theirs in a pane
 const textOf = (n) => (n == null ? '' : typeof n === 'string' ? n : (n.tagName === '#TEXT' ? n.textContent : '') + (n.children || []).map(textOf).join(''));
 const allNodes = (n, out = []) => { if (n && typeof n === 'object') { out.push(n); for (const c of n.children || []) allNodes(c, out); } return out; };
 
-test('every design question: the suggested answer is already selected and marked Suggested, Next is on, and there is no "use the usual answer" link', async () => {
-  const { routeSteps } = await import('../public/js/guide/state.js');
-  const { v2Of, keyOf, archOf } = await import('../public/js/route/v2-route.js');
-  const qdata = await readJson('public/data/architecture/questions.json'), core = await readJson('public/data/architecture/core.json'), sheets = await readJson('public/data/architecture/question-answers.json');
-  dataset.arch = { qdata, core, sheets };
+/** A game worked out from a few words, on the review screen, with every answer open to change. */
+async function described(text, packId = null) {
+  const V = await import('../public/js/route/v2-route.js');
+  const ctx = session(story, 'route');
+  const a = ctx.state.design.route = Object.assign(routeEngine.newState(), ctx.state.design.route || {}, { desc: text, descDone: true });
+  ctx.state.design.depth = 'full';
+  V.v2Of(a);
+  V.settleDescribed(dataset.arch, a, { text });
+  if (packId) { V.choosePack(a, packId); V.unguess(a, 'pack'); V.refill(dataset.arch, a, 'pack'); }
+  a.v2.review = { done: false, seen: true, pending: false };
+  ctx.state.routeEdit = true;
+  return { V, ctx, draw: (step) => { ctx.state.routeStep = step; return renderers.find((r) => r.name === 'renderRoute').fn(ctx); } };
+}
+const loadArch = async () => ({ qdata: await readJson('public/data/architecture/questions.json'), core: await readJson('public/data/architecture/core.json'), sheets: await readJson('public/data/architecture/question-answers.json') });
+const pressed = (nodes) => nodes.filter((n) => n.tagName === 'BUTTON' && /g-ask-card/.test(String(n.className)) && n.attrs['aria-pressed'] === 'true');
+
+test('every design question, opened from the review screen: big pictures, the answer in use highlighted, a guess marked, Done is on', async () => {
+  dataset.arch = await loadArch();
   try {
-    const checked = new Set(), noDefault = [];
-    const runs = [[story, null], [shooter, null], ...qdata.packs.map((p) => [story, p.id])];
-    for (const [typeKey, packId] of runs) {
-    const ctx = session(typeKey, 'route');
-    const a = ctx.state.design.route = Object.assign(RouteEngineOf().newState(), ctx.state.design.route || {});
-    ctx.state.design.route = a;
-    ctx.state.design.depth = 'full';
-    if (packId) v2Of(a).pack = packId;
-    const seen = new Set();
-    for (let round = 0; round < 80; round++) {
-      const next = routeSteps(dataset, ctx.state).find((s) => keyOf(s) && !seen.has(s));
-      if (!next) break;
-      seen.add(next);
-      const key = keyOf(next);
-      ctx.state.routeStep = next;
-      const q = qdata.questions.find((x) => x.id === key) || qdata.packs.flatMap((p) => (p.questions || []).map((x) => ({ ...x, id: `${p.id}.${x.id}` }))).find((x) => x.id === key);
-      const out = renderers.find((r) => r.name === 'renderRoute').fn(ctx);
-      const nodes = allNodes(out);
-      const text = textOf(out);
-      assert.doesNotMatch(text, /Use the (usual|suggested) answer/, `${key}: no redundant "use the usual answer" link`);
-      assert.doesNotMatch(text, /\bUsual\b/, `${key}: the badge is Suggested, not Usual`);
-      const def = q.default || q.answers[0].id; // a kind-of-game question names no default: its first answer is the suggestion
-      if (!def) { noDefault.push(key); continue; }
-      const picked = nodes.filter((n) => n.tagName === 'INPUT' && (n.checked || (n.attrs && n.attrs.checked !== undefined)));
-      assert.ok(picked.length >= 1, `${key}: the suggested answer is already selected`);
-      assert.ok(picked.some((n) => String(n.value) === String(def) || (n.attrs && n.attrs.value === def)), `${key}: it is the default (${def})`);
-      assert.match(text, /Suggested/, `${key}: the selected card carries the Suggested badge`);
-      const nextBtn = nodes.find((n) => n.tagName === 'BUTTON' && /^(Next|Continue)$/.test(textOf(n).trim()));
-      assert.ok(nextBtn, `${key}: has a Next button`);
-      assert.ok(!nextBtn.disabled, `${key}: Next is enabled before anything is clicked`);
-      checked.add(key);
-      v2Of(a).answers[key] = q.multi ? [def] : def; // as if Next had been pressed, so later conditional questions appear
+    const checked = new Set();
+    for (const packId of [null, ...dataset.arch.qdata.packs.map((p) => p.id)]) {
+      const { V, ctx, draw } = await described('a game', packId);
+      for (const x of V.v2Resolve(dataset.arch, ctx.state.design.route).asked) {
+        if (V.GUIDE_SKIP.has(x.key)) continue;
+        const out = draw(V.stepFor(x.key));
+        const nodes = allNodes(out), text = textOf(out), on = pressed(nodes);
+        assert.ok(on.length >= 1, `${packId} ${x.key}: an answer is highlighted`);
+        assert.ok(on.every((n) => x.chosen.includes(n.attrs['data-value'])), `${packId} ${x.key}: it is the one the design uses (${x.chosen})`);
+        assert.match(text, /Our guess/, `${x.key}: a guess says so`);
+        assert.doesNotMatch(text, /Suggested|\bUsual\b/, `${x.key}: one word for a guess`);
+        const done = nodes.find((n) => n.tagName === 'BUTTON' && /^(Next|Done|Continue)$/.test(textOf(n).trim()));
+        assert.ok(done && !('disabled' in done.attrs), `${x.key}: Done is on before anything is clicked`);
+        checked.add(x.key);
+      }
     }
-    }
-    assert.ok(checked.size >= 15, `walked ${checked.size} design questions`);
-    assert.deepEqual(noDefault, [], "every design question has a suggested answer");
-    assert.deepEqual(qdata.questions.filter((x) => !x.default || !x.answers.some((o) => o.id === x.default)).map((x) => x.id), [], "every question in the data has a default that is one of its answers");
+    assert.ok(checked.size >= 60, `drew ${checked.size} design questions`);
+    assert.deepEqual(dataset.arch.qdata.questions.filter((x) => !x.default || !x.answers.some((o) => o.id === x.default)).map((x) => x.id), [], 'every question in the data has a default that is one of its answers');
   } finally { dataset.arch = null; }
 });
 
 function RouteEngineOf() { return routeEngine; }
 const { RouteEngine: routeEngine } = await import('../public/js/route/apply.js');
 
-test('every gate step (players, age, kind of game, setup, who, big match, rules) pre-selects a suggestion, marks it Suggested and has Next on', async () => {
-  const { routeSteps } = await import('../public/js/guide/state.js');
-  const V = await import('../public/js/route/v2-route.js');
-  const qdata = await readJson('public/data/architecture/questions.json'), core = await readJson('public/data/architecture/core.json'), sheets = await readJson('public/data/architecture/question-answers.json');
-  dataset.arch = { qdata, core, sheets };
-  const seenSteps = new Set();
+test('the other pages (players, age, kind of game, setup, rules) open from the review with the answer in use, and Done is on', async () => {
+  dataset.arch = await loadArch();
   try {
-    for (const band of ['solo', 'small', 'big']) for (const packId of [null, 'none', 'platformer', 'racing']) {
-      const ctx = session(story, 'route');
-      ctx.state.design.route = Object.assign(RouteEngineOf().newState(), ctx.state.design.route || {});
-      ctx.state.design.depth = 'full';
-      if (packId) V.v2Of(ctx.state.design.route).pack = packId;
-      const seen = new Set();
-      for (let i = 0; i < 40; i++) {
-        const step = routeSteps(dataset, ctx.state).find((s) => !V.keyOf(s) && !seen.has(s));
-        if (!step) break;
-        seen.add(step); seenSteps.add(step);
-        ctx.state.routeStep = step;
-        const out = renderers.find((r) => r.name === 'renderRoute').fn(ctx);
-        const nodes = allNodes(out), text = textOf(out);
-        const btns = nodes.filter((n) => n.tagName === 'BUTTON' && /^(Next|Continue)$/.test(textOf(n).trim()));
-        assert.ok(btns.length && btns.every((b) => !b.disabled), `${step} (${band}, ${packId}): Next is on before anything is clicked`);
-        assert.doesNotMatch(text, /\bUsual\b|Closest\b(?! kinds| setups)/, `${step}: one badge word, Suggested`);
-        const cards = nodes.filter((n) => n.tagName === 'INPUT' && (n.attrs.type === 'radio' || n.attrs.type === 'checkbox'));
-        if (cards.length) {
-          assert.ok(cards.some((n) => n.checked || (n.attrs && n.attrs.checked !== undefined)), `${step} (${band}, ${packId}): something is already selected`);
-          assert.match(text, /Suggested/, `${step}: the suggestion is marked Suggested`);
-        }
-        /* as if Next had been pressed, so the steps after it appear (the screen replaces the route object each time it draws) */
-        const a = ctx.state.design.route;
-        if (step === 'players') a.band = band;
-        else if (step === 'pack') V.choosePack(a, (V.packChoices(dataset.arch, a).top[0] || { id: 'none' }).id);
-        else if (step === 'type') { const first = V.setupChoices(a).list[0]; if (first) V.chooseSetup(a, first.t.id); }
-        else if (step === 'who' && !a.mode) a.mode = (RouteEngineOf().allowedModes(a) || [])[0] || a.mode;
+    for (const text of ['Doom but with updated graphics', 'a game like Fall Guys', 'a racing game for two to four players', 'like Overwatch']) {
+      const { V, ctx, draw } = await described(text);
+      for (const step of ['players', 'age', 'pack', 'type', 'who', 'phases', 'rules']) {
+        if (!V.canShow(dataset.arch, ctx.state.design.route, step, { depth: 'full' })) continue;
+        if (['who', 'phases', 'rules'].includes(step) && !routeEngine.stepsFor(ctx.state.design.route).includes(step)) continue;
+        const nodes = allNodes(draw(step));
+        const done = nodes.find((n) => n.tagName === 'BUTTON' && /^(Next|Done|Continue)$/.test(textOf(n).trim()));
+        assert.ok(done && !('disabled' in done.attrs), `${text}, ${step}: Done is on`);
+        if (['players', 'pack', 'type'].includes(step)) assert.equal(pressed(nodes).length, 1, `${text}, ${step}: the answer is highlighted`);
       }
     }
-    for (const s of ['players', 'age', 'pack', 'type', 'rules']) assert.ok(seenSteps.has(s), `the walk reached ${s}`);
+  } finally { dataset.arch = null; }
+});
+
+test('with nothing written the kind page guesses nothing: every kind is there and Next waits for a pick', async () => {
+  dataset.arch = await loadArch();
+  try {
+    const { ctx, draw } = await described('');
+    ctx.state.routeEdit = false;
+    const out = draw('pack');
+    const nodes = allNodes(out);
+    assert.doesNotMatch(textOf(out), /Our guess/);
+    assert.match(textOf(out), /Every kind of game/);
+    assert.ok('disabled' in nodes.find((n) => n.tagName === 'BUTTON' && textOf(n).trim() === 'Next').attrs);
+  } finally { dataset.arch = null; }
+});
+
+test('the review screen: each main answer is a picture to click, guesses are marked, every answer is behind "See all", one button goes on', async () => {
+  dataset.arch = await loadArch();
+  try {
+    const { draw } = await described('Doom but with updated graphics');
+    const out = draw('review');
+    const nodes = allNodes(out), text = textOf(out);
+    const tiles = nodes.filter((n) => n.attrs && n.attrs['data-tile']);
+    assert.ok(tiles.length >= 8 && tiles.length <= 13, `${tiles.length} tiles`);
+    assert.ok(tiles.every((t) => t.tagName === 'BUTTON'));
+    assert.match(textOf(tiles.find((t) => t.attrs['data-tile'] === 'pack')), /Single-player shooter/);
+    assert.doesNotMatch(textOf(tiles.find((t) => t.attrs['data-tile'] === 'view')), /Guess/, 'known from Doom');
+    assert.match(textOf(tiles.find((t) => t.attrs['data-tile'] === 'age')), /Guess/);
+    assert.match(text, /See all \d+ answers/);
+    const keys = nodes.filter((n) => n.attrs && n.attrs['data-row']).map((n) => n.attrs['data-row']);
+    assert.equal(new Set(keys).size, keys.length, 'one fact is one row');
+    assert.ok(nodes.some((n) => n.tagName === 'BUTTON' && /Make my design document/.test(textOf(n)) && !('disabled' in n.attrs)));
   } finally { dataset.arch = null; }
 });

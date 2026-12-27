@@ -102,7 +102,9 @@ const lower = (s) => String(s || '').replace(/^./, (c) => c.toLowerCase());
  */
 export function suggestFor(q, text, context = {}) {
   const hay = clean(text);
-  if (!hay.trim() || !q || !Array.isArray(q.answers)) return null;
+  /* `context.sheet`: the kind of game is settled, so its own sheet answers, whatever other kind the words sound like. */
+  const settled = context.sheet && context.kind ? ARCHETYPES.find((x) => x.id === context.kind) || null : null;
+  if ((!hay.trim() && !settled) || !q || !Array.isArray(q.answers)) return null;
   const valid = new Set(q.answers.map((a) => a.id));
   const label = (id) => (q.answers.find((a) => a.id === id) || {}).label || id;
   const tidy = (ids) => {
@@ -115,7 +117,7 @@ export function suggestFor(q, text, context = {}) {
       if (ids) return { ids, why: `${why}: ${lower(ids.map(label).join(', '))}`.slice(0, 120), source: 'keyword' };
     }
   }
-  const arch = archetypeOf(text, { pack: context.pack || null, kind: context.kind || null });
+  const arch = settled || archetypeOf(text, { pack: context.pack || null, kind: context.kind || null });
   if (!arch) return null;
   const sheet = SHEETS.get(arch.id);
   const ids = tidy(sheet[q.id] || []);

@@ -177,16 +177,18 @@ export function carryEarlierAnswers(design, route, cameras = null) {
   const theirs = (key) => !(v2.guessed && v2.guessed[key]) && !(v2.suggested && v2.suggested[key]);
   const view = one(v2.answers.view);
   const camera = cameraForView(view);
-  if (camera && (!cameras || cameras.includes(camera))) {
+  const own = (v2.auto && design.own) || {};
+  if (camera && !own.camera && (!cameras || cameras.includes(camera))) {
     design.camera = camera;
     if (theirs('view')) design.confirmed = { ...design.confirmed, camera: true };
     out.push('camera');
   }
   const shape = one(v2.answers.worldShape);
   const world = worldForShape(shape);
-  if (world && theirs('worldShape')) {
+  /* The guide's own best answer is used too (2026-12-27), as a guess: only a picked one counts as the creator's. */
+  if (world && !own.world && (theirs('worldShape') || v2.auto)) {
     design.world = world;
-    design.picked = { ...(design.picked || {}), world: true };
+    if (theirs('worldShape')) design.picked = { ...(design.picked || {}), world: true };
     out.push('world');
   }
   return out;
