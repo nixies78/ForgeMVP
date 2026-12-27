@@ -622,3 +622,84 @@ test('spend from minutes counts active minutes only and flags overlaps', async (
   const full = spendOf({ model: 'claude-opus-5-5', tokens: null, minutes: 60 }), idle = spendOf({ model: 'claude-opus-5-5', tokens: null, minutes: 20, elapsed: 60 });
   assert.ok(idle.usd < full.usd / 2); assert.match(idle.note, /active minutes.*40 min of long quiet gaps left out/);
 });
+
+/* ---------- the Benchmark group (ForgeBench) ---------- */
+const BENCH_FILE = { runs: [
+  { run: 'Demo_R01', game: 'Demo Bugs', computer: 'laptop-1', started_at: '2026-12-17T14:23:04+00:00', ended_at: '2026-12-17T14:42:02+00:00', build_minutes: 16.7, model: ['anthropic.claude-sonnet-5-6', 'claude-sonnet-5-6'], engine: 'unreal', engine_version: '5.8.4', cost_usd: 3.7833, tokens_in: 140, tokens_out: 119124, tokens_cache_read: 13641993, tokens_cache_write: 306907, result: 'done', checks_passed: 11, checks_failed: 0, checks_unclear: 0, failed_checks: [], note: '' },
+  { run: 'Demo_R02', game: 'Demo Bugs', computer: 'laptop-1', started_at: '2026-12-17T15:00:00+00:00', ended_at: '2026-12-17T15:10:00+00:00', build_minutes: 8, model: 'claude-haiku-5-5', cost_usd: 0.6, result: 'done', checks_passed: 7, checks_failed: 1, checks_unclear: 2, failed_checks: ['R starts a new game'], note: 'Rehearsal' }
+] };
+
+test('benchmark: a key carries the group; its runs show by default, are timed and filtered, and stay out of control against test', async () => {
+  const s = await start();
+  const tool = async (key, name, args) => JSON.parse((await s.call('/mcp', { method: 'POST', bearer: key, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json.result.content[0].text);
+  const key = (await s.call('/kit/mcp.json?name=laptop-1&group=benchmark')).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  /* exactly what ForgeBench sends today, name and harness included */
+  const old = await tool(key, 'start_run', { game_name: 'Centipede smoke test (ForgeBench, laptop-1)', harness: 'ForgeBench smoke test', engine: 'unreal', reporter: 'someone else' });
+  const named = await tool(key, 'start_run', { game_name: 'Centipede', harness: 'ForgeBench', engine: 'unreal' });
+  const again = await tool(key, 'start_run', { game_name: 'Centipede', harness: 'ForgeBench', engine: 'unreal' });
+  assert.equal(again.game_id, named.game_id, 'with a plain name, runs of one game share a row');
+  await tool(key, 'finish_run', { build_code: named.build_code, outcome: 'shipped', cost_usd: 3.78 });
+  await mcp(s, 'start_run', { game_name: 'Sam - Real', engine: 'uefn', cohort: 'test' });
+  await mcp(s, 'start_run', { game_name: 'Sam - Plain', engine: 'uefn' });
+  await mcp(s, 'start_run', { game_name: 'ZZ TEST bench', engine: 'unreal', cohort: 'benchmark' });
+  const o = (await s.call('/api/dash/overview', { bearer: TEAM })).json;
+  const row = (c) => o.runs.find((r) => r.code === c);
+  for (const c of [old, named, again]) { assert.equal(row(c.build_code).cohort, 'benchmark'); assert.equal(row(c.build_code).cohort_source, 'reported'); assert.equal(row(c.build_code).person, 'laptop-1'); assert.equal(row(c.build_code).test, false); }
+  assert.equal(row(named.build_code).spend.usd, 3.78); assert.equal(row(named.build_code).spend.basis, 'reported');
+  assert.equal(o.tests_count, 1, 'a zz test row is still hidden');
+  assert.deepEqual(Object.keys(o.compare).sort(), ['control', 'test']);
+  assert.equal(o.compare.control.runs, 1); assert.equal(o.compare.test.runs, 1);
+  assert.equal(o.kpis.people, 1, 'a benchmark computer is not a person');
+  assert.ok(o.game_rows.some((g) => g.game === 'Centipede' && g.cohorts.includes('benchmark')));
+  const only = (await s.call('/api/dash/overview?cohort=benchmark', { bearer: TEAM })).json;
+  assert.equal(only.runs.length, 3); assert.equal(only.compare, null);
+  /* it can be set by hand, but not as the default for every run that says nothing */
+  const cookie = s.cookieOf(await s.login(PIN));
+  assert.equal((await s.call('/api/dash/group', { method: 'POST', cookie, body: { codes: [named.build_code], group: 'benchmark' } })).status, 200);
+  assert.equal((await s.call('/api/dash/default-group', { method: 'POST', cookie, body: { group: 'benchmark' } })).status, 400);
+  await s.close();
+});
+
+test('earlier runs: PIN only, shown before saving, real times and cost kept, and the same file twice adds nothing', async () => {
+  const s = await start();
+  const send = (body, o) => s.call('/api/dash/earlier-runs', { method: 'POST', body, ...o });
+  const key = (await s.call('/kit/mcp.json?name=laptop-1&group=benchmark')).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  for (const bearer of [undefined, TEAM, key]) assert.equal((await send({ ...BENCH_FILE, confirm: true }, { bearer })).status, 401);
+  const cookie = s.cookieOf(await s.login(PIN));
+  const seen = (await send(BENCH_FILE, { cookie })).json;
+  assert.equal(seen.to_add, 2); assert.equal(seen.saved, false);
+  assert.equal((await s.store.list('builds')).length, 0, 'looking writes nothing');
+  assert.equal((await send({ ...BENCH_FILE, confirm: true }, { cookie })).json.added, 2);
+  const twice = (await send({ ...BENCH_FILE, confirm: true }, { cookie })).json;
+  assert.equal(twice.added, 0); assert.equal(twice.already_there, 2);
+  assert.equal((await s.store.list('builds')).length, 2); assert.equal((await s.store.list('games')).length, 1); assert.equal((await s.store.list('stages')).length, 4);
+  const o = (await s.call('/api/dash/overview', { cookie })).json;
+  const r = o.runs.find((x) => x.started_at === '2026-12-17T14:23:04.000Z'), r2 = o.runs.find((x) => x !== r);
+  assert.equal(r.ended_at, '2026-12-17T14:42:02.000Z'); assert.equal(r.cohort, 'benchmark'); assert.equal(r.added_later, true);
+  assert.equal(r.model_label, 'Claude Sonnet 5.6'); assert.equal(r.spend.usd, 3.78); assert.equal(r.spend.basis, 'reported');
+  assert.equal(r.working, 18.967, 'the whole run is work, not an idle gap'); assert.equal(r.working_rough, false);
+  assert.equal(r.outcome, 'shipped'); assert.equal(r2.outcome, 'partial'); assert.equal(r2.revision, 1);
+  assert.equal(o.compare, null); assert.ok(Math.abs(o.activity.time.total.reduce((n, x) => n + x, 0) - 28.967) < 0.01);
+  const one = (await s.call('/api/dash/run/' + r2.code, { cookie })).json;
+  assert.equal(one.reviews[0].gate, '7/10'); assert.match(one.reviews[0].note, /R starts a new game/);
+  await s.close();
+});
+
+test('earlier runs: one bad entry stops the whole file; a live run is never added again; a save cut short is completed', async () => {
+  const s = await start();
+  const cookie = s.cookieOf(await s.login(PIN));
+  const send = (runs) => s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs, confirm: true } });
+  const [a, b] = BENCH_FILE.runs;
+  for (const [patch, why] of [[{ ended_at: a.started_at }, /ends before/], [{ started_at: '2026-12-17 14:23:04' }, /time zone/], [{ ended_at: '2026-12-19T00:00:00Z' }, /future/], [{ group: 'control' }, /Only benchmark/], [{ cost_usd: -1 }, /cost_usd/], [{ run: '' }, /no run id/], [{ computer: '' }, /computer/]]) {
+    const r = await send([b, { ...a, ...patch }]); assert.equal(r.status, 400); assert.match(r.json.error, why);
+  }
+  assert.equal((await send([])).status, 400); assert.equal((await send([a, a])).status, 400);
+  assert.equal((await s.store.list('builds')).length, 0, 'nothing from a refused file is kept');
+  await s.store.insert('games', { game_id: 'G-LIVE', name: 'Demo Bugs' });
+  await s.store.insert('builds', { build_code: 'FB-LIVE1234', game_id: 'G-LIVE', started_at: '2026-12-17T14:23:06.000Z', status: 'finished', versions: { run: a.run } });
+  assert.equal((await send([a])).json.added, 0);
+  assert.equal((await send([b])).json.added, 1);
+  const m = (await s.store.list('problems'))[0]; await s.store.remove('problems', m.id);
+  await send([b]); assert.equal((await s.store.list('problems')).length, 1);
+  await s.close();
+});

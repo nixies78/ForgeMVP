@@ -1,6 +1,49 @@
-/** The model list snapshot, written by scripts/refresh-models.mjs on 2026-12-18. Do not edit by hand: change DIRECT in the script, or refresh. */
+/** The model list snapshot, written by scripts/refresh-models.mjs on 2026-12-18. Do not edit by hand: change DIRECT in the script, or refresh.
+    Sonnet 5.6 and Opus 5.6 were added on 2026-12-27 without a full refresh; both are in DIRECT too. */
 export const MODELS_CHECKED = '2026-12-18';
 export const MODELS = [
+ {
+  "aliases": [
+   "claude-sonnet-5-6"
+  ],
+  "via": [
+   "direct"
+  ],
+  "price": {
+   "in": 2,
+   "out": 10,
+   "cache_read": 0.1,
+   "source": "Anthropic list price"
+  },
+  "id": "claude-sonnet-5.6",
+  "name": "Claude Sonnet 5.6",
+  "vendor": "Anthropic",
+  "created": null,
+  "deprecated": false,
+  "family": "claude-sonnet",
+  "checked": "2026-12-27"
+ },
+ {
+  "aliases": [
+   "claude-opus-5-6"
+  ],
+  "via": [
+   "direct"
+  ],
+  "price": {
+   "in": 4,
+   "out": 20,
+   "cache_read": 0.2,
+   "source": "Anthropic list price"
+  },
+  "id": "claude-opus-5.6",
+  "name": "Claude Opus 5.6",
+  "vendor": "Anthropic",
+  "created": null,
+  "deprecated": false,
+  "family": "claude-opus",
+  "checked": "2026-12-27"
+ },
  {
   "aliases": [
    "anthropic/claude-fable-5.2",

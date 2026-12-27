@@ -1,6 +1,6 @@
 /**
  * report-key.mjs - the reporting key (2026-12-18). A signed token that lets a coding agent use the reporting tools (/mcp) and nothing
- * else: no dashboard, no builds list, no admin writes. It carries the person's name and the group (control or test), so a run is
+ * else: no dashboard, no builds list, no admin writes. It carries the person's name and the group (control, test or benchmark), so a run is
  * attributed without any setup on the person's machine. Stateless: signed with a key derived from the team code, so rotating the team
  * code revokes every key, and one key can be switched off by id (BUILDLOOP_REVOKED_KEYS, a comma list of ids or "name:<Name>").
  * The key is not a secret worth much: the worst a leaked one does is add junk reports under a name; it reads nothing.
@@ -8,7 +8,9 @@
 import crypto from 'node:crypto';
 
 const b64 = (s) => Buffer.from(s).toString('base64url');
-export const GROUPS = ['control', 'test'];
+/** Control and test are compared with each other. Benchmark runs (ForgeBench) are listed and timed but never part of that comparison. */
+export const GROUPS = ['control', 'test', 'benchmark'];
+export const COMPARED = ['control', 'test'];
 export const cleanName = (n) => String(n || '').replace(/[^\p{L}\p{N} ._'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 
 export function createReportKeys({ secretParts = [], revoked = [], now = () => new Date() } = {}) {

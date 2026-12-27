@@ -22,6 +22,7 @@ import { LIBRARY_VERSION } from './library.mjs';
 import { parseAssetPlan, assetPlanText } from './kit-assets.mjs';
 import { createScreenshots, ShotError } from './screenshots.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { createEarlierRuns } from './earlier-runs.mjs';
 import { createDashAuth } from './dash-auth.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -40,6 +41,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
   const keys = createReportKeys({ secretParts: teamCodes.slice(0, 1), revoked: revokedKeys });
   const mints = new Map();
   const dashboard = createDashboard(store, { now });
+  const earlierRuns = createEarlierRuns(store, { now, service });
   const shots = createScreenshots(store, { now, changed: () => dashboard.clear() });
   const auth = createDashAuth({ pin: dashboardPin, secretParts: teamCodes.slice(0, 1), store, ...(authDelayMs === undefined ? {} : { delayMs: authDelayMs }) });
 
@@ -126,6 +128,11 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
           const body = await readBody(req, 64 * 1024);
           return json(res, 200, p === '/api/dash/group' ? await dashboard.setGroup(body) : p === '/api/dash/game-group' ? await dashboard.setGameGroup(body) : await dashboard.setDefaultGroup(body));
         } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (p === '/api/dash/earlier-runs' && req.method === 'POST') {
+        /* Adding runs changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try { const out = await earlierRuns(await readBody(req)); if (out.saved) dashboard.clear(); return json(res, 200, out); } catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (p === '/api/dash/game-merge' || p === '/api/dash/game-merge-undo') {
         if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });

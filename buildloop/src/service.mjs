@@ -4,6 +4,7 @@
  * (`now`), so an agent never has to get one right. The asset library's own rules are in library.mjs.
  */
 import crypto from 'node:crypto';
+import { GROUPS } from './report-key.mjs';
 import { createGameMerger } from './game-merge.mjs';
 import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
@@ -27,7 +28,7 @@ const list = (v, n = 12) => (Array.isArray(v) ? [...new Set(v.map((x) => String(
 const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null && v !== undefined ? Math.max(0, Math.min(Number(v), 100000)) : null);
 const iso = (d) => new Date(d).toISOString();
 const minutes = (a, b) => (a && b ? Math.round(((new Date(b) - new Date(a)) / 60000) * 10) / 10 : null);
-const ENGINES = ['uefn', 'unreal', 'unity', 'godot', 'other'];
+export const ENGINES = ['uefn', 'unreal', 'unity', 'godot', 'other'];
 export const STAGE_KINDS = ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'];
 const stageKind = (v) => { const k = text(v, 20) ? String(v).toLowerCase() : null; return k && STAGE_KINDS.includes(k) ? k : null; };
 
@@ -80,7 +81,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       await store.insert('builds', {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: ctx.identity ? (ctx.identity.group || null) : (['control', 'test'].includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
+        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
@@ -216,10 +217,12 @@ export function createService(store, { now = () => new Date() } = {}) {
         await store.update('builds', b.build_code, { status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t });
       }
       const tk = { input: Number(a.tokens_in) || 0, output: Number(a.tokens_out) || 0, cache_read: Number(a.tokens_cache_read) || 0, cache_write: Number(a.tokens_cache_write) || 0 };
+      /* The harness's own cost figure (Claude's final report has one) beats an estimate from tokens. */
+      const cost = Number(a.cost_usd) > 0 && Number(a.cost_usd) <= 10000 ? Math.round(Number(a.cost_usd) * 10000) / 10000 : null;
       const already = (await store.list('problems', { build_code: b.build_code })).some((p) => p.stage === 'metrics' && /"source":"agent"/.test(p.cause || ''));
-      if (!already && (tk.input || tk.output || tk.cache_read || tk.cache_write)) {
+      if (!already && (cost || tk.input || tk.output || tk.cache_read || tk.cache_write)) {
         for (const k of Object.keys(tk)) tk[k] = Math.max(0, Math.min(Math.round(tk[k]), 1e12));
-        await store.insert('problems', { id: newId(), build_code: b.build_code, stage: 'metrics', error: 'Token totals reported by the agent', cause: JSON.stringify({ source: 'agent', tokens: tk }), fix: null, minutes_lost: null, created_at: stamp() });
+        await store.insert('problems', { id: newId(), build_code: b.build_code, stage: 'metrics', error: 'Token totals reported by the agent', cause: JSON.stringify({ source: 'agent', tokens: tk, ...(cost ? { cost_usd: cost } : {}) }), fix: null, minutes_lost: null, created_at: stamp() });
       }
       const base = String(ctx.baseUrl || '').replace(/\/+$/, '');
       return { feedback_url: `${base}/feedback.html?code=${b.build_code}`, message: 'Give this link to the person you built it for. It takes one minute.' };

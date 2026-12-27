@@ -149,7 +149,7 @@ export const TOOL_DEFS = [
   {
     name: 'finish_run',
     description: 'Call when the session ends, with the outcome. Returns the feedback link: give it to the person you built the game for.',
-    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: ['shipped', 'partial', 'abandoned'] }, summary: str('Two or three sentences on what was built and what is left.'), tokens_in: { type: 'number', description: 'Total input tokens used this session, if your harness can tell you (not cached).' }, tokens_out: { type: 'number', description: 'Total output tokens used this session.' }, tokens_cache_read: { type: 'number', description: 'Total cached input tokens read, if your harness reports them.' }, tokens_cache_write: { type: 'number', description: 'Total cached input tokens written, if reported.' } } }
+    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: ['shipped', 'partial', 'abandoned'] }, summary: str('Two or three sentences on what was built and what is left.'), tokens_in: { type: 'number', description: 'Total input tokens used this session, if your harness can tell you (not cached).' }, tokens_out: { type: 'number', description: 'Total output tokens used this session.' }, tokens_cache_read: { type: 'number', description: 'Total cached input tokens read, if your harness reports them.' }, tokens_cache_write: { type: 'number', description: 'Total cached input tokens written, if reported.' }, cost_usd: { type: 'number', description: 'What this session cost in US dollars, only if your harness reports a figure. Never estimate it.' } } }
   }
 ];
 

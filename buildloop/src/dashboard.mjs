@@ -38,11 +38,13 @@ export const modelLabel = (raw) => modelName(raw);
 const isUnknownLabel = (l) => String(l).startsWith('unknown model');
 const groupLabel = (l) => (isUnknownLabel(l) ? 'unknown model' : l);
 
-export const isTest = (build, game) => TEST_NAME.test((game && game.name) || '') || /smoke/i.test(build.harness || '');
+/** Rows left out unless asked for. A benchmark run is real work even when it is called a smoke test, so only "zz test" hides one. */
+export const isTest = (build, game, group) => (group === 'benchmark' ? /^zz test/i.test((game && game.name) || '') : TEST_NAME.test((game && game.name) || '') || /smoke/i.test(build.harness || ''));
 
 import { spendOf, PRICES, HOURLY_PROFILE } from './prices.mjs';
 
-export const GROUPS = ['control', 'test'];
+import { GROUPS, COMPARED } from './report-key.mjs';
+export { GROUPS };
 /** The group a run counts in: the owner's override, else what the run reported, else its game's default, else the dashboard-wide default (Control until Forge itself sets groups). */
 export function effectiveGroup(b, g, def = 'control') {
   if (GROUPS.includes(b.group_override)) return { group: b.group_override, source: 'override' };
@@ -114,6 +116,11 @@ export function tokensOf(problems) {
   for (const m of rows) for (const k of Object.keys(t)) t[k] += Number(m.tokens[k]) || 0;
   return t;
 }
+/** The cost the run itself reported (Claude's own figure), or null. */
+export function costOf(problems) {
+  for (const p of problems) if (p.stage === 'metrics' && /"cost_usd"/.test(p.cause || '')) { try { const c = Number(JSON.parse(p.cause).cost_usd); if (c > 0) return c; } catch { /* not ours */ } }
+  return null;
+}
 export const overcounted = (problems) => tokenRows(problems).some(countedHigh);
 
 function metricsOf(problems) {
@@ -133,7 +140,7 @@ export function breakdownOf(stages, problems, b) {
   const by = {};
   for (const s of stages) { const k = kindOfStage(s); by[k] = (by[k] || 0) + (mins(s.started_at, s.ended_at) || 0); }
   const parts = Object.entries(by).map(([k, min]) => ({ k, min: Math.round(min * 10) / 10 })).filter((x) => x.min > 0);
-  return { source: parts.length ? 'stages' : 'none', parts, working: null, waiting: m ? Math.round((m.waiting_seconds || 0) / 6) / 10 : null };
+  return { source: parts.length ? 'stages' : 'none', parts, working: null, waiting: m && m.waiting_seconds != null ? Math.round((m.waiting_seconds || 0) / 6) / 10 : null };
 }
 
 /** The model a run counts as: the owner's override, else what the agent reported, else the game's default when the agent reported nothing usable. */
@@ -169,7 +176,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     ]);
     const group = (rows, key) => { const m = new Map(); for (const r of rows) { const k = r[key]; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
     const st = new Map(settings.map((x) => [x.key, x.value]));
-    const v = { defaultGroup: GROUPS.includes(st.get('default_group')) ? st.get('default_group') : 'control', builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews, 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
+    const v = { defaultGroup: COMPARED.includes(st.get('default_group')) ? st.get('default_group') : 'control', builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews, 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
     cache = { t: Date.now(), v };
     return v;
   }
@@ -177,7 +184,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   const filterOf = (q = {}) => ({
     from: q.from ? new Date(q.from).getTime() : null, to: q.to ? new Date(q.to).getTime() : null,
     person: q.person ? String(q.person).slice(0, 60) : null, game: q.game ? String(q.game).slice(0, 40) : null,
-    status: ['running', 'finished'].includes(q.status) ? q.status : null, cohort: ['control', 'test'].includes(q.cohort) ? q.cohort : null, model: q.model ? String(q.model).slice(0, 60) : null, active: q.active === '1', tests: q.tests === '1' || q.tests === 1 || q.tests === true
+    status: ['running', 'finished'].includes(q.status) ? q.status : null, cohort: GROUPS.includes(q.cohort) ? q.cohort : null, model: q.model ? String(q.model).slice(0, 60) : null, active: q.active === '1', tests: q.tests === '1' || q.tests === 1 || q.tests === true
   });
 
   function rowOf(b, d) {
@@ -197,16 +204,18 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const elapsed = b.ended_at ? mins(b.started_at, b.ended_at) : soFar;
     /* With nothing logged between the start and the end there is no way to see idle time, so the whole length is used. */
     const [t0, t1] = [b.started_at, b.ended_at].map((x) => (x ? new Date(x).getTime() : null)); // the start_run and finish_run calls themselves land within a minute of these
-    const rough = t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
-    const spans = rough ? [[t0, t1]] : activeSpans(ts);
-    const active = rough ? elapsed : activeMinutes(ts);
+    /* A benchmark run added afterwards has a real start and end but no reports in between, and nobody to wait for: its whole length was work. */
+    const later = Boolean(b.versions && b.versions.added_later && t1 != null);
+    const rough = !later && t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
+    const spans = rough || later ? [[t0, t1]] : activeSpans(ts);
+    const active = rough || later ? elapsed : activeMinutes(ts);
     const row = {
-      code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g),
+      code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g, eg.group), added_later: later,
       started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null, minutes: mins(b.started_at, b.ended_at), minutes_so_far: soFar, status: b.status, outcome: b.outcome,
       rating: fb ? fb.rating : null, engine: b.engine, harness: b.harness, model: eff.model, model_label: modelName(eff.model, { custom: eff.source === 'override' }), model_id: (findModel(eff.model) || {}).id || eff.model || null, model_reported: b.model || null, what_building: b.what_building || null, model_source: eff.source, revision: b.revision_no,
       stages: stages.length, problems: real.length, follow_ups: real.filter((p) => /follow-up/.test(p.cause || '')).length,
       minutes_lost: Math.round(real.reduce((n, p) => n + (Number(p.minutes_lost) || 0), 0) * 10) / 10, reports: rep.length,
-      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, working: round3(spanMinutes(spans)), working_rough: rough && spans.length > 0, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), overcounted: overcounted(problems), minutes: elapsed != null ? active : null, elapsed })
+      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, working: round3(spanMinutes(spans)), working_rough: rough && spans.length > 0, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), overcounted: overcounted(problems), cost: costOf(problems), minutes: elapsed != null ? active : null, elapsed })
     };
     spansOf.set(row, spans);
     return row;
@@ -335,7 +344,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       if (n) { x.r.spend.overlaps = n; x.r.spend.note += ` Overlaps ${n} other run${n === 1 ? '' : 's'} by the same person: if one agent session reported them, the same hours are counted more than once.`; }
     }
   }
-  const cleanGroup = (v) => { const g = v == null || v === '' ? null : String(v).toLowerCase(); if (g && !GROUPS.includes(g)) throw new Error('Group must be control or test.'); return g; };
+  const cleanGroup = (v) => { const g = v == null || v === '' ? null : String(v).toLowerCase(); if (g && !GROUPS.includes(g)) throw new Error('Group must be control, test or benchmark.'); return g; };
   /** Set (or with null, reset) the owner's group for some runs. */
   async function setGroup({ codes, group }) {
     const list = [...new Set((Array.isArray(codes) ? codes : []).map(String))].slice(0, 300);
@@ -355,7 +364,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   }
   /** What a run that reported no group (and whose game has no default) counts as. */
   async function setDefaultGroup({ group }) {
-    const v = cleanGroup(group); if (!v) throw new Error('Choose control or test.');
+    const v = cleanGroup(group); if (!COMPARED.includes(v)) throw new Error('Choose control or test.');
     const row = { key: 'default_group', value: v, updated_by: 'dashboard', updated_at: now().toISOString() };
     if (await store.get('dash_settings', 'default_group')) await store.update('dash_settings', 'default_group', row); else await store.insert('dash_settings', row);
     cache = null; return { default_group: v };
@@ -384,7 +393,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
     return {
       as_of: iso(now()), filters: { ...q }, tests_hidden: !f.tests, tests_count: allRows.filter((r) => r.test).length, total_runs: visible.length,
-      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
+      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.filter((r) => r.cohort !== 'benchmark').map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
         minutes: Math.round(sum('minutes')), working: round3(sum('working_in')), working_rough: rows.filter((r) => r.working_rough).length, problems: sum('problems'), minutes_lost: Math.round(sum('minutes_lost')), reports: sum('reports'), spend: sumSpend(rows) },
       activity: activity(d, f, rows, { bucket, by, tz: zoneOf(q.tz) }),
       models: [...visible.reduce((m, r) => m.set(groupLabel(r.model_label), (m.get(groupLabel(r.model_label)) || 0) + 1), new Map())].map(([name, runs]) => ({ name, runs, spend: sumSpend(visible.filter((r) => groupLabel(r.model_label) === name)) })).sort((a, b) => b.runs - a.runs),
@@ -410,7 +419,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   /** Control against test: per run averages, only when runs are marked. */
   function compareOf(rows) {
     const out = {};
-    for (const c of ['control', 'test']) {
+    for (const c of COMPARED) {
       const rs = rows.filter((r) => r.cohort === c); if (!rs.length) continue;
       const done = rs.filter((r) => r.minutes != null);
       const avgOf = (a, k) => { const v = a.filter((r) => r[k] != null); return v.length ? Math.round(v.reduce((n, r) => n + r[k], 0) / v.length * 10) / 10 : null; };
@@ -505,7 +514,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const all = d.builds.filter((x) => x.game_id === b.game_id).map((x) => ({ code: x.build_code, started_at: iso(x.started_at), status: x.status, outcome: x.outcome })).sort((x, y) => (x.started_at < y.started_at ? 1 : -1));
     const fb = d.feedback.get(code);
     return {
-      run: row, human_inputs: (d.inputs.get(code) || []).map((i) => ({ at: iso(i.at), kind: i.kind, summary: i.summary })), stages, problems, problem_groups: groupProblems(rawProblems), step_ins: rawProblems.filter((p) => plainProblem(p).id === 'follow-up').length, report_log: log, report_log_note: log.length ? null : 'No report calls were logged for this run (it ran before the report log existed). The problems and stages above are what was kept.',
+      run: row, human_inputs: (d.inputs.get(code) || []).map((i) => ({ at: iso(i.at), kind: i.kind, summary: i.summary })), stages, problems, problem_groups: groupProblems(rawProblems), step_ins: rawProblems.filter((p) => plainProblem(p).id === 'follow-up').length, report_log: log, report_log_note: log.length ? null : row.added_later ? 'This run was added afterwards from a ForgeBench results file, so there were no live reports.' : 'No report calls were logged for this run (it ran before the report log existed). The problems and stages above are what was kept.',
       reviews: (d.reviews.get(code) || []).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate: r.gate_total ? `${r.gate_passed}/${r.gate_total}` : null, overall: r.overall == null ? null : Number(r.overall), scores: r.scores, note: clip(r.note, 600) })),
       feedback: fb ? { rating: fb.rating, went_wrong: clip(fb.went_wrong, 600), would_change: clip(fb.would_change, 600), keep_going: fb.keep_going } : null,
       game: { id: b.game_id, name: (g && g.name) || b.game_id, default_model: (g && g.default_model) || null, default_group: (g && g.default_group) || null, description: (g && g.description) || null, engine: (g && g.engine) || b.engine, runs: all, has_design: Boolean(g && g.gdd) },

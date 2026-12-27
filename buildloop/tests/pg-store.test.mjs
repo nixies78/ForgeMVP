@@ -171,3 +171,19 @@ test('export then import moves every row to a new database', { skip: !PGlite && 
   }
   await a.close();
 });
+
+test('earlier benchmark runs save on Postgres, once, with their real times', { skip: !PGlite && 'pglite not installed' }, async () => {
+  const { createService } = await import('../src/service.mjs');
+  const { createEarlierRuns } = await import('../src/earlier-runs.mjs');
+  const { createDashboard } = await import('../src/dashboard.mjs');
+  const store = await fresh(), now = () => new Date('2026-12-18T10:00:00Z');
+  const add = createEarlierRuns(store, { now, service: createService(store, { now }) });
+  const one = { run: 'Demo_R01', game: 'Demo Bugs', computer: 'laptop-1', started_at: '2026-12-17T14:23:04Z', ended_at: '2026-12-17T14:42:02Z', build_minutes: 16.7, model: 'claude-sonnet-5-6', cost_usd: 3.78, tokens_in: 140, tokens_out: 119124, result: 'done', checks_passed: 11, checks_failed: 0 };
+  const runs = [one, { ...one, run: 'Demo_R02', started_at: '2026-12-17T15:00:00Z', ended_at: '2026-12-17T15:10:00Z', build_minutes: 8 }];
+  assert.equal((await add({ runs, confirm: true })).added, 2);
+  assert.equal((await add({ runs, confirm: true })).added, 0);
+  const o = await createDashboard(store, { now }).overview({});
+  assert.equal(o.runs.length, 2); assert.equal(o.game_rows.length, 1); assert.equal(o.compare, null);
+  assert.equal(o.runs[1].started_at, '2026-12-17T14:23:04.000Z'); assert.equal(o.runs[1].spend.usd, 3.78); assert.equal(o.runs[1].working, 18.967);
+  await store.close();
+});
