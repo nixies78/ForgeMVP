@@ -64,6 +64,7 @@ export function renderRoute(ctx) {
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
     step === 'review' || step === 'matching' ? null : thinkingChip(ctx),
+    step === 'describe' || step === 'matching' ? null : aiLine({ a, actions }),
     ...body.nodes,
     buttonRow(
       [
@@ -93,6 +94,13 @@ export const THINKING_WORDS = ['Reading your idea', 'Planning', 'Combobulating',
 /** A spinner with changing words, shown while ctx.busy says an AI call is still working; it stops itself once the page is replaced. */
 function thinkingChip(ctx) {
   return ctx.busy ? waitingChip(' your answers are filling in as they arrive') : null;
+}
+
+/** One plain line on every page after the AI was off or did not answer, with a way to ask it again. */
+function aiLine({ a, actions }) {
+  const rv = a.v2 && a.v2.review;
+  if (!rv || !rv.ai || !a.desc) return null;
+  return h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, rv.ai === 'off' ? 'The AI is switched off, so Forge had less to go on. ' : 'The AI didn\'t answer, so Forge had less to go on. ', link('Try again', () => actions.describeUse(a.desc, { again: true })));
 }
 
 /** The spinner with changing words (also shown on the Describe page and the review screen while the AI reads the description). */
@@ -345,7 +353,19 @@ const USUAL_SETTINGS = ['modern-city', 'medieval-fantasy', 'wilderness', 'spaces
  * The loading screen between Describe and what follows (2026-12-21, Edward: "a loading screen that says we're trying to match up
  * all of the different choices"). app.js describeUse moves on when the AI has answered.
  */
-function matching() {
+function matching({ a, actions }) {
+  const rv = (a.v2 && a.v2.review) || {};
+  if (rv.stopped) {
+    return {
+      title: rv.ai === 'off' ? 'The AI is switched off' : 'The AI didn\'t answer',
+      help: 'Without it, Forge has less to go on and may ask you more.',
+      nodes: [],
+      footer: [
+        button({ label: 'Carry on without it', variant: 'quiet', onClick: () => actions.describeCarryOn() }),
+        button({ label: 'Try again', variant: 'primary', onClick: () => actions.describeUse(a.desc, { again: true }) })
+      ]
+    };
+  }
   return {
     title: 'Working out your game...',
     help: 'We answer what we can from your words, and only ask what is left. A few seconds.',

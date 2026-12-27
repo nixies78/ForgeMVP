@@ -190,3 +190,33 @@ test('no kind of game says "pause to think and give orders" unless it is a real-
   assert.equal(S.suggestFor(q, 'Doom clone with updated graphics').ids[0], 'none');
   assert.equal((S.suggestFor(q, 'a shooter with a pause menu') || { ids: ['none'] }).ids[0], 'none');
 });
+
+test('with the AI off, every game laid out by hand is still settled from its name alone: nothing is asked, and Doom is an 18 set in hell', async () => {
+  const V = await import('../public/js/route/v2-route.js');
+  const W = await import('../public/js/route/game-worlds.js');
+  const arch = { core: await readJson('public/data/architecture/core.json'), qdata: await readJson('public/data/architecture/questions.json'), sheets: await readJson('public/data/architecture/question-answers.json') };
+  const { settings, themes } = await readJson('public/data/library/world-lists.json');
+  const { styles } = await readJson('public/data/library/looks.json');
+  for (const id of Object.keys(arch.sheets).filter((x) => !x.startsWith('_') && !x.endsWith('-claude'))) {
+    const w = W.gameWorld(id);
+    assert.ok(w && settings[w.setting] && w.themes.every((t) => themes[t]) && w.styles.every((s) => styles[s]), id);
+    const a = newRoute();
+    a.desc = `${id.replace(/-/g, ' ')} but with better graphics`;
+    V.settleDescribed(arch, a, {});
+    assert.deepEqual(V.askList(arch, a, {}), [], id);
+  }
+  const doom = newRoute();
+  doom.desc = 'Doom but with updated graphics';
+  V.settleDescribed(arch, doom, {});
+  assert.deepEqual([doom.age, doom.v2.world.setting, doom.v2.world.sure.setting], ['pegi18', 'hellscape', true]);
+  assert.equal(W.gameWorld('zelda-botw', 'Breath of the Wild but in a desert').sure.setting, false, 'somewhere else: only a guess');
+});
+
+test('when the AI is off or fails the waiting page stays as a stop, and says so', async () => {
+  const V = await import('../public/js/route/v2-route.js');
+  const a = newRoute();
+  V.v2Of(a).review = { pending: false, stopped: true, ai: 'off' };
+  assert.ok(V.guideSteps(null, a).includes('matching'));
+  a.v2.review.stopped = false;
+  assert.ok(!V.guideSteps(null, a).includes('matching'));
+});

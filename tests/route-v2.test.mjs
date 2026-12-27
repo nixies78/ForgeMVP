@@ -189,7 +189,7 @@ test('a description that names a known game picks its answers, ticked as guesses
   assert.equal(a.v2.pack, known.pack);
   /* walking on, nothing the game answers is asked */
   const walked = walk(fresh('fun', 'standard'), { arch: withSheets, text: 'like Slay the Spire, but with pirates' });
-  assert.deepEqual(walked, ['describe', 'setting', 'review'], 'only the place, which a second AI call answers on the page');
+  assert.deepEqual(walked, ['describe', 'review'], 'nothing: the game says where it is set too (route/game-worlds.js)');
   V.unguess(a, 'failure');
   assert.ok(!V.isGuessed(a, 'failure'));
 });

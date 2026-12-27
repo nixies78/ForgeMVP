@@ -27,6 +27,7 @@ import { allQuestions, resolve } from '../architecture/questions.js';
 import { suggestAll, kindInPack, kindScores } from './suggest.js';
 import { KINDS, KIND_BY_ID, defaultKindOf, kindOfGame } from './kinds.js';
 import { MOST_ASKED, isVague, openQuestions, saysPlayers, tellingWords } from './decide.js';
+import { gameWorld } from './game-worlds.js';
 import { CONTRADICTIONS, EXTRA_FACTS, ruleGuess } from './facts.js';
 import { RATING_GUESS } from '../age-rating.js';
 
@@ -255,7 +256,7 @@ export function canShow(arch, a, step, opts = {}) {
 export function guideSteps(arch, a, opts = {}) {
   const v = a.v2 || {};
   const steps = ['describe'];
-  if (v.review && v.review.pending) steps.push('matching');
+  if (v.review && (v.review.pending || v.review.stopped)) steps.push('matching');
   if (v.auto) for (const key of askList(arch, a, opts)) steps.push(stepOfKey(key));
   steps.push('review');
   return steps;
@@ -1006,8 +1007,11 @@ export function settleDescribed(arch, a, { text = a.desc, read = null } = {}) {
     const why = `Known from ${gameNameOf(known)}`;
     applyGuesses(arch, a, { ...known, why: { ...Object.fromEntries(Object.keys(known.answers).map((k) => [k, why])), pack: why }, sure: Object.keys(known.answers), keepSure: true, packSure: Boolean(known.pack) });
   }
+  /* Until the AI has read where it is set (and when it cannot), the game they named says. */
+  if (known && !v.world) v.world = gameWorld(known.id, text);
   /* Doom is gore: the AI's "serious" is a notch short. A gentler word ("Doom for kids") stands. */
   if (known && GORY.has(known.id) && [undefined, 'realistic'].includes((v.facts || {}).violence)) v.facts = { ...(v.facts || {}), violence: 'graphic' };
+  if (known && GORY.has(known.id) && !(v.facts || {}).age && !/\b(kids?|child(ren)?|family|all ages)\b/i.test(text || '')) v.facts = { ...(v.facts || {}), age: 'pegi18' };
   /* Two games of different kinds, and hardly a word on how they go together: a farm with shooting in it, or a shooter with a farm? */
   v.mixKinds = mix ? [...new Set([...byHand.map((id) => sheetGame(arch, id)), ...games.map((name) => knownGameByName(arch, name))].map((g) => g && g.kind).filter(Boolean))] : [];
   if (v.mixKinds.length > 1 && tellingWords(text) < SAYS_THE_MIX && (v.guessed || {}).pack && new Set(v.mixKinds.map((id) => KIND_BY_ID.get(id).pack)).size > 1) v.conf.pack = 'unsure';

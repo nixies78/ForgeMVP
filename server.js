@@ -33,6 +33,7 @@ import { DESCRIBE_WORLD_PATH, createDescribeWorldHandler } from './server/descri
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
+import { VERSION_PATH, createVersion, injectVersion } from './server/version.mjs';
 import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './server/compress.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -229,6 +230,7 @@ function contentStamp(file) {
 function createLiveReload(publicDir) {
   const bootId = Date.now().toString(36);
   let changes = 0;
+  let changedAt = 0;
   let timer = null;
   let watcher = null;
   let root = publicDir;
@@ -253,7 +255,10 @@ function createLiveReload(publicDir) {
       else stamps.set(rel, now);
     }
     pending.clear();
-    if (changed) changes += 1;
+    if (changed) {
+      changes += 1;
+      changedAt = Date.now();
+    }
   };
 
   try {
@@ -276,6 +281,8 @@ function createLiveReload(publicDir) {
   }
 
   return {
+    /** When an edit was last seen (ms), or 0 when there has been none since the server started. */
+    changedAt: () => changedAt,
     handle(req, res) {
       const body = `${bootId}.${changes}`;
       res.writeHead(200, {
@@ -292,13 +299,17 @@ function createLiveReload(publicDir) {
   };
 }
 
-export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN, versioned = false } = {}) {
+export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = false, sitePin = process.env.SITE_PIN, versioned = false, version = false, buildFile } = {}) {
   /* Versioned URLs, year-long caching and module preloading (server/versioning.mjs): production only. */
   const ver = versioned && !live ? createVersioner(publicDir) : null;
   /* The PIN gate (server/pin-gate.mjs): on by default; SITE_PIN overrides the PIN or, as off, switches it off. A --live
    * (local development) server leaves it off unless SITE_PIN is set. */
   const pinGate = createPinGate({ pin: live && !sitePin ? 'off' : sitePin });
   const liveReload = live ? createLiveReload(publicDir) : null;
+  /* When this copy last changed, for the line at the foot of every page (server/version.mjs). */
+  const versionNow = version
+    ? createVersion({ targets: [publicDir, path.join(__dirname, 'server'), path.join(__dirname, 'server.js')], buildFile, watched: () => (liveReload ? liveReload.changedAt() : 0) })
+    : null;
   const server = http.createServer((req, res) => {
     // Probes must not touch the filesystem or the static cache logic.
     let pathname = '';
@@ -315,6 +326,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
         'Content-Length': Buffer.byteLength(body),
         'Cache-Control': 'no-store',
       });
+      res.end(req.method === 'HEAD' ? undefined : body);
+      return;
+    }
+    if (versionNow && pathname === VERSION_PATH) {
+      const body = JSON.stringify(versionNow());
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Cache-Control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
@@ -402,7 +419,8 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
        * scripts went in: otherwise a browser holding the page from before they were added is told "not
        * modified" and keeps the old copy, without the feedback pop-out. */
       const rewrites = ver && (ext === '.html' || ext === '.js' || ext === '.mjs');
-      const injected = (ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '') + (rewrites ? `v${ver.v}` : '');
+      const current = versionNow && ext === '.html' ? versionNow() : null;
+      const injected = (ext === '.html' ? `${feedback ? 'f' : ''}${liveReload ? 'l' : ''}` : '') + (current ? `t${Date.parse(current.time).toString(36)}` : '') + (rewrites ? `v${ver.v}` : '');
       /* Text files go out Brotli or gzip compressed when the browser accepts it; the ETag says which, so a 304 matches the copy the browser holds. */
       const enc = shouldCompress(ext, stat.size, req) ? pickEncoding(req.headers['accept-encoding']) : null;
       const baseEtag = injected ? makeEtag(stat).replace(/"$/, `-${injected}"`) : makeEtag(stat);
@@ -425,7 +443,7 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
         return;
       }
 
-      if (((liveReload || feedback) && ext === '.html') || rewrites) {
+      if (((liveReload || feedback || current) && ext === '.html') || rewrites) {
         fs.readFile(target, 'utf8', (readErr, html) => {
           if (readErr) {
             res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -433,6 +451,7 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
             return;
           }
           let body = feedback && ext === '.html' ? injectFeedback(html) : html;
+          if (current) body = injectVersion(body, current);
           if (liveReload && ext === '.html') body = injectLiveReload(body);
           if (rewrites) body = ext === '.html' ? ver.html(target, body) : ver.script(body);
           let out = Buffer.from(body, 'utf8');
@@ -557,7 +576,7 @@ export function installGracefulShutdown(server, { exit = (code) => process.exit(
 export function startServer({ port = resolvePort(), host = process.env.HOST || DEFAULT_HOST, open = false, live = false } = {}) {
   /* The feedback pop-out is part of the running app, locally and on Cloud Run. createServer() leaves it
    * off by default, so a server built for a test serves files exactly as they are on disk. */
-  const server = createServer(PUBLIC_DIR, { live, feedback: process.env.FEEDBACK_WIDGET !== 'off', versioned: process.env.FORGE_VERSIONED !== 'off' });
+  const server = createServer(PUBLIC_DIR, { live, feedback: process.env.FEEDBACK_WIDGET !== 'off', versioned: process.env.FORGE_VERSIONED !== 'off', version: true });
 
   server.on('error', (err) => {
     const info = describeListenError(err, port);

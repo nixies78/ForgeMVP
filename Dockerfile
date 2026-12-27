@@ -42,6 +42,10 @@ RUN node --version \
  && node tests/server.test.mjs \
  && node tests/container.test.mjs
 
+# When this version was built, for the "Updated" line at the foot of every page (server/version.mjs).
+# It is written here, by the build, so nobody has to remember to change it.
+RUN node -e "require('fs').writeFileSync('server/build-info.json', JSON.stringify({ builtAt: new Date().toISOString() }))"
+
 # ---------------------------------------------------------------------------
 # Stage 2 - runtime: only what the server actually reads
 # ---------------------------------------------------------------------------

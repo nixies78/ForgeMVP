@@ -46,8 +46,10 @@ LIVE=1                           ; 1 = live reload + auto-restart (tools/dev-sup
 ```
 
 With `LIVE=1`, open pages refresh when anything in `public/` changes (including a
-`git pull`), the server restarts itself when `server.js` changes or crashes, and its
-output goes to `.local\server.log`. Without the file you get the defaults: port 8080,
+`git pull`), the server restarts itself when `server.js` or anything in `server/` changes (once the new
+code loads) or crashes, and its output goes to `.local\server.log`. To have the AI on, add a
+`GENMEDIA_BASE_URL=` line with the service's address; the key comes only from the `GENMEDIA_API_KEY`
+environment variable, never this file. Without the file you get the defaults: port 8080,
 `ForgeMVP Admin` shortcut, admin page opened at logon, no live reload.
 
 From then on the admin page is always at <http://localhost:8080/admin.html> - just use the

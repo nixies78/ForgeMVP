@@ -829,9 +829,13 @@ function createActions(ctx) {
         const late = (call, ms) => Promise.race([call, new Promise((resolve) => setTimeout(() => resolve(null), ms))]).catch(() => null);
         const waits = [];
         const waited = { done: false };
+        /* The AI is off, or did not answer: said on the page, never a quiet slide into more questions (2026-12-27, Edward). */
+        const failed = new Set();
+        const heard = (what, got) => { if (!got || !got.ok || got.reason) failed.add(got && got.reason === 'off' ? 'off' : what); return got; };
         if (arch) {
           ctx.busy = (ctx.busy || 0) + 1;
           const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
+            heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
@@ -841,7 +845,8 @@ function createActions(ctx) {
           /* Where it is set, what it is about and how it looks (server/describe-world.mjs). */
           ctx.busy = (ctx.busy || 0) + 1;
           const world = late(postJson('/api/describe-world', { text: words }), 30000).then((got) => {
-            if (current() && got && got.ok) {
+            heard('world', got);
+            if (current() && got && got.ok && !got.reason) {
               const live = routeAnswers(data, state) || a;
               /* A setting the creator already picked stays. */
               const mine = (state.design.confirmed || {}).setting ? { setting: state.design.worldSetting || null, picked: true } : {};
@@ -871,23 +876,34 @@ function createActions(ctx) {
           if (state.screen === 'route' && state.routeStep === 'review') refresh();
           else saveSession(sessionStore(), state);
         });
-        await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 20000))]);
+        await Promise.race([Promise.all(waits), new Promise((resolve) => setTimeout(resolve, 31000))]);
         waited.done = true;
         /* Newer words, or a new game, took over while this one waited: what happens next is theirs. */
         if (!current()) return;
         const live = routeAnswers(data, state) || a;
-        if (arch && live.v2 && live.v2.review) live.v2.review.pending = false;
+        if (arch && live.v2 && live.v2.review) {
+          live.v2.review.pending = false;
+          if (failed.size) Object.assign(live.v2.review, { ai: failed.has('off') ? 'off' : 'failed', stopped: true });
+        }
         if (arch) {
           saveSession(sessionStore(), state);
           /* Only from the waiting page itself: a creator who left it is not pulled back. It is replaced in the history, so the
            * browser's Back goes to the description and not to a page that has finished waiting. */
-          if (state.screen === 'route' && state.routeStep === 'matching') {
+          if (state.screen === 'route' && state.routeStep === 'matching' && failed.size) renderScreen(ctx);
+          else if (state.screen === 'route' && state.routeStep === 'matching') {
             navigate(ctx, { screen: 'route', step: routeNextStep(data, state) }, { replace: true });
           }
           return;
         }
       }
       actions.routeNext();
+    },
+
+    /** The AI did not answer and the creator goes on without it: the pages after this say so, with Try again. */
+    describeCarryOn() {
+      const rv = ((state.design.route || {}).v2 || {}).review;
+      if (rv) rv.stopped = false;
+      navigate(ctx, { screen: 'route', step: routeNextStep(data, state) }, { replace: true });
     },
 
     routeNext() {
