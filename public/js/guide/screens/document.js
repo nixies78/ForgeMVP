@@ -19,12 +19,13 @@ import { missingSteps } from '../../design-record.js';
 import { paintCover } from '../../gdd-cover-art.js';
 import { ensureContrast } from '../../style/palette-logic.js';
 import { recordFromState } from '../state.js';
+import { heroPicOf } from '../walk.js';
 import { describeMissing } from './signoff.js';
 
 export const docOf = (ctx) => {
   const { data, state, lib } = ctx;
   const d = state.design;
-  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null });
+  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state) });
 };
 
 export function renderDocument(ctx) {
@@ -146,6 +147,7 @@ function block(ctx, doc, b) {
     case 'classes': return classesBlock(b);
     case 'callout': return h('p', { class: 'gdd-callout' }, b.text);
     case 'mockups': return mockupsBlock(b);
+    case 'pictures': return h('div', { class: 'gdd-blk' }, titleOf(b), h('div', { class: 'gdd-pics' }, ...(b.items || []).filter((x) => x.src).map((x) => h('figure', { class: `gdd-pic${b.plain ? ' is-plain' : ''}` }, h('img', { src: x.src, alt: x.label }), h('figcaption', {}, h('strong', {}, x.label), x.line ? h('span', {}, x.line) : null)))), b.note ? h('p', { class: 'gdd-note' }, b.note) : null);
     default: return null;
   }
 }

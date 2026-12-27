@@ -17,7 +17,7 @@ import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
 import { recordFromState, routeSteps, routeStepOf } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon, packIcon, toneIcon, v2AnswerIcon, worldIcon, lookPicture } from '../choice-icon.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon, worldIcon } from '../choice-icon.js';
 import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { MAX_WORDS, cleanWords } from '../described.js';
 import { archOf, settleRoute, isFirm, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
@@ -418,10 +418,6 @@ function designRows({ state, lib, data }) {
   if (s) rows.push({ key: 'world-setting', step: 'setting', label: 'Where it is set', answer: s.label, pic: () => worldIcon(s.icon), source: src(got.picked || c.setting, (got.sure || {}).setting) });
   const themes = themeList(d.themes).slice(0, MAX_THEMES).map((id) => themeById(lib, id)).filter(Boolean);
   if (themes.length) rows.push({ key: 'world-theme', screen: 'theme', label: 'What it is about', answer: themes.map((t) => t.label).join(' and '), pic: () => worldIcon(themes[0].icon), source: src(c.theme, (got.sure || {}).themes) });
-  const look = lib && lib.looks && d.artStyle && lib.looks.styles[d.artStyle];
-  if (look && !isRealBrand(state.brandKey)) rows.push({ key: 'world-style', screen: 'lookpick', label: 'How it looks', answer: look.label, pic: () => h('span', { class: 'g-review-pic' }, lookPicture('styles', look.id, 'g-review-look')), source: src(c.artStyle || c.lookPick, (got.sure || {}).style) });
-  const tone = lib && (lib.tone || {})[d.tone];
-  if (tone) rows.push({ key: 'tone', screen: 'tone', label: 'The feeling', answer: tone.label, pic: () => toneIcon(tone), source: src(c.tone, false) });
   const make = (key, label, answer, picked) => (answer ? rows.push({ group: 'make', key, screen: key, label, answer, source: picked ? 'you' : 'usual' }) : 0);
   const brand = isRealBrand(state.brandKey) ? (data.brands.find((b) => b.id === state.brandKey) || {}).label : 'Original game';
   make('brand', 'Brand', brand, Boolean(state.brandKey));
@@ -454,7 +450,8 @@ const fromAi = (row) => !/^Known from/.test(row.why || '');
 
 /**
  * "Here's your game" (2026-12-27): the one screen that replaces the pages of guesses to confirm. The main answers are picture tiles; click
- * one to change it. Every other answer is behind "See all answers", each with where it came from. Accepting it makes the document.
+ * one to change it. Every other answer is behind "See all answers", each with where it came from. Next leads into the design walk (walk.js):
+ * the age rating, the feeling, the look and the character are asked there, never guessed here. The document comes after it.
  */
 function review(ctx) {
   const { a, actions, state, arch } = ctx;
@@ -490,7 +487,7 @@ function review(ctx) {
     help: guessed ? 'Click anything that is wrong. The ones marked Guess are worth a look.' : 'Click anything that is wrong.',
     nodes: [ctx.busy ? thinkingChip(ctx) : null, h('div', { class: 'g-review-top' }, describeAgain(ctx), nameBox(ctx)), h('div', { class: 'g-review-tiles' }, ...main.map(tile)), all],
     ready: true,
-    footer: [button({ label: 'Make my design document', variant: 'primary', iconName: 'arrow', onClick: () => actions.routeFinish() })]
+    footer: [button({ label: 'Next', variant: 'primary', iconName: 'arrow', onClick: () => actions.walkStart() })]
   };
 }
 

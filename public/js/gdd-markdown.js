@@ -19,6 +19,7 @@ function blockMd(b) {
     case 'loop': return `${t || '### The core loop\n\n'}${[b.entry, ...(b.steps || [])].filter(Boolean).join(' -> ')} -> (again)\n\n${(b.outcomes || []).map((o) => `- **${o.label}:** ${o.detail}`).join('\n')}\n`;
     case 'timeline': return `${t}| Phase | When | What |\n| --- | --- | --- |\n${(b.items || []).map((p) => `| ${cell(p.label)} | ${cell(p.when)} | ${cell(p.detail)} |`).join('\n')}\n`;
     case 'classes': return `${t}${(b.classes || []).map((c) => `- \`${c.name}\` (${c.pattern}), ${c.count}: ${c.note}`).join('\n')}\n`;
+    case 'pictures': return `${t}${(b.items || []).map((x) => `- **${x.label}**${x.line ? `: ${x.line}` : ''}`).join('\n')}\n${b.note ? `\n_${b.note}_\n` : ''}`;
     case 'callout': return `> ${b.text}\n`;
     case 'mockups': return `${t}${(b.screens || []).map((s) => `#### ${s.title}\n\n_${s.caption}_\n\n${(s.callouts || []).map((c) => `${c.n}. **${c.label}** (${c.widget}): ${c.note}`).join('\n')}\n`).join('\n')}${b.hasKit ? '' : '\n_Pictures are in the PDF and on screen._\n'}`;
     case 'meter': return `${t}${b.data && b.data.line ? b.data.line : (b.data && b.data.items ? b.data.items.map((s) => `- ${s.title}: ${s.pct}%`).join('\n') : '')}\n`;

@@ -767,6 +767,29 @@ function renderBlock(flow, b) {
       });
       return;
     }
+    case 'pictures': {
+      /* Up to three across, each its own shape, its name under it. */
+      const items = b.items || [];
+      const n = Math.max(b.plain ? 2 : 1, Math.min(3, items.length));
+      const w = (CW - 10 * (n - 1)) / n;
+      const pic = (x) => { const im = IMAGES[x.key]; return im ? Math.round((w * im.height) / im.width) : 40; };
+      const cap = (x) => lines([{ text: x.label, face: 'bold', size: 8.8, colour: C.ink, lead: 1.4 }, ...(x.line ? [{ text: x.line, size: 7.8, colour: C.body, lead: 1.35 }] : [])], w);
+      const tall = Math.max(...items.map((x) => pic(x) + hOf(cap(x)))) + 8;
+      flow.ensure((title ? hOf(labelLines(title)) : 0) + tall);
+      if (title) flow.label(title);
+      flow.unit((p, y) => {
+        items.forEach((x, i) => {
+          const left = ML + i * (w + 10);
+          const high = pic(x);
+          if (IMAGES[x.key]) IM(p, x.key, left, y, w, high);
+          SR(p, left, y, w, high, C.panelEdge, 0.6);
+          drawLines(p, left, y + high + 5, cap(x));
+        });
+        return tall;
+      });
+      if (b.note) flow.para(lines([{ text: b.note, face: 'italic', size: 8.2, colour: C.muted, lead: 1.4 }], CW));
+      return;
+    }
     case 'callout': {
       const ls = lines([{ text: b.text, face: 'italic', size: 8.6, colour: C.body, lead: 1.45 }], CW - 20);
       flow.unit((p, y) => {

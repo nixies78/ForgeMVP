@@ -279,10 +279,42 @@ test('the review screen: each main answer is a picture to click, guesses are mar
     assert.ok(tiles.every((t) => t.tagName === 'BUTTON'));
     assert.match(textOf(tiles.find((t) => t.attrs['data-tile'] === 'pack')), /Single-player shooter/);
     assert.doesNotMatch(textOf(tiles.find((t) => t.attrs['data-tile'] === 'view')), /Guess/, 'known from Doom');
-    assert.match(textOf(tiles.find((t) => t.attrs['data-tile'] === 'age')), /Guess/);
+    const vague = allNodes((await described('a game')).draw('review'));
+    assert.ok(vague.some((n) => n.attrs && n.attrs['data-tile'] && /Guess/.test(textOf(n))), 'what nobody said is marked');
+    for (const key of ['age', 'tone', 'world-style']) assert.ok(!nodes.some((n) => n.attrs && (n.attrs['data-tile'] === key || n.attrs['data-row'] === key)), `${key} is chosen on its own page (2026-12-27)`);
     assert.match(text, /See all \d+ answers/);
     const keys = nodes.filter((n) => n.attrs && n.attrs['data-row']).map((n) => n.attrs['data-row']);
     assert.equal(new Set(keys).size, keys.length, 'one fact is one row');
-    assert.ok(nodes.some((n) => n.tagName === 'BUTTON' && /Make my design document/.test(textOf(n)) && !('disabled' in n.attrs)));
+    assert.ok(nodes.some((n) => n.tagName === 'BUTTON' && /^Next/.test(textOf(n).trim()) && !('disabled' in n.attrs)));
+  } finally { dataset.arch = null; }
+});
+
+test('the design walk: every page draws, the rating and the feeling are not picked for you, and Next waits for them', async () => {
+  dataset.arch = await loadArch();
+  try {
+    const { ctx } = await described('a third person adventure where you play as a small robot');
+    const { state } = ctx;
+    const { renderWalk } = await import('../public/js/guide/screens/design-walk.js');
+    const draw = () => renderWalk(ctx);
+    const next = (out) => allNodes(out).find((n) => n.tagName === 'BUTTON' && /g-btn-primary/.test(n.attrs.class || n.className || ''));
+    state.walkStep = 'age';
+    let out = draw('design');
+    assert.match(textOf(out), /We suggest PEGI \d+/);
+    assert.ok(allNodes(out).filter((n) => n.attrs && n.attrs['aria-pressed'] === 'true').length === 0);
+    assert.ok('disabled' in next(out).attrs);
+    state.design.route.age = 'pegi12';
+    state.design.walk.age = true;
+    out = draw('design');
+    assert.ok(!('disabled' in next(out).attrs));
+    state.walkStep = 'feel';
+    out = draw('design');
+    assert.match(textOf(out), /Suggested/);
+    assert.ok('disabled' in next(out).attrs);
+    state.design.tone = 'full-of-wonder';
+    state.design.walk.feel = true;
+    for (const [step, says] of [['look', /Include any references/], ['match', /Finding pictures/], ['hero', /Who is your character/]]) {
+      state.walkStep = step;
+      assert.match(textOf(draw('design')), says);
+    }
   } finally { dataset.arch = null; }
 });

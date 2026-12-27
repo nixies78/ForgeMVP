@@ -18,7 +18,7 @@ import { article, endSentence } from '../concepts/randomiser-1-slots/randomiser.
 import { mergeStyle } from './style/style.js';
 
 /** The other library files loadLibrary reads, each in its own try block. */
-const OTHER_FILES = ['inferred-defaults.json', 'settings-drafted.json', 'setting-groups.json', 'tones-drafted.json', 'tone-families.json', 'play-defaults.json', 'win-conditions.json', 'looks.json', 'business.json', 'style.json', 'style-palettes.json', 'world-lists.json'];
+const OTHER_FILES = ['inferred-defaults.json', 'settings-drafted.json', 'setting-groups.json', 'tones-drafted.json', 'tone-families.json', 'play-defaults.json', 'win-conditions.json', 'looks.json', 'business.json', 'style.json', 'style-palettes.json', 'world-lists.json', 'look-pictures.json'];
 
 /** Library kinds, the key a record uses to choose an entry, and the file each lives in. */
 export const KINDS = {
@@ -121,6 +121,12 @@ export async function loadLibrary(fetchOne) {
     lib.worldLists = await fetchJson('world-lists.json');
   } catch {
     lib.worldLists = null;
+  }
+  /* The real pictures of each look, for the look step (2026-12-27, look-match.js). */
+  try {
+    lib.lookPictures = await fetchJson('look-pictures.json');
+  } catch {
+    lib.lookPictures = null;
   }
   return lib;
 }

@@ -1,6 +1,6 @@
 /**
  * review.js - the answers the review screen shows ("Here's your game", 2026-12-27): every answer the design has, once, with where it came
- * from; the dozen that say what the game is are the picture tiles, the rest sit behind "See all answers".
+ * from; the ones that say what the game is are the picture tiles, the rest sit behind "See all answers".
  *
  * One fact is one row. The setup's rules that only repeat a design answer (how it is won, what happens when you are out, how the fights
  * are arranged) are worked out from it (facts.js) and are not listed again.
@@ -30,7 +30,9 @@ const trim = (prompt) => String(prompt || '').replace(/\?.*$/, '').trim();
 export const shortLabel = (q) => SHORT_LABEL[q.key || q.id] || (trim(q.prompt).length <= 34 ? trim(q.prompt) : `${trim(q.prompt).slice(0, 34).replace(/\s+\S*$/, '')}...`);
 
 /** The tiles, in the order they are shown. */
-export const MAIN = ['pack', 'players', 'sides', 'activity', 'world-setting', 'world-theme', 'world-style', 'view', 'worldShape', 'win', 'failure', 'session', 'age'];
+export const MAIN = ['pack', 'players', 'sides', 'activity', 'world-setting', 'world-theme', 'view', 'worldShape', 'win', 'failure', 'session'];
+/** Asked on pages of their own after this screen (guide/walk.js, 2026-12-27, Edward: "a choice I want them to consciously make"), so never shown here. */
+export const ON_THE_WALK = new Set(['age', 'tone', 'world-style']);
 
 const DERIVED_RULES = new Set(['loop_win', 'win_condition', 'respawns', 'reboot', 'loop_rounds', 'rounds']);
 /** A rules question that only repeats a design answer: never shown, it follows that answer. */
@@ -78,7 +80,7 @@ export function answerRows(arch, a, { world = [] } = {}) {
 
 /** The rows split for the screen: { main: the tiles, groups: [{ id, title, rows }] } (the groups hold every row, the tiles' too). */
 export function reviewAnswers(arch, a, opts = {}) {
-  const rows = answerRows(arch, a, opts);
+  const rows = answerRows(arch, a, opts).filter((x) => !ON_THE_WALK.has(x.key));
   const main = MAIN.map((k) => rows.find((x) => x.key === k)).filter(Boolean);
   return { main, groups: GROUPS.map(([id, title]) => ({ id, title, rows: rows.filter((x) => x.group === id) })).filter((g) => g.rows.length) };
 }

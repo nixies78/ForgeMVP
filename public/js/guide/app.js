@@ -51,6 +51,9 @@ import { renderSetting } from './screens/setting.js';
 import { renderTheme } from './screens/theme.js';
 import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
+import { agreeLook } from '../look-match.js';
+import { heroPicOf, walkActions, walkStepOf } from './walk.js';
+import { renderWalk } from './screens/design-walk.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
 import { applyLookGuesses, readLookWords, markTheirs, newRef, tidyRefs, traitsFor, guessKind, MAX_REFS, MAX_TEXT } from '../look-direction.js';
@@ -72,6 +75,7 @@ const SCREENS = {
   home: renderHome,
   scope: renderScope,
   route: renderRoute,
+  design: renderWalk,
   category: renderCategory,
   gametype: renderGameType,
   question: renderQuestion,
@@ -120,6 +124,7 @@ const SCREEN_TITLES = {
   home: 'Design a game',
   scope: 'How big is this project',
   route: 'How it plays',
+  design: 'Your design',
   category: 'Game category',
   gametype: 'Game type',
   question: 'Questions',
@@ -713,7 +718,7 @@ function createActions(ctx) {
      * the route, it stops being a guess, what hangs on it follows (refill), and the guide goes to the next question still open or to
      * the review screen. Picking what was already highlighted is an answer too.
      */
-    routeAnswer(key, mutate = null, { stay = false } = {}) {
+    routeAnswer(key, mutate = null, { stay = false, draw = true } = {}) {
       const arch = archOf(data);
       const onTheWay = arch && routeSteps(data, state).includes(stepOfKey(key));
       /* Last: every call of routeAnswers hands over a new route object. */
@@ -732,6 +737,7 @@ function createActions(ctx) {
       RouteEngine.normalize(a);
       refill(arch, a, key);
       invalidateSignoff(ctx);
+      if (!draw) return;
       if (stay) renderScreen(ctx);
       else actions.routeNext();
     },
@@ -1566,7 +1572,7 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null };
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state) };
         let doc;
         let images = {};
         if (structure === 'pro') {
@@ -1574,6 +1580,7 @@ function createActions(ctx) {
           doc = buildProDocument(input);
           /* the three screens, drawn on the Style stage's own scene pictures and UI kit, at 2560 x 1440 */
           images = await mockJpegs({ lib: ctx.lib, record: input.record || recordFromState(state), name: doc.meta.name }).catch(() => ({}));
+          Object.assign(images, await pictureJpegs(doc));
           if (doc.cover.pic) {
             const { coverJpeg } = await import('../gdd-cover-art.js');
             const jpeg = await coverJpeg(doc.cover.pic.src, doc.cover.tones).catch(() => null);
@@ -1592,7 +1599,7 @@ function createActions(ctx) {
     async downloadMarkdown() {
       const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
       const d = state.design;
-      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null });
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state) });
       saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
     },
 
@@ -2106,6 +2113,19 @@ function createActions(ctx) {
       navigate(ctx, { screen: 'home' });
     }
   };
+  /* The design walk after "Here's your game" (walk.js). */
+  Object.assign(actions, walkActions(ctx, {
+    navigate: (route, options) => navigate(ctx, route, options),
+    render: () => renderScreen(ctx),
+    record: () => recordFromState(state),
+    touched: () => invalidateSignoff(ctx),
+    save: () => saveSession(sessionStore(), state),
+    finish: () => actions.routeFinish(),
+    answerAge: (id) => actions.routeAnswer('age', (a) => { a.age = id; }, { draw: false }),
+    postJson,
+    getJson: async (url) => (await fetch(url)).json(),
+    cutSheet
+  }));
   return actions;
 }
 
@@ -2175,6 +2195,7 @@ function settleReview(ctx) {
   if (state.gameTypeKey !== key) switchGameType(ctx, key);
   applyRouteToState(state, data, lib);
   applyWorldReview(state.design, a, lib);
+  agreeLook(state.design, key, lib);
   fillDefaults(ctx);
   guessProfile(ctx);
   return true;
@@ -2488,12 +2509,20 @@ function renderScreen(ctx) {
   /* A message about something on one page ("write a few words first") goes when that page does. */
   if (state.notice && state.notice.on && state.notice.on !== state.screen) state.notice = null;
   ensureFront(ctx);
-  if (state.screen === 'route' && archOf(data) && routeStepOf(data, state) === 'review') {
+  if (archOf(data) && (state.screen === 'design' || (state.screen === 'route' && routeStepOf(data, state) === 'review'))) {
     reopenReview(state);
     state.routeEdit = false;
     if (settleReview(ctx)) {
       const v = v2Of(state.design.route);
       v.review = { ...(v.review || {}), seen: true, done: false };
+    }
+  }
+  /* A page of the design walk past a choice not made yet opens on that choice, and the address says so. */
+  if (state.screen === 'design') {
+    const step = walkStepOf(data, state);
+    if (state.walkStep !== step) {
+      state.walkStep = step;
+      window.history.replaceState(null, '', toHash({ screen: 'design', step }));
     }
   }
   const renderer = SCREENS[state.screen] || SCREENS.home;
@@ -2589,6 +2618,44 @@ function updateProgress(ctx) {
   if (els.progressLabel) els.progressLabel.textContent = `${percent}%`;
   const track = document.getElementById('progressTrack');
   if (track) track.setAttribute('aria-valuenow', String(percent));
+}
+
+/** A sheet of sketches cut into its figures: each centred on a white square, as a small JPEG that is kept with the game. */
+async function cutSheet(src, boxes) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const size = 360;
+  return (boxes || []).map((b) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+    const g = canvas.getContext('2d');
+    g.fillStyle = 'white';
+    g.fillRect(0, 0, size, size);
+    const k = Math.min((size - 16) / b.w, (size - 16) / b.h);
+    g.drawImage(img, b.x, b.y, b.w, b.h, (size - b.w * k) / 2, (size - b.h * k) / 2, b.w * k, b.h * k);
+    return canvas.toDataURL('image/jpeg', 0.84);
+  });
+}
+
+/** The document's own pictures (the looks picked) as JPEGs for the PDF: { [key]: { width, height, data } }. */
+async function pictureJpegs(doc) {
+  const out = {};
+  const items = doc.sections.flatMap((s) => s.blocks).filter((b) => b.type === 'pictures').flatMap((b) => b.items);
+  await Promise.all(items.filter((x) => x.src).map(async (x) => {
+    try {
+      const img = new Image();
+      img.src = x.src;
+      await img.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+      const g = canvas.getContext('2d');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (blob) out[x.key] = { width: canvas.width, height: canvas.height, data: new Uint8Array(await blob.arrayBuffer()) };
+    } catch { /* the PDF says which picture is missing by its name */ }
+  }));
+  return out;
 }
 
 function errorPanel(error) {

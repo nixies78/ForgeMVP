@@ -22,6 +22,7 @@ import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
+import { walkSteps, walkStepOf } from './walk.js';
 import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
 export const SCREENS = [
@@ -30,6 +31,8 @@ export const SCREENS = [
   'scope',
   /* The gameplay question route (route/, screens/route.js): one screen, one step at a time (#/route/<step>). */
   'route',
+  /* The design walk (2026-12-27, walk.js): age rating, feeling, look, pictures, character, after "Here's your game". */
+  'design',
   'category',
   'gametype',
   'question',
@@ -84,6 +87,9 @@ export const PROGRESS = {
   /* The route's steps share the band between Home and Camera. */
   routeBase: 3,
   routeBand: 34,
+  /* The design walk sits between the route and the document. */
+  walkBase: 40,
+  walkBand: 18,
   category: 4,
   gametype: 10,
   questionBase: 16,
@@ -270,6 +276,10 @@ export function recordFromState(state) {
     controls: d.controls || null,
     win: d.win || null,
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, d[f] || null])),
+    ...(d.worldStyle ? { worldStyle: d.worldStyle } : {}),
+    /* The design walk (walk.js): the pictures picked, and the character in the creator's words. */
+    ...(d.walk && d.walk.picks ? { lookPicks: d.walk.picks } : {}),
+    ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
     paletteOwn: d.paletteOwn || null,
     paletteMade: d.paletteMade || null,
     setting: isRealBrand(state.brandKey) ? null : d.setting,
@@ -483,6 +493,10 @@ export function progressFor(dataset, state, options = {}) {
       const at = found < 0 ? list.length - 1 : found;
       return Math.round(PROGRESS.routeBase + (at / Math.max(list.length, 1)) * PROGRESS.routeBand);
     }
+    case 'design': {
+      const list = walkSteps(dataset, state);
+      return Math.round(PROGRESS.walkBase + (list.indexOf(walkStepOf(dataset, state)) / list.length) * PROGRESS.walkBand);
+    }
     case 'category':
       return PROGRESS.category;
     case 'gametype':
@@ -667,10 +681,12 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
+const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', look: 'Look', match: 'Pictures', hero: 'Character', sketch: 'Sketches' };
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
   scope: 'Before you start',
+  design: 'Your design',
   route: 'Part 1 · How it plays', question: 'Part 1 · How it plays', camera: 'Part 1 · How it plays', controls: 'Part 1 · How it plays', win: 'Part 1 · How it plays', shape: 'Part 1 · How it plays',
   brand: 'Brand', restriction: 'Brand',
   setting: 'Part 2 · How it looks', tone: 'Part 2 · How it looks', artfamily: 'Part 2 · How it looks',
@@ -715,6 +731,8 @@ function baseTrail(dataset, state) {
       const step = routeStepOf(dataset, state);
       return [home, backTo('Scope', '#/scope'), { label: routeStepTitle(dataset, state, step) }];
     }
+    case 'design':
+      return [home, backTo('Your game', '#/route/review'), { label: WALK_TITLES[walkStepOf(dataset, state)] }];
     case 'category':
       return [home, { label: 'Category' }];
 
@@ -850,7 +868,7 @@ function baseTrail(dataset, state) {
 /* ------------------------------- predecessors ------------------------------- */
 
 /** Screens whose Back is their own while the review screen is open: the route itself, and pages inside another page. */
-const REVIEW_KEEPS = new Set(['route', 'home', 'scope', 'restriction', 'artstyle', 'artfamily', 'minimap', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish']);
+const REVIEW_KEEPS = new Set(['route', 'design', 'signoff', 'home', 'scope', 'restriction', 'artstyle', 'artfamily', 'minimap', 'light', 'characters', 'buildworld', 'menus', 'hud', 'hudcontents', 'finish']);
 
 /**
  * Where "Back" goes from each screen, decided by name rather than inferred.
@@ -875,6 +893,11 @@ export function predecessor(dataset, state, lib = null) {
         if (step === 'review') return { screen: 'route', step: 'describe' };
       }
       return at > 0 ? { screen: 'route', step: steps[at - 1] } : { screen: 'scope' };
+    }
+    case 'design': {
+      const list = walkSteps(dataset, state);
+      const at = list.indexOf(walkStepOf(dataset, state));
+      return at > 0 ? { screen: 'design', step: list[at - 1] } : { screen: 'route', step: 'review' };
     }
     case 'category':
       return { screen: 'home' };
@@ -961,8 +984,8 @@ export function predecessor(dataset, state, lib = null) {
     case 'starter':
       return { screen: 'assets' };
     case 'signoff':
-      /* The document made from the review screen goes back to it. */
-      if (archOf(dataset) && state.design.route && state.design.route.v2 && state.design.route.v2.auto) return routeExit(dataset, state);
+      /* The document made at the end of the design walk goes back to its last page. */
+      if (archOf(dataset) && state.design.route && state.design.route.v2 && state.design.route.v2.auto) return { screen: 'design', step: walkSteps(dataset, state).pop() };
       return { screen: lib && lib.worldLists ? 'starter' : 'assets' };
     case 'downloads':
       return { screen: 'signoff' };

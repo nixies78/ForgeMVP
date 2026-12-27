@@ -57,7 +57,7 @@ export function memoryStore(initial = emptyList()) {
 }
 
 /** The live store: one object in a Cloud Storage bucket, authorised by the Cloud Run service account. */
-export function bucketStore(bucket, { fetchImpl = fetch } = {}) {
+export function bucketStore(bucket, { fetchImpl = fetch, object = OBJECT } = {}) {
   let token = null;
   let expires = 0;
   async function auth() {
@@ -71,7 +71,7 @@ export function bucketStore(bucket, { fetchImpl = fetch } = {}) {
     expires = Date.now() + (data.expires_in || 300) * 1000;
     return token;
   }
-  const base = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(OBJECT)}`;
+  const base = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(object)}`;
   return {
     async read() {
       const res = await fetchImpl(`${base}?alt=media`, { headers: { Authorization: `Bearer ${await auth()}` } });
@@ -81,7 +81,7 @@ export function bucketStore(bucket, { fetchImpl = fetch } = {}) {
       return { list: await res.json(), generation };
     },
     async write(list, generation) {
-      const url = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&name=${encodeURIComponent(OBJECT)}&ifGenerationMatch=${generation}`;
+      const url = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o?uploadType=media&name=${encodeURIComponent(object)}&ifGenerationMatch=${generation}`;
       const res = await fetchImpl(url, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await auth()}`, 'Content-Type': 'application/json' },

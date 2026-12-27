@@ -23,7 +23,8 @@
 import { buildGddDocument } from './gdd-document.js';
 import { describeGame, rulesFill, moneyLine, businessSummary, refByName } from './business/engine.js';
 import { rebuildDevices } from './guide/resolve.js';
-import { guideAnswers, valueLabel } from './design-record.js';
+import { guideAnswers, isRealBrand, valueLabel } from './design-record.js';
+import { lookPicks, lookPicSrc } from './look-match.js';
 import { effectiveLayoutTip } from './guide/data.js';
 import { coverArt } from './gdd-pro-art.js';
 import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.js';
@@ -50,7 +51,7 @@ export const THEMES = {
 
 const WORTH = { answers: 1, ai: 0.7, rules: 0.5, missing: 0 };
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null }) {
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, heroPic = null }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
   /* The front page in the game's own terms fills "what the game is" and the core loop in words when the detailed draft has not. */
   if (front && (front.overview || front.coreLoop)) ai = { ...(front.overview ? { overview: front.overview } : {}), ...(front.coreLoop ? { coreLoop: front.coreLoop } : {}), ...(ai || {}) };
@@ -140,8 +141,12 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   const swatchBlock = art.find((b) => b.type === 'swatches');
   const artBlocks = art.filter((b) => !(b.type === 'para' && b.title === 'Image prompt') && b.type !== 'table');
   const artLead = artBlocks.find((b) => b.type === 'para');
+  const looks = isRealBrand(record.brandKey) ? [] : lookPicks(lib, record.lookPicks);
   section('art', 'Art style and design', 'The look, the colours and the type: one coherent picture of the game.', [
     artLead ? (aiOn('artDirection') ? para('pro_art_ai', 'Art direction (AI draft)', clip(ai.artDirection, 700), { ai: true }) : artLead) : null,
+    looks.length ? { type: 'pictures', title: 'The look the creator picked', items: looks.map((x) => ({ key: `Look${x.id}`, src: lookPicSrc(x.id), label: x.label, line: x.traits })), note: 'It is the style that counts, not the place in the picture.' } : null,
+    record.heroText && record.camera !== 'first-person' ? para('pro_art_hero', 'The main character', clip(record.heroText, 400)) : null,
+    record.heroText && heroPic && record.camera !== 'first-person' ? { type: 'pictures', title: 'A sketch of the character', plain: true, items: [{ key: 'Hero', src: heroPic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,
     ...artBlocks.filter((b) => b !== artLead),
     { type: 'facts', title: 'Setting, mood and finish', items: [
       { label: 'Setting', value: facts.brand ? `The world of ${facts.brand}` : facts.setting || 'Not chosen' }, { label: 'Tone', value: facts.tone || 'Not chosen' },

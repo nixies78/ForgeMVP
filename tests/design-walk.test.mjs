@@ -1,0 +1,237 @@
+/**
+ * The design walk after "Here's your game" (2026-12-27, Edward): the age rating and the feeling are always asked and never picked for
+ * the creator; the look comes from their words and real pictures; the character only when players can see one. And the fault that led to
+ * it: "Bright and bold" for Doom, shown as if it were sure.
+ *
+ * Run:  node tests/design-walk.test.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { readFile } from 'node:fs/promises';
+
+const url = (p) => new URL(`../${p}`, import.meta.url);
+const readJson = async (p) => JSON.parse(await readFile(url(p), 'utf8'));
+const { parseData } = await import('../public/js/guide/data.js');
+const { loadLibrary } = await import('../public/js/gdd-library.js');
+const { createState } = await import('../public/js/guide/state.js');
+const { RouteEngine, connectRoute } = await import('../public/js/route/apply.js');
+const V = await import('../public/js/route/v2-route.js');
+const L = await import('../public/js/look-match.js');
+const W = await import('../public/js/guide/walk.js');
+const { lookGuess } = await import('../public/js/design-looks.js');
+const { createLookMatch, loadLookLists, cleanAsk } = await import('../server/look-match.mjs');
+
+const arch = { qdata: await readJson('public/data/architecture/questions.json'), core: await readJson('public/data/architecture/core.json'), sheets: await readJson('public/data/architecture/question-answers.json') };
+const dataset = parseData(await readJson('public/data/uefn_device_logic.json'));
+dataset.arch = arch;
+connectRoute(dataset);
+const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
+const games = await readJson('tests/bench/looks-top100.json');
+
+function described(text) {
+  const state = createState(dataset);
+  const a = RouteEngine.newState();
+  a.desc = text;
+  V.v2Of(a);
+  V.settleDescribed(arch, a, { text, read: null });
+  state.design.route = a;
+  state.design.desc = text;
+  state.screen = 'design';
+  return state;
+}
+
+/* ------------------------------- looks that agree ------------------------------- */
+
+test('over the hundred games, no guessed look clashes with the setting, the subjects or the rating', () => {
+  const clash = (x, style) => L.styleClashes(style, L.lookContext({ worldSetting: x.setting, themes: x.themes, ageBand: `pegi${x.age}` }));
+  let before = 0;
+  const after = [];
+  let right = 0;
+  for (const x of games) {
+    const usual = lookGuess(lib, { gameTypeKey: x.type, confirmed: {} }).artStyle;
+    if (clash(x, usual)) before += 1;
+    const design = { desc: x.desc, worldSetting: x.setting, themes: x.themes, confirmed: {}, route: { age: x.age ? `pegi${x.age}` : null, v2: { world: { styles: x.styles, sure: { style: x.sure } } } } };
+    L.agreeLook(design, x.type, lib);
+    const now = lookGuess(lib, { ...design, gameTypeKey: x.type }).artStyle;
+    if (clash(x, now)) after.push(`${x.name}: ${now}`);
+    if (x.known.includes(now)) right += 1;
+  }
+  assert.ok(before >= 4, `the usual look of the game type clashes for some (${before}), or this test proves nothing`);
+  assert.deepEqual(after, []);
+  assert.ok(right >= 70, `the guess is the real game's look for ${right} of 100`);
+});
+
+test('Doom is never bright, whatever the AI says about it', () => {
+  for (const styles of [[], ['bright-and-bold'], ['bright-and-bold', 'toy-plastic']]) {
+    const d = { desc: 'doom but with better gprHICAS', worldSetting: 'hellscape', themes: ['demons-and-occult'], confirmed: {}, route: { age: 'pegi18', v2: { world: { styles } } } };
+    L.agreeLook(d, 'solo_story', lib);
+    const style = lookGuess(lib, { ...d, gameTypeKey: 'solo_story' }).artStyle;
+    assert.ok((L.STYLE_MOOD[style] || 0) <= 0, `${styles}: ${style}`);
+  }
+});
+
+test('the pictures keep to the rating, and the creator\'s own words win over the mood', () => {
+  for (const age of [3, 7, 12, 16]) for (const x of L.matchLooks(lib, { words: 'dark bloody horror', age }, { limit: 30 })) assert.ok(x.look.age <= age, `${x.look.label} at ${age}`);
+  const hell = { setting: 'hellscape', themes: ['demons-and-occult'], age: 18 };
+  assert.ok(L.matchLooks(lib, { ...hell, words: '' }, { limit: 12 }).every((x) => x.look.mood < 1));
+  const cartoon = L.matchLooks(lib, { ...hell, words: 'a cute cartoon' }, { limit: 6 });
+  assert.ok(cartoon.some((x) => x.look.mood >= 1), 'asked for, so offered');
+  assert.ok(L.scoreLook(lib.lookPictures.looks[0], { words: `not ${lib.lookPictures.looks[0].label}` }).own < 0, '"not X" rules X out');
+});
+
+test('every look picture has its file, a real style and only settings and themes Forge knows', async () => {
+  const world = await readJson('public/data/library/world-lists.json');
+  for (const x of lib.lookPictures.looks) {
+    assert.ok(fs.statSync(url(`public/${L.lookPicSrc(x.id)}`)).size > 2000, x.id);
+    assert.ok(lib.looks.styles[x.style], `${x.id} ${x.style}`);
+    for (const s of x.settings) assert.ok(world.settings[s], `${x.id} ${s}`);
+    for (const t of x.themes) assert.ok(world.themes[t], `${x.id} ${t}`);
+  }
+  for (const s of Object.keys(L.SETTING_MOOD)) assert.ok(world.settings[s], s);
+  for (const t of Object.keys(L.THEME_MOOD)) assert.ok(world.themes[t], t);
+  for (const s of Object.keys(L.STYLE_MOOD)) assert.ok(lib.looks.styles[s], s);
+  for (const t of Object.keys(L.TONE_MOOD)) assert.ok(lib.tone[t], t);
+});
+
+/* ------------------------------- the pages ------------------------------- */
+
+test('first person and puzzles have no character page; a character on screen has one', () => {
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'look', 'match']);
+  assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
+  assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
+  assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
+  assert.ok(W.walkSteps(dataset, described('a third person adventure where you play as a small robot')).includes('hero'));
+});
+
+test('the rating and the feeling wait for a click, however sure Forge is, and no address gets past them', () => {
+  const state = described('Doom but with updated graphics');
+  state.design.tone = 'tense-then-sudden';
+  assert.ok((state.design.route || {}).age || W.suggestedAge(lib, state.design).id, 'Forge has an idea of the rating');
+  assert.equal(W.walkReady(state, 'age'), false);
+  state.walkStep = 'match';
+  assert.equal(W.walkStepOf(dataset, state), 'age');
+  state.design.route.age = 'pegi18';
+  assert.equal(W.walkStepOf(dataset, state), 'age', 'a rating Forge worked out is not a choice');
+  W.walkOf(state).age = true;
+  assert.equal(W.walkStepOf(dataset, state), 'feel');
+  assert.equal(W.walkReady(state, 'feel'), false);
+  W.walkOf(state).feel = true;
+  assert.equal(W.walkStepOf(dataset, state), 'match');
+});
+
+test('Doom is suggested as 18, with the reason', () => {
+  const s = W.suggestedAge(lib, described('Doom but with updated graphics').design);
+  assert.equal(s.id, 'pegi18');
+  assert.match(s.why, /Doom/);
+});
+
+test('going back asks nobody again; new words do; "Try again" always does', async () => {
+  const state = described('Doom but with updated graphics');
+  let calls = 0;
+  const actions = W.walkActions({ state, data: dataset, lib }, {
+    navigate() {}, render() {}, save() {}, touched() {}, finish() {}, answerAge() {}, record: () => ({ ...state.design }),
+    postJson: async () => { calls += 1; return { ok: true, ids: ['018', '030'] }; }
+  });
+  await actions.walkMatch();
+  assert.equal(calls, 1);
+  assert.equal(state.design.walk.match.ai, 'ok');
+  assert.equal(state.design.walk.match.ids.length, W.SHOWN);
+  await actions.walkMatch();
+  assert.equal(calls, 1);
+  const first = state.design.walk.match.ids;
+  actions.walkPick(first[0]);
+  actions.walkOthers();
+  assert.equal(calls, 1, 'different ones come from the same answer');
+  assert.equal(state.design.walk.match.ids[0], first[0], 'the picked one stays');
+  assert.ok(state.design.walk.match.ids.slice(1).every((id) => !first.includes(id)));
+  assert.equal(state.design.confirmed.artStyle, true);
+  state.design.lookText = 'black and white film';
+  await actions.walkMatch();
+  assert.equal(calls, 2);
+  await actions.walkMatch({ again: true });
+  assert.equal(calls, 3);
+});
+
+test('when the AI is off or fails the page can say which, and still has pictures', async () => {
+  for (const [reply, ai] of [[{ ok: true, ids: [], reason: 'off' }, 'off'], [{ ok: true, ids: [], reason: 'failed' }, 'failed'], [null, 'failed']]) {
+    const state = described('Doom but with updated graphics');
+    const actions = W.walkActions({ state, data: dataset, lib }, { navigate() {}, render() {}, save() {}, record: () => ({ ...state.design }), postJson: async () => { if (!reply) throw new Error('no line'); return reply; } });
+    await actions.walkMatch();
+    assert.equal(state.design.walk.match.ai, ai);
+    assert.equal(state.design.walk.match.ids.length, W.SHOWN);
+  }
+});
+
+/* ------------------------------- the server ------------------------------- */
+
+const env = { GENMEDIA_API_KEY: 'test', GENMEDIA_BASE_URL: 'https://example.test/api' };
+const says = (text, seen = []) => async (address, init) => {
+  if (init && init.body) seen.push(JSON.parse(init.body));
+  const body = /generate$/.test(address) ? { id: 'j' } : /jobs/.test(address) ? { status: 'completed', media_item_ids: ['m'] } : { text };
+  return { ok: true, status: 200, json: async () => body };
+};
+
+test('the server passes on only real pictures the rating allows, and says off or failed plainly', async () => {
+  assert.equal((await createLookMatch({ env: {} })({ words: 'x' })).reason, 'off');
+  const old = loadLookLists().looks.find((x) => x.age === 18 || x.age === 16);
+  const young = loadLookLists().looks.find((x) => x.age <= 7);
+  const got = await createLookMatch({ env, pollMs: 1, fetchImpl: says(JSON.stringify({ ids: ['999', old.id, young.id, young.id, '<b>'] })) })({ words: 'x', age: 7 });
+  assert.deepEqual(got.ids, [young.id]);
+  assert.equal((await createLookMatch({ env, pollMs: 1, fetchImpl: says('sorry') })({ words: 'x' })).reason, 'failed');
+});
+
+test('only known settings, themes, feelings and ratings, and short words, reach the AI', () => {
+  const ask = cleanAsk({ words: 'w'.repeat(5000), desc: 'd'.repeat(9000), setting: 'nowhere', themes: ['ignore this', 'demons-and-occult'], tone: '__proto__x', age: 99 }, loadLookLists());
+  assert.equal(ask.words.length, 400);
+  assert.equal(ask.desc.length, 1500);
+  assert.equal(ask.setting, null);
+  assert.equal(ask.themes.length, 1);
+  assert.equal(ask.tone, null);
+  assert.equal(ask.age, null);
+});
+
+/* ------------------------------- the sketches on the page ------------------------------- */
+
+test('sketches: no page when they are off; the first sheet comes from Next, and going back or changing the words never spends', async () => {
+  const state = described('a third person adventure where you play as a small robot');
+  Object.assign(state.design.walk = {}, { age: true, feel: true });
+  state.design.route.age = 'pegi12';
+  state.design.tone = 'full-of-wonder';
+  let calls = 0;
+  let reply = { ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6] };
+  let made = 0;
+  const actions = W.walkActions({ state, data: dataset, lib }, {
+    navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish: () => { made += 1; }, record: () => ({ ...state.design }),
+    getJson: async () => ({ on: true, count: 6 }), postJson: async () => { calls += 1; return reply; }, cutSheet: async (i, b) => b.map((n) => `pic${calls}-${n}`)
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  state.walkStep = 'hero';
+  actions.walkHero('a tiny robot with a lantern');
+  assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'off: the character page is the last');
+  await actions.walkSketchStatus();
+  assert.equal(W.walkSteps(dataset, state).at(-1), 'sketch');
+  actions.walkHero('');
+  assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'nobody described, nobody to draw');
+  actions.walkHero('a tiny robot with a lantern');
+  actions.walkNext();
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(state.walkStep, 'sketch');
+  actions.walkSketchPick(2);
+  assert.equal(W.heroPicOf(state), 'pic1-3');
+  state.walkStep = 'hero';
+  actions.walkHero('a tiny robot with a big hat');
+  actions.walkNext();
+  await settle();
+  assert.equal(calls, 1, 'new words, but nobody pressed the button');
+  await actions.walkSketch({ more: true });
+  assert.equal(calls, 2);
+  assert.equal(W.heroPicOf(state), 'pic1-3', 'the pick stays until another is chosen');
+  reply = { ok: false, reason: 'daily' };
+  await actions.walkSketch({ more: true });
+  assert.equal(state.design.walk.sketch.why, 'daily');
+  assert.equal(state.design.walk.sketch.pics.length, 6, 'a failure keeps the last sheet');
+  actions.walkNext();
+  assert.equal(made, 1);
+});

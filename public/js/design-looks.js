@@ -101,6 +101,8 @@ export function lookGuess(lib, record) {
   const nudge = looks.toneNudges[record.tone] || {};
   const g = { style: base.style, light: null, fog: null, finish: null, characters: base.characters, worldBuild: base.worldBuild, menus: base.menus, hudAmount: base.hudAmount, outfit: base.outfit };
   if (nudge.style) g.style = nudge.style;
+  /* The look worked out from the game's own world (look-match.js agreedStyle): it knows more than the game type does. */
+  if (record.worldStyle && looks.styles[record.worldStyle]) g.style = record.worldStyle;
   /* The creator's own words (the description, references, their own look) point at a style, colours and light: those come first. */
   const hints = lookHints(record);
   if (hints.artStyle && looks.styles[hints.artStyle]) g.style = hints.artStyle;

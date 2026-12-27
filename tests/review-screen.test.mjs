@@ -142,7 +142,7 @@ test('the guide waits for the reading on its own screen and leaves the review by
   const app = await readFile(new URL('../public/js/guide/app.js', import.meta.url), 'utf8');
   assert.match(app, /await Promise\.race\(\[Promise\.all\(waits\)/, 'it never waits for ever');
   const route = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
-  assert.match(route, /Make my design document/);
+  assert.match(route, /walkStart/); // into the design walk (2026-12-27), whose last page makes the document
   assert.doesNotMatch(route, /Looks right, continue/);
 });
 

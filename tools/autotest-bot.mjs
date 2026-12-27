@@ -221,7 +221,18 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
         for (let i = 0; i < 4 && !((await probe(b)) || { hash: '' }).hash.includes('/review'); i += 1) { await b.ev(`(() => { const x = [...document.querySelectorAll('button')].find((y) => y.textContent.trim() === '${done ? 'Done' : 'Back'}' && !y.disabled); if (x) x.click(); return 1; })()`); await sleep(350); }
       }
       res.transcript.push({ page: 'review', note: `${rows.length} tiles, ${right} right, ${wrongRows.length} wrong${note.length ? '; ' + note.join(', ') : ''}` });
-      await click(`[...document.querySelectorAll('button')].find((x) => /^Make my design document/.test(x.textContent.trim())).click(); 1`);
+      await click(`[...document.querySelectorAll('button')].find((x) => x.classList.contains('g-btn-primary') && /^(Next|Make my design document)/.test(x.textContent.trim())).click(); 1`);
+      continue;
+    }
+    // ---- the design walk: the suggested rating and a suggested feeling, no words for the look or the character
+    if (/^#\/design\//.test(p.hash)) {
+      if (p.primary && p.primary.disabled) {
+        const chose = await b.ev(`(() => { const t = document.querySelector('.g-walk-age.is-hint') || [...document.querySelectorAll('.g-tone-tile')].find((x) => x.querySelector('.g-tone-usual')) || document.querySelector('.g-tone-tile'); if (!t) return 0; t.click(); return 1; })()`);
+        if (chose) { res.clicks += 1; res.transcript.push({ page: p.hash.replace('#/design/', 'walk '), note: 'took the suggestion' }); }
+        await sleep(chose ? 250 : 500);
+        continue;
+      }
+      await click(`[...document.querySelectorAll('button.g-btn-primary')].filter((x) => x.offsetParent !== null).pop().click(); 1`);
       continue;
     }
     // ---- a question the guide still asks: the key's answer, or the guess that is highlighted

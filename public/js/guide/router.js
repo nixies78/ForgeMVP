@@ -31,6 +31,9 @@ export function toHash(route) {
     /* The gameplay question route is one screen with a step: #/route/players. */
     case 'route':
       return `${ROUTE_PREFIX}route${route.step ? `/${encodeURIComponent(route.step)}` : ''}`;
+    /* The design walk after "Here's your game" (walk.js): #/design/age. */
+    case 'design':
+      return `${ROUTE_PREFIX}design${route.step ? `/${encodeURIComponent(route.step)}` : ''}`;
     default:
       return `${ROUTE_PREFIX}${route.screen}`;
   }
@@ -59,6 +62,7 @@ export function parseHash(hash) {
   /* Not a screen: "wherever this design goes next". The randomiser and chat pages hand over with it. */
   if (segment === 'next') return { screen: 'next' };
   if (segment === 'setting') return { screen: 'setting', group: value || null };
+  if (segment === 'design') return { screen: 'design', step: value || null };
   if (segment === 'route') return { screen: 'route', step: value || null };
   if (SCREENS.includes(segment)) return { screen: segment };
   return { screen: 'home', unknown: segment };
@@ -71,7 +75,7 @@ export function parseHash(hash) {
  * cleared session) cannot be honoured, so it is reported rather than half-rendered.
  */
 export function applyRoute(dataset, state, route) {
-  const needsGameType = ['question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'theme', 'starter', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'downloads', 'summary', 'experience', 'walkthrough'];
+  const needsGameType = ['design', 'question', 'camera', 'controls', 'win', 'shape', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'brand', 'restriction', 'setting', 'theme', 'starter', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'downloads', 'summary', 'experience', 'walkthrough'];
   if (needsGameType.includes(route.screen) && !state.gameTypeKey) {
     return { ok: false, reason: 'no-game-type', screen: route.screen };
   }
@@ -93,6 +97,7 @@ export function applyRoute(dataset, state, route) {
   if (route.screen === 'placeholder') state.mode = route.mode || 'guided';
   if (route.screen === 'setting') state.settingGroup = route.group || null;
   if (route.screen === 'route') state.routeStep = route.step || null;
+  if (route.screen === 'design') state.walkStep = route.step || null;
   return { ok: true };
 }
 

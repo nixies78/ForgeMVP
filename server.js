@@ -29,6 +29,8 @@ import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
+import { LOOK_MATCH_PATH, createLookMatchHandler } from './server/look-match.mjs';
+import { CHARACTER_SKETCH_PATH, createCharacterSketchHandler } from './server/character-sketch.mjs';
 import { DESCRIBE_WORLD_PATH, createDescribeWorldHandler } from './server/describe-world.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
@@ -46,6 +48,8 @@ let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeAnswersHandler = null;
 let describeWorldHandler = null;
+let lookMatchHandler = null;
+let characterSketchHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 let testRunsHandler = null;
@@ -373,6 +377,18 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === DESCRIBE_WORLD_PATH) {
       describeWorldHandler = describeWorldHandler || createDescribeWorldHandler();
       describeWorldHandler(req, res);
+      return;
+    }
+    /* Which of Forge's own look pictures fit the creator's words (server/look-match.mjs). */
+    if (pathname === LOOK_MATCH_PATH) {
+      lookMatchHandler = lookMatchHandler || createLookMatchHandler();
+      lookMatchHandler(req, res);
+      return;
+    }
+    /* Six quick sketches of the creator's character (server/character-sketch.mjs). It costs money: off unless FORGE_SKETCHES=on, or --live. */
+    if (pathname === CHARACTER_SKETCH_PATH) {
+      characterSketchHandler = characterSketchHandler || createCharacterSketchHandler({ local: live });
+      characterSketchHandler(req, res);
       return;
     }
     /* The document's front page in the game's own terms (server/gdd-front.mjs): one short AI call at the end. */

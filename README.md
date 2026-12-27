@@ -180,6 +180,8 @@ fill-in, the rules-only document, a chat that is switched off).
 | --- | --- | --- | --- |
 | `POST /api/design-chat` | `server/design-chat.mjs` | one chat turn: reply, values for every field, confidence, next question | `gemini-2.5-flash-lite` (`FORGE_AI_CHAT_MODEL` or `FORGE_AI_MODEL` to change); the DeepSeek model with the switch |
 | `POST /api/business-fill` | `server/business-fill.mjs` | the 7 business case cards (GET says whether a key is set) | `gemini-2.5-flash-lite` |
+| `POST /api/look-match` | `server/look-match.mjs` | which of Forge's own look pictures fit the creator's words (it makes no picture) | `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL`) |
+| `POST /api/character-sketch` | `server/character-sketch.mjs` | one picture of six character sketches, cut into buttons. **Off unless `FORGE_SKETCHES=on`** (the local `--live` copy has it on; `off` stops it). Limits: `FORGE_SKETCH_DAILY` pictures a day for everyone (100), `FORGE_SKETCH_VISITOR` sheets a day each (5) | FLUX.3 Klein through GenMedia, about $0.01 a sheet |
 | `POST /api/gdd-write` | `server/gdd-write.mjs` | the prose of the detailed design document, marked "AI draft" | `gemini-2.5-flash` (`FORGE_AI_WRITE_MODEL`) |
 
 Results are cached per set of answers in `.local/cache/` (git-ignored). Rough cost per game: well under 2 cents
