@@ -192,3 +192,22 @@ test('earlier benchmark runs save on Postgres, once, with their real times', { s
   assert.equal(o.runs[1].started_at, '2026-12-17T14:23:04.000Z'); assert.equal(o.runs[1].spend.usd, 3.78); assert.equal(o.runs[1].working, 18.967);
   await store.close();
 });
+
+test('a run from a ForgeBench key saves on Postgres once, with its own times, group and checks', { skip: !PGlite && 'pglite not installed' }, async () => {
+  const { createService } = await import('../src/service.mjs'), { createDashboard } = await import('../src/dashboard.mjs');
+  const store = await fresh(), now = () => new Date('2026-12-18T10:00:00Z'), t = createService(store, { now }).tools, ctx = { identity: { name: 'ForgeBench', group: null, bench: true, print: 'p1' } };
+  for (let i = 0; i < 2; i++) {
+    const { build_code } = await t.start_run({ run_id: 'laptop-1/Demo_R01', cohort: 'control', game_name: 'Demo', reporter: 'laptop-1', engine: 'unreal', model: 'claude-sonnet-5-6', at: '2026-12-18T07:01:00Z', versions: { run: 'Demo_R01' } }, ctx);
+    await t.log_stage({ build_code, stage: 'building', status: 'start', at: '2026-12-18T07:01:00Z' }, ctx); await t.log_stage({ build_code, stage: 'building', status: 'done', at: '2026-12-18T07:36:00Z' }, ctx);
+    await t.record_review({ build_code, event_id: 'r', kind: 'gate', gate_passed: 5, gate_total: 6, gate_skipped: 1, gate_not_applicable: 4, at: '2026-12-18T07:39:00Z' }, ctx);
+    await t.finish_run({ build_code, outcome: 'partial', started_at: '2026-12-18T07:00:00Z', at: '2026-12-18T07:39:00Z', cost_usd: 8.78 }, ctx);
+  }
+  const o = await createDashboard(store, { now }).overview({}), r = o.runs[0]; assert.equal(o.runs.length, 1); assert.equal(r.cohort, 'control'); assert.equal(r.person, 'laptop-1'); assert.equal(r.started_at, '2026-12-18T07:00:00.000Z'); assert.equal(r.working, 39); assert.equal(r.spend.usd, 8.78);
+  assert.equal((await store.list('stages')).length, 1); assert.equal((await store.list('reviews')).length, 1); assert.equal((await store.get('builds', r.code)).versions.checks.not_applicable, 4);
+  /* two copies of each report at the same moment */
+  const both = (fn) => Promise.allSettled([fn(), fn(), fn()]), run = { run_id: 'laptop-1/Twin_R01', cohort: 'control', game_name: 'Twin', reporter: 'laptop-1', engine: 'unreal', at: '2026-12-18T08:00:00Z' };
+  await both(() => t.start_run(run, ctx)); const { build_code } = await t.start_run(run, ctx);
+  await both(() => t.log_stage({ build_code, stage: 'building', at: '2026-12-18T08:00:00Z' }, ctx)); await both(() => t.record_review({ build_code, event_id: 'r', kind: 'gate', gate_passed: 1, gate_total: 1 }, ctx)); await both(() => t.finish_run({ build_code, outcome: 'shipped', at: '2026-12-18T08:30:00Z', cost_usd: 1 }, ctx));
+  assert.equal((await store.list('builds')).length, 2); assert.equal((await store.list('games')).length, 2); for (const k of ['stages', 'reviews', 'problems']) assert.equal((await store.list(k, { build_code })).length, 1, k);
+  await store.close();
+});

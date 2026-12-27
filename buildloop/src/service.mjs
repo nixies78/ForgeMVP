@@ -4,7 +4,8 @@
  * (`now`), so an agent never has to get one right. The asset library's own rules are in library.mjs.
  */
 import crypto from 'node:crypto';
-import { GROUPS } from './report-key.mjs';
+import { GROUPS, cleanName } from './report-key.mjs';
+import { takenAt } from './screenshots.mjs';
 import { createGameMerger } from './game-merge.mjs';
 import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
@@ -35,6 +36,21 @@ const stageKind = (v) => { const k = text(v, 20) ? String(v).toLowerCase() : nul
 export function createService(store, { now = () => new Date() } = {}) {
   const merger = createGameMerger(store, { now });
   const stamp = () => iso(now());
+  /* Runs reported with a ForgeBench key: sent by a program for computers nobody sits at, sometimes hours later. For those runs only, a report
+     may say when it happened (`at`), and the same report sent again changes nothing. Everybody else's times are still the server's own. */
+  const LATE_DAYS = 90;
+  function timeOf(v) {
+    if (v == null || v === '') return stamp();
+    const t0 = now().getTime();
+    let t; try { t = takenAt(v, new Date(t0 + 9 * 60000)); } catch (e) { throw new ToolError(e.message.replace('taken_at', 'at')); }
+    if (t < t0 - LATE_DAYS * 86400000) throw new ToolError(`at is more than ${LATE_DAYS} days ago`);
+    return iso(Math.min(t, t0)); // a computer's clock can be a little fast
+  }
+  const isBench = (ctx, b) => Boolean(ctx.identity && ctx.identity.bench && (!b || (b.versions && b.versions.unattended)));
+  /* Two copies of one report can arrive at the same moment: the id is worked out from the report, so the database keeps only the first. */
+  const insertOnce = async (table, id, row) => { try { await store.insert(table, row); } catch (e) { if (!await store.get(table, id)) throw e; } };
+  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run'], SAME_START = 10 * 60000;
+  const shortHash = (...parts) => crypto.createHash('sha256').update(parts.join('|')).digest('hex');
   const library = createLibrary(store, { stamp });
   const upgrades = createUpgrades(store, { stamp });
   /** The library answers bad input with { error }: turn it into an error the agent can read. */
@@ -61,11 +77,23 @@ export function createService(store, { now = () => new Date() } = {}) {
       const engine = text(a.engine, 40) ? String(a.engine).toLowerCase() : null;
       if (!engine) throw new ToolError('engine is required (uefn, unreal, unity, godot or other)');
       if (!ENGINES.includes(engine)) throw new ToolError(`engine must be one of ${ENGINES.join(', ')}`);
-      const reporter = text((ctx.identity && ctx.identity.name) || a.reporter, 60);
+      const bench = isBench(ctx), at = bench ? timeOf(a.at) : stamp(), runId = bench ? need(a.run_id, 'run_id', 200) : null;
+      if (bench && !GROUPS.includes(a.cohort)) throw new ToolError(`cohort is required with this key: ${GROUPS.join(', ')}`);
+      const benchCode = bench ? 'FB-' + shortHash('bench-run', runId).slice(0, 10).toUpperCase() : null, sent = bench ? await store.get('builds', benchCode) : null;
+      if (sent) return { build_code: sent.build_code, game_id: sent.game_id, revision_no: sent.revision_no, harness: sent.harness, message: 'Already recorded.' };
+      if (bench) {
+        /* Somebody may have added this run from a results file first (earlier-runs.mjs). Say so, and leave that one as it is. */
+        a = { ...a, game_id: undefined, revision_of: undefined };
+        const v = a.versions && typeof a.versions === 'object' ? a.versions : {}, pc = cleanName(v.computer || a.reporter);
+        const filed = v.run && (await store.list('builds', {}, { orderBy: 'started_at', desc: true, limit: 5000 })).find((x) => x.versions && x.versions.added_later && x.versions.run === String(v.run) && x.versions.computer === pc && Math.abs(new Date(x.started_at) - new Date(at)) < SAME_START);
+        if (filed) return { build_code: filed.build_code, game_id: filed.game_id, revision_no: filed.revision_no, harness: filed.harness, already_added: true, message: 'This run was already added from a results file. Nothing more can be added to it with this key.' };
+      }
+      const reporter = text((bench && cleanName(a.reporter)) || (ctx.identity && ctx.identity.name) || a.reporter, 60);
       /* One game is one row: an explicit id wins (a merged game resolves to the one it joined); else the same person's game with the same normalised name. */
       let gid = text(a.game_id, 40), joined = false;
       if (gid) { const g0 = await store.get('games', gid); if (g0 && g0.merged_into) gid = g0.merged_into; }
       else if (a.game_name) { const m = await merger.findMatch(a.game_name, reporter); if (m) { gid = m.game_id; joined = true; } }
+      if (bench && !gid) gid = 'G-' + shortHash('bench-game', runId).slice(0, 10).toUpperCase();
       const game = await saveGame({ game_id: gid, name: joined || (gid && await store.get('games', gid)) ? null : a.game_name, engine, description: a.what_building });
       let revisionNo = 0;
       let parent = null;
@@ -73,34 +101,39 @@ export function createService(store, { now = () => new Date() } = {}) {
         parent = await ensureBuild(a.revision_of);
         revisionNo = Number(parent.revision_no || 0) + 1;
       } else {
-        const earlier = await store.list('builds', { game_id: game.game_id });
+        const earlier = (await store.list('builds', { game_id: game.game_id })).filter((x) => !bench || new Date(x.started_at) < new Date(at));
         if (earlier.length) { parent = earlier.sort((x, y) => new Date(x.started_at) - new Date(y.started_at)).pop(); revisionNo = Number(parent.revision_no || 0) + 1; }
       }
       const versions = { ...(a.versions && typeof a.versions === 'object' ? Object.fromEntries(Object.entries(a.versions).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 80)])) : {}), tools: TOOLS_VERSION };
       /* Which reporting key started this run (a fingerprint, not the key), so only that key can add pictures to it. Never taken from the caller. */
       delete versions.reported_with; if (ctx.identity && ctx.identity.print) versions.reported_with = ctx.identity.print;
-      const code = newCode('FB');
-      await store.insert('builds', {
+      delete versions.unattended; if (bench) versions.unattended = true;
+      const code = benchCode || newCode('FB');
+      await insertOnce('builds', code, {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: stamp(), status: 'running', versions
+        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: bench ? a.cohort : ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: at, status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
 
-    async log_stage(a) {
+    async log_stage(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
-      if (b.status === 'finished') throw new ToolError('this build is already finished');
       const name = need(a.stage, 'stage', 80);
       const status = String(a.status || 'start').toLowerCase();
       if (!['start', 'done', 'failed'].includes(status)) throw new ToolError('status must be start, done or failed');
-      const open = (await store.list('stages', { build_code: b.build_code })).filter((s) => s.name === name && s.status === 'open').sort((x, y) => new Date(y.started_at) - new Date(x.started_at))[0];
+      const bench = isBench(ctx, b), same = (await store.list('stages', { build_code: b.build_code })).filter((s) => s.name === name);
+      const sid = bench ? 'ST-' + shortHash(b.build_code, name).slice(0, 24) : newId();
+      if (bench && same.some((s) => s.status !== 'open')) return { stage: name, status: same.find((s) => s.status !== 'open').status, note: 'already recorded' };
+      if (b.status === 'finished') throw new ToolError('this build is already finished');
+      const t = bench ? timeOf(a.at) : stamp();
+      const open = same.filter((s) => s.status === 'open').sort((x, y) => new Date(y.started_at) - new Date(x.started_at))[0];
       if (status === 'start') {
+        if (open && bench && text(a.note, 1000)) await store.update('stages', open.id, { note: text(a.note, 1000) }); // how far it is
         if (open) return { stage: name, status: 'open', note: 'already open' };
-        await store.insert('stages', { id: newId(), build_code: b.build_code, name, status: 'open', started_at: stamp(), note: text(a.note, 1000), kind: stageKind(a.kind) });
+        await insertOnce('stages', sid, { id: sid, build_code: b.build_code, name, status: 'open', started_at: t, note: text(a.note, 1000), kind: stageKind(a.kind) });
         return { stage: name, status: 'open' };
       }
-      const t = stamp();
       if (open) {
         await store.update('stages', open.id, { status, ended_at: t, note: text(a.note, 1000) || open.note });
         return { stage: name, status, minutes: minutes(open.started_at, t) };
@@ -109,7 +142,7 @@ export function createService(store, { now = () => new Date() } = {}) {
          counts. Bellreach logged "audio done" and "polish done" with no start, which showed as 0 minutes each. */
       const ends = (await store.list('stages', { build_code: b.build_code })).map((s) => s.ended_at || s.started_at).filter(Boolean).map((x) => new Date(x).getTime());
       const from = iso(Math.max(new Date(b.started_at).getTime(), ...ends));
-      await store.insert('stages', { id: newId(), build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.', kind: stageKind(a.kind) });
+      await insertOnce('stages', sid, { id: sid, build_code: b.build_code, name, status, started_at: from, ended_at: t, note: text(a.note, 1000) || 'No start was logged: timed from the end of the stage before.', kind: stageKind(a.kind) });
       return { stage: name, status, minutes: minutes(from, t), note: 'No start was logged for this stage: call log_stage with start when a stage begins.' };
     },
 
@@ -151,9 +184,16 @@ export function createService(store, { now = () => new Date() } = {}) {
     },
 
     /** How the finished run rates: quality-gate lines ticked, benchmark scores, an overall mark. */
-    async record_review(a) {
+    async record_review(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
-      return libOut(await upgrades.review(a, b));
+      if (!isBench(ctx, b)) return libOut(await upgrades.review(a, b));
+      const id = 'RV-' + shortHash(b.build_code, need(a.event_id, 'event_id', 200)).slice(0, 24);
+      if (await store.get('reviews', id)) return { recorded: true, note: 'already recorded' };
+      const out = libOut(await upgrades.review(a, b, { id, at: timeOf(a.at) }));
+      /* Kept as earlier-runs.mjs keeps them: a check that does not apply is never in the total and never against the run. */
+      const n = (v) => Math.max(0, Math.min(1000, Math.round(Number(v) || 0))), passed = n(a.gate_passed), total = n(a.gate_total), unclear = n(a.gate_skipped);
+      await store.update('builds', b.build_code, { versions: { ...b.versions, checks: { passed, failed: Math.max(0, total - passed - unclear), unclear, not_applicable: n(a.gate_not_applicable), total } } });
+      return out;
     },
 
     async request_asset(a) {
@@ -213,10 +253,15 @@ export function createService(store, { now = () => new Date() } = {}) {
       const b = await ensureBuild(a.build_code);
       const outcome = String(a.outcome || '').toLowerCase();
       if (!['shipped', 'partial', 'abandoned'].includes(outcome)) throw new ToolError('outcome must be shipped, partial or abandoned');
+      const bench = isBench(ctx, b), t = b.status === 'finished' ? iso(b.ended_at || now()) : bench ? timeOf(a.at) : stamp();
       if (b.status !== 'finished') {
-        const t = stamp();
+        /* The first report of a run can be a little out: the finished run's own start is right. */
+        const was = new Date(b.started_at).getTime(), start = bench && a.started_at ? new Date(timeOf(a.started_at)).getTime() : was;
+        if (Math.abs(start - was) > 6 * 3600000) throw new ToolError('started_at is more than 6 hours from the start already recorded');
+        if (new Date(t).getTime() < start) throw new ToolError('the run ends before it starts');
         for (const s of await store.list('stages', { build_code: b.build_code })) if (s.status === 'open') await store.update('stages', s.id, { status: 'unclosed', ended_at: t });
-        await store.update('builds', b.build_code, { status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t });
+        if (start !== was) for (const s of await store.list('stages', { build_code: b.build_code })) if (new Date(s.started_at).getTime() === was) await store.update('stages', s.id, { started_at: iso(start) });
+        await store.update('builds', b.build_code, { ...(start !== was ? { started_at: iso(start) } : {}), status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t });
       }
       const tk = { input: Number(a.tokens_in) || 0, output: Number(a.tokens_out) || 0, cache_read: Number(a.tokens_cache_read) || 0, cache_write: Number(a.tokens_cache_write) || 0 };
       /* The harness's own cost figure (Claude's final report has one) beats an estimate from tokens. */
@@ -224,11 +269,21 @@ export function createService(store, { now = () => new Date() } = {}) {
       const already = (await store.list('problems', { build_code: b.build_code })).some((p) => p.stage === 'metrics' && /"source":"agent"/.test(p.cause || ''));
       if (!already && (cost || tk.input || tk.output || tk.cache_read || tk.cache_write)) {
         for (const k of Object.keys(tk)) tk[k] = Math.max(0, Math.min(Math.round(tk[k]), 1e12));
-        await store.insert('problems', { id: newId(), build_code: b.build_code, stage: 'metrics', error: 'Token totals reported by the agent', cause: JSON.stringify({ source: 'agent', tokens: tk, ...(cost ? { cost_usd: cost } : {}) }), fix: null, minutes_lost: null, created_at: stamp() });
+        const mid = bench ? 'M-' + shortHash(b.build_code, 'metrics').slice(0, 24) : newId();
+        await insertOnce('problems', mid, { id: mid, build_code: b.build_code, stage: 'metrics', error: 'Token totals reported by the agent', cause: JSON.stringify({ source: 'agent', tokens: tk, ...(cost ? { cost_usd: cost } : {}) }), fix: null, minutes_lost: null, created_at: bench ? t : stamp() });
       }
       const base = String(ctx.baseUrl || '').replace(/\/+$/, '');
       return { feedback_url: `${base}/feedback.html?code=${b.build_code}`, message: 'Give this link to the person you built it for. It takes one minute.' };
     }
+  };
+
+  /* A ForgeBench key only reports the runs ForgeBench started: nobody else's run, and none of the tools that read or do more. */
+  for (const [name, fn] of Object.entries(tools)) tools[name] = async (a, ctx = {}) => {
+    if (isBench(ctx)) {
+      if (!BENCH_TOOLS.includes(name)) throw new ToolError(`A ForgeBench key can't use ${name}.`);
+      if (name !== 'start_run' && !isBench(ctx, await ensureBuild(a.build_code))) throw new ToolError('That run was not started with a ForgeBench key, so this key can\'t change it.');
+    }
+    return fn(a, ctx);
   };
 
   /* ---------------------------------- pages ---------------------------------- */
@@ -287,6 +342,7 @@ export function createService(store, { now = () => new Date() } = {}) {
     try {
       const code = text(args.build_code, 40) || (result && result.build_code) || null;
       const b = code ? await store.get('builds', code) : null;
+      if (args.at && isBench({ identity }, b)) { try { at = timeOf(args.at); } catch { /* the time it arrived will do */ } }
       const bits = [];
       if (tool === 'log_stage') bits.push(`${text(args.stage, 60) || ''} ${text(args.status, 10) || 'start'}`.trim());
       else if (tool === 'report_problem') bits.push(String(text(args.error, 100) || '').replace(/\s+/g, ' '));

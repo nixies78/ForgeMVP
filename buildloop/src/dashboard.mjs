@@ -206,11 +206,13 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const [t0, t1] = [b.started_at, b.ended_at].map((x) => (x ? new Date(x).getTime() : null)); // the start_run and finish_run calls themselves land within a minute of these
     /* A ForgeBench run added afterwards has a real start and end but no reports in between, and nobody to wait for: its whole length was work. */
     const later = Boolean(b.versions && b.versions.added_later && t1 != null);
-    const rough = !later && t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
-    const spans = rough || later ? [[t0, t1]] : activeSpans(ts);
-    const active = rough || later ? elapsed : activeMinutes(ts);
+    /* The same goes for a run a ForgeBench key reported: a program built it, with nobody to wait for. */
+    const alone = Boolean(b.versions && b.versions.unattended), whole = later || (alone && t1 != null);
+    const rough = !whole && t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
+    const spans = rough || whole ? [[t0, t1]] : activeSpans(ts);
+    const active = rough || whole ? elapsed : activeMinutes(ts);
     const row = {
-      code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g, eg.group), added_later: later,
+      code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g, eg.group), added_later: later, unattended: alone,
       started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null, minutes: mins(b.started_at, b.ended_at), minutes_so_far: soFar, status: b.status, outcome: b.outcome,
       rating: fb ? fb.rating : null, engine: b.engine, harness: b.harness, model: eff.model, model_label: modelName(eff.model, { custom: eff.source === 'override' }), model_id: (findModel(eff.model) || {}).id || eff.model || null, model_reported: b.model || null, what_building: b.what_building || null, model_source: eff.source, revision: b.revision_no,
       stages: stages.length, problems: real.length, follow_ups: real.filter((p) => /follow-up/.test(p.cause || '')).length,
@@ -393,7 +395,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const sum = (k) => rows.reduce((n, r) => n + (r[k] || 0), 0);
     return {
       as_of: iso(now()), filters: { ...q }, tests_hidden: !f.tests, tests_count: allRows.filter((r) => r.test).length, total_runs: visible.length,
-      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.filter((r) => r.cohort !== 'benchmark' && !r.added_later).map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
+      kpis: { runs: rows.length, running: rows.filter((r) => r.status === 'running').length, people: new Set(rows.filter((r) => r.cohort !== 'benchmark' && !r.added_later && !r.unattended).map((r) => r.person).filter(Boolean)).size, games: new Set(rows.map((r) => r.game_id)).size,
         minutes: Math.round(sum('minutes')), working: round3(sum('working_in')), working_rough: rows.filter((r) => r.working_rough).length, problems: sum('problems'), minutes_lost: Math.round(sum('minutes_lost')), reports: sum('reports'), spend: sumSpend(rows) },
       activity: activity(d, f, rows, { bucket, by, tz: zoneOf(q.tz) }),
       models: [...visible.reduce((m, r) => m.set(groupLabel(r.model_label), (m.get(groupLabel(r.model_label)) || 0) + 1), new Map())].map(([name, runs]) => ({ name, runs, spend: sumSpend(visible.filter((r) => groupLabel(r.model_label) === name)) })).sort((a, b) => b.runs - a.runs),

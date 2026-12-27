@@ -136,7 +136,7 @@ export function createUpgrades(store, { stamp }) {
   }
 
   /** How a run was rated. Several reviews per build are fine (self, a fresh session, the person). */
-  async function review(a, build) {
+  async function review(a, build, { id = null, at = null } = {}) {
     const kind = String(a.kind || 'self').toLowerCase();
     if (!REVIEW_KINDS.includes(kind)) return { error: `kind must be one of ${REVIEW_KINDS.join(', ')}` };
     const scores = {};
@@ -149,8 +149,8 @@ export function createUpgrades(store, { stamp }) {
     const overall = numIn(a.overall, 0, 10);
     if (passed === null && total === null && overall === null && !Object.keys(scores).length) return { error: 'give at least one of gate_passed and gate_total, scores or overall' };
     const row = {
-      id: crypto.randomUUID(), build_code: build.build_code, kind, reviewer: text(a.reviewer, 120), gate_passed: passed, gate_total: total,
-      gate_skipped: intIn(a.gate_skipped, 0, 1000), scores, overall, note: text(a.note, 4000), created_at: stamp()
+      id: id || crypto.randomUUID(), build_code: build.build_code, kind, reviewer: text(a.reviewer, 120), gate_passed: passed, gate_total: total,
+      gate_skipped: intIn(a.gate_skipped, 0, 1000), scores, overall, note: text(a.note, 4000), created_at: at || stamp()
     };
     await store.insert('reviews', row);
     return { recorded: true, gate_pct: passed !== null && total ? Math.round((100 * passed) / total) : null };

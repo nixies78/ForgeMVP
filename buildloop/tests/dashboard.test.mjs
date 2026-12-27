@@ -799,3 +799,53 @@ test('earlier runs: one bad entry stops the whole file; a live run is never adde
   await send([b]); assert.equal((await s.store.list('problems')).length, 1);
   await s.close();
 });
+
+test('a ForgeBench key: made only by the signed-in dashboard; each run names its group, computer and true times; nothing doubles; still report-only', async () => {
+  const s = await start(), cookie = s.cookieOf(await s.login(PIN)), pub = async (group) => (await s.call(`/kit/mcp.json?name=laptop-1&group=${group}`)).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  const make = (o) => s.call('/api/dash/report-key', { method: 'POST', body: { name: 'ForgeBench' }, ...o }), check = (bearer) => s.call('/api/report-check', { bearer });
+  const plain = await pub('benchmark'), odd = await pub('control&bench=true&m=1');
+  for (const o of [{}, { bearer: TEAM }, { bearer: plain }]) assert.equal((await make(o)).status, 401);
+  const key = (await make({ cookie })).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
+  /* the free check */
+  const c = (await check(key)).json; assert.equal(c.ok, true); assert.deepEqual(c.groups, ['control', 'test', 'benchmark']); assert.ok(c.features.includes('at'));
+  for (const k of [plain, odd]) assert.deepEqual((await check(k)).json.features, [], 'an open key never gets these');
+  assert.equal((await check()).status, 401); assert.equal((await check(key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A'))).status, 401); assert.equal((await s.store.list('builds')).length, 0);
+  const tool = async (bearer, name, args) => { const r = (await s.call('/mcp', { method: 'POST', bearer, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json.result; return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
+  const first = { run_id: 'laptop-1/Demo_R01', cohort: 'control', game_name: 'Demo', reporter: 'laptop-1', engine: 'unreal', model: 'claude-sonnet-5-6', what_building: 'A demo', at: '2026-12-18T07:01:00+00:00', versions: { run: 'Demo_R01', unattended: 'x' } };
+  for (const [patch, why] of [[{ cohort: undefined }, /cohort is required/], [{ cohort: 'doom' }, /cohort is required/], [{ run_id: '' }, /run_id/], [{ at: '2026-12-18 07:00:00' }, /time zone/], [{ at: '2026-12-19T00:00:00Z' }, /future/], [{ at: '2026-01-01T00:00:00Z' }, /90 days/]]) assert.match((await tool(key, 'start_run', { ...first, ...patch })).error, why);
+  assert.equal((await s.store.list('builds')).length + (await s.store.list('games')).length, 0, 'a refused start leaves nothing');
+  const code = (await tool(key, 'start_run', first)).build_code; assert.equal((await tool(key, 'start_run', first)).build_code, code); assert.equal((await s.store.list('builds')).length, 1);
+  const stage = (stage, status, at, note) => tool(key, 'log_stage', { build_code: code, stage, status, at, note, kind: stage === 'checking' ? 'testing' : 'building' });
+  for (let i = 0; i < 2; i++) await stage('building', 'start', '2026-12-18T07:01:00Z');
+  await stage('building', 'start', undefined, '12 minutes so far'); let st = await s.store.list('stages'); assert.equal(st.length, 1); assert.equal(st[0].note, '12 minutes so far');
+  let row = (await s.call('/api/dash/overview', { cookie })).json.runs[0]; assert.equal(row.status, 'running'); assert.equal(row.cohort, 'control'); assert.equal(row.person, 'laptop-1');
+  const end = async () => { await stage('building', 'done', '2026-12-18T07:36:00Z'); await stage('checking', 'start', '2026-12-18T07:36:00Z'); await stage('checking', 'done', '2026-12-18T07:39:00Z');
+    await tool(key, 'record_review', { build_code: code, event_id: 'r', kind: 'gate', gate_passed: 5, gate_total: 6, gate_skipped: 1, gate_not_applicable: 4, note: 'Not fully checked', at: '2026-12-18T07:39:00Z' });
+    return tool(key, 'finish_run', { build_code: code, outcome: 'partial', started_at: '2026-12-18T07:00:00Z', at: '2026-12-18T07:39:00Z', cost_usd: 8.78, tokens_out: 5 }); };
+  await end(); assert.ok(!(await end()).error, 'all of it sent twice'); await new Promise((r) => setTimeout(r, 5100));
+  st = await s.store.list('stages'); assert.equal(st.length, 2); assert.equal((await s.store.list('reviews')).length, 1); assert.equal((await s.store.list('problems')).length, 1);
+  const d = (await s.call('/api/dash/run/' + code, { cookie })).json; row = d.run;
+  assert.equal(row.started_at, '2026-12-18T07:00:00.000Z'); assert.equal(row.minutes, 39); assert.equal(row.working, 39, 'nobody to wait for: the 36 quiet minutes were work'); assert.equal(row.spend.usd, 8.78); assert.equal(row.added_later, false);
+  assert.deepEqual(d.stages.map((x) => [x.name, x.minutes]), [['building', 36], ['checking', 3]]); assert.deepEqual(d.versions.checks, { passed: 5, failed: 0, unclear: 1, not_applicable: 4, total: 6 }); assert.equal(d.reviews[0].gate, '5/6'); assert.equal(d.versions.reported_with, undefined);
+  assert.ok(d.report_log.filter((x) => x.tool !== 'log_stage').every((x) => x.at < '2026-12-18T07:40'), 'the log shows when it happened');
+  /* the same run in a results file is already here */
+  const f = await s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs: [{ run: 'Demo_R01', group: 'control', game: 'Demo', computer: 'laptop-1', started_at: '2026-12-18T07:00:00Z', ended_at: '2026-12-18T07:39:00Z' }], confirm: true } }); assert.equal(f.json.added, 0);
+  /* a replacement key can finish the job; an ordinary key can't add its pictures; neither can read */
+  await new Promise((r) => setTimeout(r, 1100)); const next = (await make({ cookie })).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7), pic = (bearer) => s.call('/api/run-pictures', { method: 'POST', bearer, body: { build_code: code, mime: 'image/png', data: pngOf(1).toString('base64') } });
+  assert.notEqual(next, key); assert.equal((await pic(next)).status, 200); assert.equal((await pic(plain)).status, 404);
+  for (const p of ['/api/dash/overview', '/api/dash/run/' + code, '/api/builds']) assert.equal((await s.call(p, { bearer: key })).status, 401);
+  /* everybody else: the group is the key's own, and the times are the server's */
+  const o = (await tool(plain, 'start_run', { ...first, run_id: 'x', cohort: 'control' })).build_code, b = await s.store.get('builds', o); assert.equal(b.cohort, 'benchmark'); assert.equal(b.versions.unattended, undefined); assert.ok(b.started_at > '2026-12-18T10:00'); assert.notEqual(o, code);
+  const late = (await tool(plain, 'log_stage', { build_code: o, stage: 'building', at: '2026-12-18T07:01:00Z' })); assert.equal(late.status, 'open'); assert.ok((await s.store.list('stages', { build_code: o }))[0].started_at > '2026-12-18T10:00');
+  /* it can't touch a run ForgeBench didn't start, or use any other tool */
+  const before = JSON.stringify([await s.store.get('builds', o), await s.store.list('stages', { build_code: o })]);
+  for (const [n, x] of [['finish_run', { outcome: 'partial' }], ['log_stage', { stage: 'building', status: 'done' }], ['record_review', { event_id: 'r', kind: 'gate', gate_passed: 1, gate_total: 1 }]]) assert.match((await tool(key, n, { build_code: o, ...x })).error, /not started with a ForgeBench key/);
+  assert.equal(JSON.stringify([await s.store.get('builds', o), await s.store.list('stages', { build_code: o })]), before);
+  for (const n of ['find_asset', 'list_upgrades', 'report_problem']) assert.match((await tool(key, n, { build_code: code, error: 'x' })).error, /can't use/);
+  /* the other order: added from a file first, then reported. The same run comes back and stays as it is; the same name on another computer is another run */
+  const file = { run: 'Demo_R02', group: 'control', game: 'Demo', computer: 'laptop-1', started_at: '2026-12-18T08:00:00Z', ended_at: '2026-12-18T08:30:00Z' }; await s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs: [file], confirm: true } });
+  const two = { ...first, run_id: 'laptop-1/Demo_R02', at: '2026-12-18T08:03:00Z', versions: { run: 'Demo_R02', computer: 'laptop-1' } }, n0 = (await s.store.list('builds')).length, got = await tool(key, 'start_run', two);
+  assert.equal(got.already_added, true); assert.equal((await s.store.list('builds')).length, n0); assert.match((await tool(key, 'finish_run', { build_code: got.build_code, outcome: 'abandoned' })).error, /not started with/); assert.equal((await pic(key)).status, 200);
+  assert.equal((await tool(key, 'start_run', { ...two, run_id: 'laptop-2/Demo_R02', reporter: 'laptop-2', versions: { run: 'Demo_R02', computer: 'laptop-2' } })).already_added, undefined); assert.equal((await s.store.list('builds')).length, n0 + 1);
+  await s.close();
+});

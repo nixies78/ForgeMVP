@@ -5,6 +5,8 @@
  * code revokes every key, and one key can be switched off by id (BUILDLOOP_REVOKED_KEYS, a comma list of ids or "name:<Name>").
  * The key is not a secret worth much: the worst a leaked one does is add junk reports under a name; it reads nothing.
  * It may also add pictures to the runs reported with it, and only those: start_run keeps the key's fingerprint (never the key) on the run.
+ * A ForgeBench key (`m`, 2026-12-27) reports for every ForgeBench computer: each run it starts names its own group and computer and gives
+ * its true times. Only the signed-in dashboard makes one (POST /api/dash/report-key); it is still report-only.
  */
 import crypto from 'node:crypto';
 
@@ -21,12 +23,12 @@ export function createReportKeys({ secretParts = [], revoked = [], now = () => n
   const revokedSet = new Set(revoked.map((r) => String(r).trim()).filter(Boolean));
   return {
     enabled,
-    mint({ name, group } = {}) {
+    mint({ name, group, bench } = {}) {
       const n = cleanName(name) || 'Unknown';
-      const body = b64(JSON.stringify({ n, g: GROUPS.includes(group) ? group : null, t: Math.floor(now().getTime() / 1000) }));
+      const body = b64(JSON.stringify({ n, g: !bench && GROUPS.includes(group) ? group : null, ...(bench === true ? { m: 1 } : {}), t: Math.floor(now().getTime() / 1000) }));
       return `fr1.${body}.${sign(body)}`;
     },
-    /** { name, group, id } for a good key, else null. */
+    /** { name, group, id, print, bench } for a good key, else null. */
     verify(token) {
       const m = /^fr1\.([A-Za-z0-9_-]{8,400})\.([A-Za-z0-9_-]{22})$/.exec(String(token || ''));
       if (!enabled || !m) return null;
@@ -36,7 +38,7 @@ export function createReportKeys({ secretParts = [], revoked = [], now = () => n
       if (!p || typeof p.n !== 'string') return null;
       const id = m[2].slice(0, 8);
       if (revokedSet.has(id) || revokedSet.has(`name:${p.n}`)) return null;
-      return { name: cleanName(p.n) || 'Unknown', group: GROUPS.includes(p.g) ? p.g : null, id, print: crypto.createHash('sha256').update('print|' + m[0]).digest('hex').slice(0, 16) };
+      return { name: cleanName(p.n) || 'Unknown', group: GROUPS.includes(p.g) ? p.g : null, bench: p.m === 1, id, print: crypto.createHash('sha256').update('print|' + m[0]).digest('hex').slice(0, 16) };
     }
   };
 }

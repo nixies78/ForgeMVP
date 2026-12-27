@@ -8,6 +8,7 @@
  *   view code (BUILDLOOP_VIEW_CODES, short and shared; or the team code): reading /api/builds, /api/upgrades and /api/library,
  *                                                      and adding to or updating the upgrades log from upgrades.html
  *   reporting key (setup.html):  /mcp, and POST /api/run-pictures for runs reported with that same key (adds only, reads nothing)
+ *   ForgeBench key (made only by the signed-in dashboard):        the same, but each run names its own group and computer; GET /api/report-check
  *   anyone with the build code:                                  /api/feedback/<code> (read the build's name, send feedback)
  *   dashboard sign-in (DASHBOARD_PIN or SITE_PIN, a session cookie; dash-auth.mjs): /api/dash/*, and the same reads as the view code
  *   anyone:                                                      /healthz, /kit/*, the pages (their data needs the code)
@@ -117,6 +118,14 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         return json(res, out.status, out.body, out.headers);
       }
 
+      if (p === '/api/report-check') {
+        /* Is this key good, and what may it do? Changes nothing. ForgeBench asks before it starts a paid build. */
+        if (req.method !== 'GET') return json(res, 405, { error: 'GET only' }, { Allow: 'GET' });
+        const who = keys.verify(givenCode(req).toString()); if (!who) return void gate(req, res);
+        let storeOk = true; try { await store.list('builds', {}, { limit: 1 }); } catch { storeOk = false; }
+        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable'] : [] });
+      }
+
       if (p === '/api/run-pictures') {
         /* One picture for a run, from the reporting key that started that run. It can only add: listing, seeing and deleting stay with the PIN sign-in. */
         if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }, { Allow: 'POST' });
@@ -126,7 +135,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (Number(req.headers['content-length']) > MAX_PICTURE) return json(res, 413, { error: 'That picture is too big (the limit is 700 KB).' });
         const body = await readBody(req, MAX_PICTURE), b = await store.get('builds', String((body && body.build_code) || ''));
         /* The same answer for a run that is not there and for somebody else's, so a key cannot be used to find runs. */
-        if (!b || !b.versions || b.versions.reported_with !== who.print) return json(res, 404, { error: 'No run with that code was reported with this key.' });
+        if (!b || !b.versions || (b.versions.reported_with !== who.print && !(who.bench && b.versions.unattended))) return json(res, 404, { error: 'No run with that code was reported with this key.' });
         try { await shots.add({ kind: 'run', target: b.build_code, caption: body.caption, taken_at: body.taken_at, mime: body.mime, data: body.data, once: true }); return json(res, 200, { saved: true }); }
         catch (e) { if (e instanceof ShotError) return json(res, e.status, { error: e.message }); throw e; }
       }
@@ -151,6 +160,13 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
           const body = await readBody(req, 64 * 1024);
           return json(res, 200, p === '/api/dash/group' ? await dashboard.setGroup(body) : p === '/api/dash/game-group' ? await dashboard.setGameGroup(body) : await dashboard.setDefaultGroup(body));
         } catch (e) { return json(res, 400, { error: e.message }); }
+      }
+      if (p === '/api/dash/report-key' && req.method === 'POST') {
+        /* A ForgeBench key may say which group a run belongs to, so only the PIN sign-in makes one. */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        if (!keys.enabled) return json(res, 503, { error: 'Reporting keys are not set up on this server.' });
+        const token = keys.mint({ name: cleanName((await readBody(req, 4096)).name) || 'ForgeBench', bench: true });
+        return json(res, 200, { mcpServers: { 'forge-build-reporter': { type: 'http', url: `${baseUrl(req)}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
       }
       if (p === '/api/dash/earlier-runs' && req.method === 'POST') {
         /* Adding runs changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
