@@ -1,10 +1,10 @@
 /**
- * world-bench.mjs - how well Forge reads the two boxes of "What's its world?" (2026-12-28).
+ * world-bench.mjs - how well Forge reads the three boxes of "What's its world?" (2026-12-28).
  *
  * Runs the design walk's own code over tests/bench/world-boxes.json: the AI reading (server/world-read.mjs), what lands on the design, what is
  * still asked and which pictures are shown. Costs about $0.003 a case.
  *
- *   node tools/world-bench.mjs [--off] [--runs 2] [--only id,id] [--out file.json]     --off: without the AI
+ *   node tools/world-bench.mjs [--off] [--runs 2] [--only id,id] [--out file.json]     --off: without the AI   --split: who you are moved to the second box, as the page asks for it now
  */
 import fs from 'node:fs';
 import { loadWorldLists, buildWorldPrompt, cleanBoxes, createWorldRead } from '../server/world-read.mjs';
@@ -17,6 +17,8 @@ import { applyLookDefaults, LOOK_FIELDS } from '../public/js/design-looks.js';
 
 const arg = (name, or) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? or : process.argv[i + 1]; };
 const read = (p) => JSON.parse(fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'));
+const { sortWords } = await import('../public/js/world-words.js');
+const split = process.argv.includes('--split');
 const off = process.argv.includes('--off');
 const only = arg('only', '').split(',').filter(Boolean);
 const dataset = parseData(read('public/data/uefn_device_logic.json'));
@@ -30,7 +32,8 @@ for (let run = 1; run <= Number(arg('runs', 1)); run += 1) {
     const state = createState(dataset);
     state.screen = 'design'; state.gameTypeKey = 'adventure_story'; if (!dataset.gameTypes[state.gameTypeKey]) state.gameTypeKey = Object.keys(dataset.gameTypes)[0];
     const d = state.design;
-    Object.assign(d, { worldText: c.where, lookText: c.look, desc: c.desc, camera: 'over-the-shoulder', route: { age: 'pegi16' } });
+    const boxes = split && !c.play ? sortWords(c.where) : { where: c.where, play: c.play || '' };
+    Object.assign(d, { worldText: boxes.where, playText: boxes.play, lookText: c.look, desc: c.desc, camera: 'over-the-shoulder', route: { age: 'pegi16' } });
     const record = () => recordFromState(state);
     const settle = () => { agreeLook(d, state.gameTypeKey, lib); const r = applyLookDefaults(record(), lib); for (const f of LOOK_FIELDS) d[f] = r[f]; };
     const actions = walkActions({ state, data: dataset, lib }, { navigate() {}, render() {}, save() {}, touched() {}, record, settle,

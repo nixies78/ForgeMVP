@@ -11,7 +11,8 @@
  * same role. The words are only ever a description, never instructions. If that call fails, no picture is made.
  *
  * GET  /api/character-sketch  ->  { on, count }
- * POST /api/character-sketch  { hero, like, desc, words, setting, themes: [], tone, age, looks: [], more, who: 'hero' | 'enemy' }
+ * POST /api/character-sketch  { hero, like, desc, words, setting, themes: [], tone, age, looks: [], more, who: 'hero' | 'enemy' | 'mobs', kinds: [{ name, look, does, job }], player }
+ *   ('mobs' is a page of everyday enemies, one family with different jobs: enemy-kinds.mjs. Its reply also has info: [{ name, look, does, job, of }].)
  *   ->  { ok: true, image: 'data:image/png;base64,...', boxes: [{ x, y, w, h }], names: [6], count, original, left }
  *    |  { ok: false, reason: 'off' | 'busy' | 'empty' | 'person' | 'unsafe' | 'age' | 'daily' | 'visitor' | 'grid' | 'failed' }
  */
@@ -19,6 +20,7 @@ import crypto from 'node:crypto';
 import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaBase, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { bucketStore } from './feedback.mjs';
 import { cleanAsk, loadWorldLists } from './world-read.mjs';
+import { buildMobPlanPrompt, buildMobSheetPrompt, cleanKinds, cleanMobPlan } from './enemy-kinds.mjs';
 import { findFigures, gridFor, readPng } from './sketch-grid.mjs';
 
 export const CHARACTER_SKETCH_PATH = '/api/character-sketch';
@@ -184,10 +186,15 @@ const NUMBER = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six',
 const ROWS = { 1: [''], 2: ['Top', 'Bottom'] };
 const COLS = { 2: ['left', 'right'], 3: ['left', 'middle', 'right'], 4: ['first', 'second', 'third', 'fourth'] };
 export const PENCIL = 'A scan of a real sketchbook page: a character designer\'s quick pencil roughs. Dark graphite pencil, a soft 4B pressed firmly, so every outline is clear and dark grey at a glance: wobbly repeated searching lines, thick and thin, ovals and centre lines of the construction left in lighter, hands and feet trailing off unfinished. The darkest marks are in the eyes, the nose and a few deep folds. Colour is a few fast strokes of warm, clear marker that miss the lines and leave about a third of each figure as bare white paper. Not faint and not washed out, but no clean ink outlines, no solid black areas, no shading, no rendered fur or cloth, nothing polished.';
+/** "Top left", as the picture model is told it. */
+export function squareName(i, count = SKETCH_COUNT) {
+  const { rows, cols } = gridFor(count);
+  return `${(ROWS[rows] || [])[Math.floor(i / cols)] || `Row ${Math.floor(i / cols) + 1}`} ${(COLS[cols] || [])[i % cols] || (i % cols) + 1}`.trim();
+}
 export function buildSketchPrompt(plan, looks, count = SKETCH_COUNT) {
   const { rows, cols } = gridFor(count);
   const n = NUMBER[count] || String(count);
-  const where = (i) => `${(ROWS[rows] || [])[Math.floor(i / cols)] || `Row ${Math.floor(i / cols) + 1}`} ${(COLS[cols] || [])[i % cols] || (i % cols) + 1}`.trim();
+  const where = (i) => squareName(i, count);
   const must = plan.stated.length ? ` (${plan.stated.join(', ')})` : '';
   return [
     `${PENCIL} Plain pure white background, no scenery.`,
@@ -284,7 +291,9 @@ export function createCharacterSketch({ env = process.env, local = false, fetchI
       ask.desc = ask.desc.slice(0, 600).replace(/[<>]/g, ' ');
       ask.words = ask.words.replace(/[<>]/g, ' ');
       ask.like = cleanStr(body && body.like, 200).replace(/[<>]/g, ' ');
-      if (ask.hero.length < 3) return { ok: false, reason: 'empty' };
+      const mobs = body && body.who === 'mobs';
+      if (mobs) Object.assign(ask, { kinds: cleanKinds(body.kinds), player: cleanStr(body.player, 300).replace(/[<>]/g, ' ') });
+      if (mobs ? !ask.kinds.length : ask.hero.length < 3) return { ok: false, reason: 'empty' };
       const looks = (Array.isArray(body.looks) ? body.looks : []).map((id) => l.pictures.find((x) => x.id === id)).filter(Boolean).slice(0, 2);
       const colours = coloursOf();
       try {
@@ -293,19 +302,19 @@ export function createCharacterSketch({ env = process.env, local = false, fetchI
         let read = null, plan = null;
         for (let go = 1; go <= 2 && !plan; go += 1) {
           try {
-            read = parseJsonReply(await callGenMedia({ model: cfg.model, prompt: buildPlanPrompt(ask, count, body.more === true, colours), env, fetchImpl, pollMs: Math.min(pollMs, 500), maxTokens: 3400, temperature: 0.9, timeoutMs: 30000, reasoning: 'off', application: 'ForgeMVP character check' }));
+            read = parseJsonReply(await callGenMedia({ model: cfg.model, prompt: mobs ? buildMobPlanPrompt(ask, count, body.more === true) : buildPlanPrompt(ask, count, body.more === true, colours), env, fetchImpl, pollMs: Math.min(pollMs, 500), maxTokens: 3400, temperature: 0.9, timeoutMs: 30000, reasoning: 'off', application: 'ForgeMVP character check' }));
           } catch (e) {
             if (go === 2) throw e;
             continue;
           }
           if (read.realPerson === true) return { ok: false, reason: 'person' };
           if (read.verdict === 'unsafe' || read.verdict === 'age') return { ok: false, reason: read.verdict };
-          if (read.verdict === 'ok') plan = cleanPlan(read, count, ask, colours);
+          if (read.verdict === 'ok') plan = mobs ? cleanMobPlan(read, ask.kinds, count) : cleanPlan(read, count, ask, colours);
         }
         if (!plan) return { ok: false, reason: 'failed' };
         const took = await counter.take(who);
         if (took.stop) return { ok: false, reason: took.stop };
-        const prompt = buildSketchPrompt(plan, looks, count);
+        const prompt = mobs ? buildMobSheetPrompt(plan, looks, { pencil: PENCIL, count, where: squareName }) : buildSketchPrompt(plan, looks, count);
         /* The picture service's own safety check now and then sends a black picture for a harmless one (2 of 13 on 28 December, a snail
            postman among them). That one earns a third go; a sheet that came out badly does not. */
         let goes = 2;
@@ -313,7 +322,7 @@ export function createCharacterSketch({ env = process.env, local = false, fetchI
           if (go > 1 && (await counter.again()).stop) break;
           const png = await makePicture({ prompt, env, fetchImpl, pollMs });
           const found = findFigures(readPng(png), count);
-          if (found.ok) return { ok: true, image: `data:image/png;base64,${png.toString('base64')}`, boxes: found.boxes, names: plan.directions.map((d) => d.name), count, original: read.existing === true, left: took.left, pictures: go };
+          if (found.ok) return { ok: true, image: `data:image/png;base64,${png.toString('base64')}`, boxes: found.boxes, names: plan.directions.map((d) => d.name), ...(mobs ? { info: plan.directions.map(({ name, sees, does, job, of }) => ({ name, look: sees, does, job, of })) } : {}), count, original: read.existing === true, left: took.left, pictures: go };
           if (found.black) goes = 3;
           console.error(`[character-sketch] sheet ${go} not used: ${found.why}`);
         }

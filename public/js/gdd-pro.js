@@ -33,6 +33,7 @@ import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.j
 import { buildMockups, widgetRows } from './gdd-mockups.js';
 import { purposeOf, timelineOf, depthOf, depthFor, dropsSection } from './project-scope.js';
 import { normalizePlan, planIsAnswered, describePlan, HOW, FALLBACK_LINE, BASES, SOURCES } from './assets-plan.js';
+import { jobOf } from './enemy-jobs.js';
 import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -53,7 +54,7 @@ export const THEMES = {
 
 const WORTH = { answers: 1, ai: 0.7, rules: 0.5, missing: 0 };
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, heroPic = null, foePic = null }) {
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, heroPic = null, foePic = null, mobs = null }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
   /* The front page in the game's own terms fills "what the game is" and the core loop in words when the detailed draft has not. */
   if (front && (front.overview || front.coreLoop)) ai = { ...(front.overview ? { overview: front.overview } : {}), ...(front.coreLoop ? { coreLoop: front.coreLoop } : {}), ...(ai || {}) };
@@ -150,9 +151,9 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     looks.length ? { type: 'pictures', title: 'The look the creator picked', items: looks.map((x) => ({ key: `Look${x.id}`, src: lookPicSrc(x.id), label: x.label, line: x.traits })), note: 'It is the style that counts, not the place in the picture.' } : null,
     record.worldText && !isRealBrand(record.brandKey) ? para('pro_art_world', 'The world, in the creator\'s words', clip(record.worldText, 600)) : null,
     record.castText && !isRealBrand(record.brandKey) ? para('pro_art_cast', 'Who else is in it', clip(record.castText, 300)) : null,
-    record.heroText && record.camera !== 'first-person' ? para('pro_art_hero', 'The main character', clip(record.heroText, 400)) : null,
+    record.heroText ? para('pro_art_hero', record.camera === 'first-person' ? 'Who the player is (never seen, but it is who they are)' : 'The main character', clip(record.heroText, 400)) : null,
     record.heroText && heroPic && record.camera !== 'first-person' ? { type: 'pictures', title: 'A sketch of the character', plain: true, items: [{ key: 'Hero', src: heroPic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,
-    record.foeText && !isRealBrand(record.brandKey) ? para('pro_art_foe', record.camera === 'first-person' ? 'Who the player sees the most' : 'The main enemy or rival', clip(record.foeText, 400)) : null,
+    record.foeText && !isRealBrand(record.brandKey) ? para('pro_art_foe', record.foeRole === 'boss' ? 'The boss' : record.foeRole === 'rival' ? 'The main rival' : record.camera === 'first-person' ? 'Who the player sees the most' : 'The main enemy or rival', clip(record.foeText, 400)) : null,
     record.foeText && foePic && !isRealBrand(record.brandKey) ? { type: 'pictures', title: 'A sketch of them', plain: true, items: [{ key: 'Foe', src: foePic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,
     ...artBlocks.filter((b) => b !== artLead),
     { type: 'facts', title: 'Setting, mood and finish', items: [
@@ -160,6 +161,19 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
       { label: 'Art style', value: facts.art || 'Not chosen' }, { label: 'Camera', value: facts.camera || 'Not chosen' }
     ] }
   ], tally([origin('artFamily'), origin('artStyle'), origin('palette'), origin('light'), origin('tone'), origin('finish'), aiOr('artDirection')]));
+
+  /* ================= The everyday enemies ================= */
+  const foes = isRealBrand(record.brandKey) ? [] : mobs && mobs.length ? mobs : Array.isArray(record.enemies) ? record.enemies : [];
+  if (foes.length) {
+    const called = (x, i) => x.name || (foes.length > 1 ? `Enemy ${i + 1}` : 'The enemy');
+    const pics = foes.flatMap((x, i) => (x.pics || []).map((src, n) => ({ key: `Mob${i + 1}_${n + 1}`, src, label: called(x, i), line: x.does || '' })));
+    section('enemies', 'Everyday enemies', `The ordinary enemies players meet on the levels: ${foes.length} ${foes.length === 1 ? 'type' : 'types'}, each made once and used many times.`, [
+      ...foes.map((x, i) => para(`pro_enemy_${i + 1}`, called(x, i), clip([x.look && x.look.replace(/[.\s]*$/, '.'), x.does && `What it does: ${x.does.charAt(0).toLowerCase()}${x.does.slice(1).replace(/[.\s]*$/, '.')}`].filter(Boolean).join(' '), 560))),
+      pics.length ? { type: 'pictures', title: 'Sketches', plain: true, items: pics, note: 'Quick AI sketches to show the idea, not final art.' } : null,
+      foes.some((x) => jobOf(x.job)) ? { type: 'table', title: 'Building them (numbers to start from, then play and change)', head: ['Enemy', 'Job', 'Takes', 'Speed', 'How many', 'How it behaves'], rows: foes.filter((x) => jobOf(x.job)).map((x) => { const j = jobOf(x.job); return [called(x, foes.indexOf(x)), j.label, j.health, j.speed, j.many, j.build]; }), weights: [1.3, 1.1, 0.8, 1.2, 1.1, 3.2] } : null,
+      { type: 'list', title: 'To keep them one family, and quick to make', items: ['Share materials, colours and the eyes or badge across all of them.', 'Build the first one, get it working in a level, then change its shape and numbers for the next.', 'Players should know which one is coming from its outline alone.', 'Meet each one alone the first time, then mix them.'] }
+    ], tally([(record.enemies || []).length ? 'answers' : 'rules', 'rules']));
+  }
 
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */

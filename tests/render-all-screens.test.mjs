@@ -330,7 +330,7 @@ test('the design walk: every page draws, the rating starts on 12, and Next waits
     assert.ok('disabled' in next(out).attrs);
     state.design.tone = 'full-of-wonder';
     state.design.walk.feel = true;
-    for (const [step, says] of [['world', /Where is it set, and who is in it[\s\S]*Games, films, art, toys: anything/], ['found', /Working out your world/], ['colour', /Pick your colours/], ['hero', /What does your character look like/], ['foe', /What does the main enemy look like/]]) {
+    for (const [step, says] of [['world', /Where is it set\?[\s\S]*Who do you play as\?[\s\S]*What should it look like\?/], ['found', /Working out your world/], ['colour', /Pick your colours/], ['hero', /What does your character look like/], ['mobs', /What do you fight\?[\s\S]*Add a boss/]]) {
       state.walkStep = step;
       if (step === 'found') state.design.walk.world = true;
       if (step === 'hero') Object.assign(state.design, { palette: 'dark-one-glow', confirmed: { ...state.design.confirmed, palette: true } });

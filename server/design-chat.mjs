@@ -192,6 +192,7 @@ function publicRecord(record) {
   /* The guide's first box: how it plays, never where it is set or how it looks. */
   if (record.playsLike) out.playsLikeForHowItPlaysOnly = record.playsLike;
   if (record.worldText) out.worldInTheirWords = record.worldText;
+  if (record.playText) out.thePlayerIs = record.playText;
   if (record.castText) out.otherCharacters = record.castText;
   if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;

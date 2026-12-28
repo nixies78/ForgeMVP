@@ -54,7 +54,7 @@ import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { agreeLook } from '../look-match.js';
 import { carryWorld, worldPartOf } from '../world-words.js';
-import { foePicOf, heroPicOf, walkActions, walkStepOf } from './walk.js';
+import { foePicOf, heroPicOf, mobsOf, walkActions, walkStepOf } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
@@ -837,7 +837,7 @@ function createActions(ctx) {
             heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
             /* What they said about the world already waits in its own box, in their words, so nobody types it twice. */
-            if (current()) carryWorld(state.design, (fromAi && !fromAi.reason && fromAi.world) || (fromAi && fromAi.ok && !fromAi.reason ? '' : worldPartOf(text)));
+            if (current()) carryWorld(state.design, (fromAi && !fromAi.reason && fromAi.world) || (fromAi && fromAi.ok && !fromAi.reason ? '' : worldPartOf(text)), text);
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
             return true;
@@ -1551,7 +1551,7 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state) };
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) };
         let doc;
         let images = {};
         if (structure === 'pro') {
@@ -1578,7 +1578,7 @@ function createActions(ctx) {
     async downloadMarkdown() {
       const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
       const d = state.design;
-      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state) });
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) });
       saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
     },
 
@@ -2475,7 +2475,7 @@ let drawnAt = null;
 function frontStamp(state, data) {
   const r = recordFromState(state);
   const v2 = r.route && r.route.v2 ? { a: r.route.v2.answers, p: r.route.v2.pack } : null;
-  return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), ...(r.worldText ? { world: r.worldText } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
+  return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), ...(r.worldText ? { world: r.worldText } : {}), ...(r.playText ? { play: r.playText } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
 }
 
 function ensureFront(ctx) {

@@ -40,7 +40,7 @@ export const lookPicks = (lib, text) => String(text || '').split(',').map((id) =
 export function lookContext(record) {
   const r = record || {};
   const age = ratingOf((r.route && r.route.age) || r.ageBand);
-  return { words: String(r.lookText || ''), desc: [r.desc, r.worldText].map((x) => String(x || '').trim()).filter(Boolean).join('. '), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
+  return { words: String(r.lookText || ''), desc: [r.desc, r.worldText, r.playText].map((x) => String(x || '').trim()).filter(Boolean).join('. '), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
 }
 
 /** How dark or bright the world itself is: the place and the subjects together, or null when neither says. */

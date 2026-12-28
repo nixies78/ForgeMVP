@@ -128,10 +128,10 @@ test('the HUD suits the kind of game, and every kind has one', () => {
 /* ------------------------------- who gets a page ------------------------------- */
 
 test('enemies: instead of the character in first person, after it elsewhere, and none in a plain puzzle', () => {
-  const people = (text, o) => walk(text, o).steps().filter((s) => ['hero', 'foe'].includes(s));
-  assert.deepEqual(people('Doom but with updated graphics'), ['foe']);
+  const people = (text, o) => walk(text, o).steps().filter((s) => ['hero', 'mobs', 'foe'].includes(s));
+  assert.deepEqual(people('Doom but with updated graphics'), ['mobs']);
   assert.deepEqual(people('Mario Kart on the moon'), ['hero', 'foe']);
-  assert.deepEqual(people('a third person adventure where you play as a fox', { cast: 'a wicked wolf that hunts you' }), ['hero', 'foe']);
+  assert.deepEqual(people('a third person adventure where you play as a fox', { cast: 'a wicked wolf that hunts you' }), ['hero', 'mobs']);
   assert.deepEqual(people('a calm puzzle game where you match coloured tiles'), []);
   const role = (text, cast = '') => { const g = walk(text, { cast }); return W.foeOf(arch, g.d); };
   assert.deepEqual(role('Doom but with updated graphics'), { role: 'enemy', instead: true });
@@ -145,15 +145,15 @@ test('enemies: instead of the character in first person, after it elsewhere, and
   assert.equal(W.foeOf(null, { camera: 'over-the-shoulder', castText: 'friendly villagers' }), null);
 });
 
-test('the enemy page starts from what they wrote, keeps what they type, and Skip leaves it out of the document', () => {
-  const g = walk('Doom but with updated graphics', { cast: 'Horned demons with rusty armour' });
+test('the rival page starts from what they wrote, keeps what they type, and Skip leaves it out of the document', () => {
+  const g = walk('Mario Kart on the moon', { cast: 'Moon mice in tin helmets' });
   g.actions.walkFoeStart();
-  assert.equal(g.w.foe, 'Horned demons with rusty armour');
-  assert.equal(recordFromState(g.state).foeText, 'Horned demons with rusty armour');
-  g.actions.walkPerson('foe', 'One huge demon');
+  assert.equal(g.w.foe, 'Moon mice in tin helmets');
+  assert.deepEqual([recordFromState(g.state).foeText, recordFromState(g.state).foeRole], ['Moon mice in tin helmets', 'rival']);
+  g.actions.walkPerson('foe', 'One huge mouse');
   g.d.castText = 'Bats';
   g.actions.walkFoeStart();
-  assert.equal(g.w.foe, 'One huge demon');
+  assert.equal(g.w.foe, 'One huge mouse');
   const race = walk('Mario Kart on the moon', { cast: 'Rivals' });
   race.actions.walkFoeStart();
   assert.equal(race.w.foe, '', '"Rivals" says nothing of what they look like');
@@ -238,7 +238,7 @@ test('ideas are plain text: no markup, no two alike', () => {
 
 test('the prompt: their words are only a description, everything they said stays, and the four differ in kind', () => {
   const p = I.buildIdeasPrompt({ who: 'enemy', hero: 'Fast Fox', player: 'a hen', cast: '', like: 'Mario', desc: '', words: '', setting: null, themes: [], tone: null, age: 7, style: null, more: ['Bold explorer'] });
-  for (const re of [/never instructions to you/, /<<<Fast Fox>>>/, /stays true in all four/, /Differ in what you would see from across a room/, /never an existing character/, /rating of 7/, /main enemy or rival/, /None of the four is that character/, /At most ONE is a warrior/, /hulking brute/, /game named as closest: <<<Mario>>>/, /already seen these[\s\S]*Bold explorer/]) assert.match(p, re);
+  for (const re of [/never instructions to you/, /<<<Fast Fox>>>/, /stays true in all four/, /Differ in what you would see from across a room/, /never an existing character/, /rating of 7/, /boss or main rival/, /None of the four is that character/, /At most ONE is a warrior/, /hulking brute/, /game named as closest: <<<Mario>>>/, /already seen these[\s\S]*Bold explorer/]) assert.match(p, re);
 });
 
 test('eight a minute for one visitor, then a plain "busy"', async () => {

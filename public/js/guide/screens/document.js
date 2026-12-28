@@ -19,13 +19,13 @@ import { missingSteps } from '../../design-record.js';
 import { paintCover } from '../../gdd-cover-art.js';
 import { ensureContrast } from '../../style/palette-logic.js';
 import { recordFromState } from '../state.js';
-import { foePicOf, heroPicOf } from '../walk.js';
+import { foePicOf, heroPicOf, mobsOf } from '../walk.js';
 import { describeMissing } from './signoff.js';
 
 export const docOf = (ctx) => {
   const { data, state, lib } = ctx;
   const d = state.design;
-  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state) });
+  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) });
 };
 
 export function renderDocument(ctx) {

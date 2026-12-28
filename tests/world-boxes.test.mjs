@@ -50,6 +50,7 @@ const tile = (g, key) => [...g.answers().main, ...g.answers().more].find((x) => 
 test('the AI is told what each box is for, and gets them labelled', () => {
   const p = S.buildWorldPrompt(S.cleanBoxes(BEETLE, lists), lists);
   assert.match(p, /BOX 1, where it is set and who is in it: "A child's bedroom/);
+  assert.match(S.buildWorldPrompt(S.cleanBoxes({ where: 'A farm.', play: 'You are a small robot' }, lists), lists), /BOX 1, where it is set and who is in it: "A farm\. You play as a small robot"/);
   assert.match(p, /BOX 2, what it should look like: "Toy Story/);
   assert.match(p, /never take its place, its story or its characters/);
   assert.match(S.buildWorldPrompt(S.cleanBoxes({ where: 'a farm' }, lists), lists), /BOX 2, what it should look like: \(left empty\)/);
@@ -64,7 +65,7 @@ test('only real ids and the creator\'s own words come back', () => {
 
 test('nobody walks out of the film it should look like', () => {
   const got = accept({ ...reply, hero: 'Woody the cowboy', cast: 'Buzz Lightyear', place: 'Andy\'s room' }, BEETLE);
-  assert.deepEqual([got.hero, got.cast, got.place], [null, null, null]);
+  assert.deepEqual([got.hero, got.cast, got.place], ['A beetle', null, null]);
   assert.deepEqual(got.refs, ['Toy Story'], 'the film is a reference for the look');
 });
 
@@ -168,8 +169,9 @@ test('what the opening page already said waits in the first box, in their own wo
   assert.equal(acceptRead({ kind: 'solo-shooter', world: ['a kids bedroom'] }, lists.q || { questions: [], packs: [] }, { like: '', text }).world, 'A kids bedroom');
   assert.match(X.worldPartOf(text), /kids bedroom/i);
   const d = { worldText: '', walk: {} };
+  X.carryWorld(d, 'A kids bedroom. You\'re a bug');
+  assert.deepEqual([d.worldText, d.playText], ['A kids bedroom', 'A bug'], 'the place in the first box, who you are in the second');
   X.carryWorld(d, 'A kids bedroom');
-  assert.equal(d.worldText, 'A kids bedroom');
   X.carryWorld(d, 'A farm');
   assert.equal(d.worldText, 'A farm', 'new words on the opening page');
   d.worldText = 'My own place';

@@ -57,7 +57,7 @@ const PLAYROOM = /\b(toys?|dolls?|bed ?rooms?|nursery|play ?rooms?|child|kids?)\
 /** The record with a library place on it, so its pictures and its colours suit a tested setting that has none ("your own"). */
 export function placedRecord(lib, record) {
   const w = lib && lib.worldLists && lib.worldLists.settings ? lib.worldLists.settings[record.worldSetting] : null;
-  if (w && BY_WORDS[w.id]) return { ...record, setting: BY_WORDS[w.id](`${record.worldText || ''} ${record.castText || ''}`) };
+  if (w && BY_WORDS[w.id]) return { ...record, setting: BY_WORDS[w.id](`${record.worldText || ''} ${record.playText || ''} ${record.castText || ''}`) };
   if (!w || (record.setting && !['your-own', 'not-sure-yet'].includes(record.setting))) return record;
   const id = NEAR_PLACE[w.id] || w.place || (w.places || [])[0];
   return id ? { ...record, setting: id } : record;

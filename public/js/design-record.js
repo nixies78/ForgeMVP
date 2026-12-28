@@ -46,8 +46,9 @@ export function emptyRecord() {
     desc: '',
     /** The games it plays most like, for how they play only (two-boxes.js, 2026-12-28). */
     playsLike: '',
-    /** Where it is set and who is in it, in the creator's words, and everyone in it but the player (world-words.js, 2026-12-28). */
+    /** Where it is set and who the player is, in the creator's words, and everyone else in it (world-words.js, 2026-12-28). */
     worldText: '',
+    playText: '',
     castText: '',
     ageBand: null,
     scare: null,
@@ -631,7 +632,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'playsLike', 'worldText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'playsLike', 'worldText', 'playText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -693,6 +694,7 @@ export function recordFromQuery(search, { dataset, lib }) {
     desc: (v) => v.length <= 1500,
     playsLike: (v) => v.length <= 600,
     worldText: (v) => v.length <= 600,
+    playText: (v) => v.length <= 400,
     castText: (v) => v.length <= 300,
     feelText: (v) => v.length <= 400,
     signature: (v) => v.length <= 400,

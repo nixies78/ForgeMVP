@@ -22,7 +22,7 @@ import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
-import { walkMain, walkSteps, walkStepOf } from './walk.js';
+import { mobsOf, walkMain, walkSteps, walkStepOf } from './walk.js';
 import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
 export const SCREENS = [
@@ -218,6 +218,7 @@ export function createDesign() {
     /** The games it plays most like, for how they play only (two-boxes.js). */
     playsLike: '',
     worldText: '',
+    playText: '',
     castText: '',
     ageBand: null,
     scare: null,
@@ -285,7 +286,9 @@ export function recordFromState(state) {
     /* The design walk (walk.js): the pictures picked, and the character in the creator's words. */
     ...(d.walk && d.walk.picks ? { lookPicks: d.walk.picks } : {}),
     ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
-    ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim() } : {}),
+    ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim(), ...(d.walk.foeRole ? { foeRole: d.walk.foeRole } : {}) } : {}),
+    /* The everyday enemies: words only, the sketches stay with the game. */
+    ...(d.walk && mobsOf(state).length ? { enemies: mobsOf(state).map(({ pics, ...x }) => x) } : {}),
     paletteOwn: d.paletteOwn || null,
     paletteMade: d.paletteMade || null,
     lettering: isRealBrand(state.brandKey) ? null : d.lettering || null,
@@ -317,6 +320,7 @@ export function recordFromState(state) {
     desc: d.desc || '',
     playsLike: d.playsLike || '',
     worldText: isRealBrand(state.brandKey) ? '' : String(d.worldText || '').trim(),
+    playText: isRealBrand(state.brandKey) ? '' : String(d.playText || '').trim(),
     castText: isRealBrand(state.brandKey) ? '' : String(d.castText || '').trim(),
     namedGame: d.namedGame || '',
     ageBand: ratingId(d.ageBand),
@@ -355,7 +359,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'worldText', 'castText', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'worldText', 'playText', 'castText', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -691,7 +695,13 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', colour: 'Colours', hero: 'Character', sketch: 'Sketches', foe: 'Enemy', 'foe-sketch': 'Enemy sketches' };
+const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches' };
+const FOE_TITLES = { rival: ['Rival', 'Rival sketches'], other: ['Who you meet', 'Sketches'] };
+const walkTitle = (dataset, state) => {
+  const step = walkMain(walkStepOf(dataset, state));
+  const role = FOE_TITLES[((state.design || {}).walk || {}).foeRole];
+  return role && (step === 'foe' || step === 'foe-sketch') ? role[step === 'foe' ? 0 : 1] : WALK_TITLES[step];
+};
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
@@ -742,7 +752,7 @@ function baseTrail(dataset, state) {
       return [home, backTo('Scope', '#/scope'), { label: routeStepTitle(dataset, state, step) }];
     }
     case 'design':
-      return [home, backTo('Your game', '#/route/review'), { label: WALK_TITLES[walkMain(walkStepOf(dataset, state))] }];
+      return [home, backTo('Your game', '#/route/review'), { label: walkTitle(dataset, state) }];
     case 'category':
       return [home, { label: 'Category' }];
 

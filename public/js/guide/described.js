@@ -70,7 +70,8 @@ export function forgetDescribedLook(design, route = null) {
   const walk = design.walk || {};
   for (const f of Object.keys(walk.took || {})) delete c[f];
   if (walk.carried && design.worldText === walk.carried) design.worldText = '';
-  Object.assign(walk, { took: {}, read: null, carried: '' });
+  if (walk.carriedPlay && design.playText === walk.carriedPlay) design.playText = '';
+  Object.assign(walk, { took: {}, read: null, carried: '', carriedPlay: '' });
   /* The world the guide guessed (route.v2.auto): whatever was not picked goes. */
   if (v.auto) {
     if (!c.setting) Object.assign(design, { worldSetting: null, setting: null, settingText: '' });
