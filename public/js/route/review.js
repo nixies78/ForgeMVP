@@ -29,8 +29,8 @@ const RULE_LABEL = { arrange: 'Closer still', loop_earn: 'What you get for playi
 const trim = (prompt) => String(prompt || '').replace(/\?.*$/, '').trim();
 export const shortLabel = (q) => SHORT_LABEL[q.key || q.id] || (trim(q.prompt).length <= 34 ? trim(q.prompt) : `${trim(q.prompt).slice(0, 34).replace(/\s+\S*$/, '')}...`);
 
-/** The tiles, in the order they are shown. */
-export const MAIN = ['pack', 'players', 'sides', 'activity', 'view', 'worldShape', 'worldMaking', 'enemies', 'solo-shooter.fights', 'growth', 'solo-shooter.secrets', 'win', 'failure', 'session'];
+/** The tiles, in the order they are shown. How long one sitting lasts is only under "See all answers" (2026-12-28, Edward: "it doesn't add a huge amount"). */
+export const MAIN = ['pack', 'players', 'sides', 'activity', 'view', 'worldShape', 'worldMaking', 'enemies', 'solo-shooter.fights', 'growth', 'solo-shooter.secrets', 'win', 'failure'];
 /** Asked on pages of their own after this screen (guide/walk.js, 2026-12-27, Edward: "a choice I want them to consciously make"), so never
  * shown here: the rating, the feeling, the place, the subject and the look. How it makes money belongs to the business case (screens/business.js). */
 export const ASKED_LATER = new Set(['age', 'tone', 'world-style', 'world-setting', 'world-theme', 'business']);

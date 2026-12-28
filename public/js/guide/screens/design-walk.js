@@ -13,7 +13,7 @@ import { lookPicById, lookPicks, lookPicSrc } from '../../look-match.js';
 import { recordFromState } from '../state.js';
 import { MAX_THEMES, themeGroupsFor, themeList, worldOf } from '../../world-lists.js';
 import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
-import { MAX_HERO, MAX_PICKS, matchKey, placeChoices, suggestedAge, suggestedTones, walkOf, walkReady, walkStepOf, walkSteps } from '../walk.js';
+import { MAX_HERO, MAX_PICKS, matchKey, ageShown, placeChoices, suggestedAge, suggestedTones, walkOf, walkReady, walkStepOf, walkSteps } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -43,8 +43,8 @@ const PAGES = {
      nothing chosen until the creator does (2026-12-28, Edward). */
   age({ state, actions }) {
     return {
-      ...ageSlider({ value: walkOf(state).age ? (state.design.route || {}).age : null, suggested: suggestedAge(state.design), onPick: (id) => actions.walkAge(id) }),
-      need: 'Choose a rating to go on'
+      ...ageSlider({ value: ageShown(state), suggested: suggestedAge(state.design), onPick: (id) => actions.walkAge(id) }),
+      ready: true
     };
   },
 

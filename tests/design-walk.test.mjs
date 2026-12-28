@@ -180,6 +180,32 @@ test('first person and puzzles have no character page; a character on screen has
   assert.ok(W.walkSteps(dataset, described('a third person adventure where you play as a small robot')).includes('hero'));
 });
 
+test('the rating page starts on 12 whatever Forge suggests, Next makes it theirs, and leaving does not', () => {
+  const went = [];
+  const make = (state) => W.walkActions({ state, data: dataset, lib }, { navigate: (r) => { went.push(r.step); state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() {}, answerAge: (id) => { state.design.route.age = id; state.design.route.v2.ageGuess = false; }, record: () => ({ ...state.design }) });
+  const state = described('Doom but with updated graphics');
+  state.walkStep = 'age';
+  assert.equal(W.suggestedAge(state.design), 'pegi18');
+  assert.equal(W.ageShown(state), 'pegi12');
+  state.walkStep = 'feel';
+  assert.equal(W.walkStepOf(dataset, state), 'age', 'opened and left: not chosen, so still the page to answer');
+  assert.ok(!W.walkOf(state).age);
+  make(state).walkNext();
+  assert.deepEqual([state.design.route.age, W.walkOf(state).age, went.at(-1)], ['pegi12', true, 'feel']);
+  assert.equal(W.walkReady(state, 'feel'), false, 'the feeling still waits');
+  make(state).walkNext();
+  assert.equal(went.length, 1);
+  make(state).walkAge('pegi16');
+  assert.equal(W.ageShown(state), 'pegi16', 'a chosen rating is kept');
+  const old = described('Doom but with updated graphics');
+  Object.assign(old.design.route, { age: 'pegi7' });
+  old.design.route.v2.ageGuess = false;
+  assert.equal(W.ageShown(old), 'pegi7', 'so is one saved on the older page');
+  old.walkStep = 'age';
+  make(old).walkNext();
+  assert.equal(old.design.route.age, 'pegi7');
+});
+
 test('the rating and the feeling wait for a click, however sure Forge is, and no address gets past them', () => {
   const state = described('Doom but with updated graphics');
   state.design.tone = 'tense-then-sudden';

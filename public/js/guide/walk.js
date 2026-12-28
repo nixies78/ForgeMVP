@@ -1,7 +1,7 @@
 /**
  * walk.js - the design walk after "Here's your game" (2026-12-27, Edward): the age rating, the feeling, the place, the look and the character, one
- * thing to a page. The rating and the feeling are deliberate choices, so they are always asked and never picked for the creator, even
- * when Forge has a good guess. The document comes after the last page.
+ * thing to a page. The rating and the feeling are deliberate choices, so they are always asked, even when Forge has a good guess. The
+ * feeling is never picked for the creator; the rating starts on 12 so its page is never blank, and Next is what chooses it (2026-12-28). The document comes after the last page.
  *
  * What is kept, on state.design.walk (saved with the game):
  *   (the place and the subject, 2026-12-28, are the design's own worldSetting / setting and themes)
@@ -16,7 +16,7 @@
  * Pure but for the actions, which take what they need from app.js.
  */
 
-import { archOf, kindOf, v2Resolve } from '../route/v2-route.js';
+import { archOf, kindOf, sourceOf, v2Resolve } from '../route/v2-route.js';
 import { RATING_GUESS, ratingOf } from '../age-rating.js';
 import { isRealBrand, typeDefaults } from '../design-record.js';
 import { MAX_THEMES, setWorldSetting, suggestedThemes, themeList, worldOf } from '../world-lists.js';
@@ -102,7 +102,14 @@ export const walkReady = (state, step) => (MUST[step] ? MUST[step](state) : true
 
 /* ------------------------------- suggestions ------------------------------- */
 
-/** The rating Forge would pick: marked "Suggested" when the slider stands on it, never chosen for the creator. */
+/** The rating the page stands on: the one the creator chose, here or on the route's own page, else 12 whatever Forge would suggest. */
+export function ageShown(state) {
+  const route = (state.design || {}).route || {};
+  const theirs = walkOf(state).age || sourceOf(route, 'age') === 'you';
+  return (theirs && ratingOf(route.age) || ratingOf(RATING_GUESS)).id;
+}
+
+/** The rating Forge would pick: marked "Suggested", never chosen for the creator. */
 export function suggestedAge(design) {
   const fact = ratingOf((((design.route || {}).v2 || {}).facts || {}).age);
   if (fact) return fact.id;
@@ -242,6 +249,8 @@ export function walkActions(ctx, on) {
     walkNext() {
       const steps = walkSteps(data, state);
       const step = walkStepOf(data, state);
+      /* The rating on the page, touched or not, is theirs once they go on with it. */
+      if (step === 'age' && !walkReady(state, 'age')) actions.walkAge(ageShown(state), { draw: false });
       if (!walkReady(state, step)) return;
       const next = steps[steps.indexOf(step) + 1];
       /* Going on with the place their own words gave, and with the subjects as they stand, is a choice too. */
@@ -252,12 +261,12 @@ export function walkActions(ctx, on) {
       else on.finish();
     },
 
-    walkAge(id) {
+    walkAge(id, { draw = true } = {}) {
       const w = walkOf(state);
       w.age = true;
       on.answerAge(id);
       dropTooOld(state.design, ctx.lib);
-      redraw();
+      if (draw) redraw();
     },
 
     walkFeel(id) {

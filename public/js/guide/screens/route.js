@@ -450,8 +450,10 @@ function review(ctx) {
     h('span', { class: 'g-review-row-source' }, sourceText(row, games))
   );
   const total = groups.reduce((n, g) => n + g.rows.length, 0);
+  /* The list is closed at first, so its line says how many guesses are inside. */
+  const unsure = groups.reduce((n, g) => n + g.rows.filter(isGuess).length, 0);
   const all = h('details', { class: 'g-review-all', ...(state.reviewOpen ? { open: true } : {}), on: { toggle: (e) => { state.reviewOpen = e.target.open; } } },
-    h('summary', {}, `See all ${total} answers`),
+    h('summary', {}, `See all ${total} answers${unsure ? ` (${unsure} ${unsure === 1 ? 'guess' : 'guesses'})` : ''}`),
     h('p', { class: 'g-meta-line' }, 'Click an answer to change it. "AI on" is what the AI remembers of the game you named, so it can be wrong.'),
     /* The optional parts nobody can guess: reference pictures, what it must always keep and never be. */
     h('p', { class: 'g-meta-line' }, link('Add reference pictures or rules for the look', () => actions.go({ screen: 'styleguide' })), ' (optional)'),

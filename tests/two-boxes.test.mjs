@@ -156,6 +156,29 @@ test('the review has the gameplay tiles, none that says "No", and nothing about 
   }
 });
 
+test('how long one sitting lasts is only in the full list, for every game, where it can be changed and a guess says so', async () => {
+  const { isGuess } = await import('../public/js/route/review.js');
+  const { routeSummary } = await import('../public/js/route/apply.js');
+  for (const like of ['Doom', 'Tetris', 'Stardew Valley', 'Mario Kart', 'Among Us', 'Fall Guys', 'a game nobody has heard of']) {
+    const { a } = settled(like);
+    const rv = reviewAnswers(arch, a);
+    assert.ok(!rv.main.some((t) => t.key === 'session'), like);
+    const row = rv.groups.flatMap((g) => g.rows).find((r) => r.key === 'session');
+    assert.ok(row && row.answer, `${like}: in the full list`);
+    a.v2.review = { done: false, seen: true, pending: false };
+    assert.ok(V.canShow(arch, a, row.step, { depth: 'full' }), `${like}: opens`);
+  }
+  const { a } = settled('', 'a farming game');
+  const row = () => reviewAnswers(arch, a).groups.flatMap((g) => g.rows).find((r) => r.key === 'session');
+  assert.ok(isGuess(row()), 'nobody said how long, so it is a guess');
+  const other = arch.qdata.questions.find((q) => q.id === 'session').answers.find((x) => x.id !== row().id);
+  V.v2Of(a).answers.session = other.id;
+  V.unguess(a, 'session');
+  assert.equal(row().answer, other.label);
+  assert.ok(!isGuess(row()));
+  assert.ok(JSON.stringify(routeSummary(a, dataset)).includes(other.label), 'and it reaches the document');
+});
+
 test('every tile\'s picture exists', async () => {
   const icons = await readFile(url('public/js/guide/choice-icon.js'), 'utf8');
   const borrowed = [...icons.slice(icons.indexOf('const BORROWED'), icons.indexOf('};', icons.indexOf('const BORROWED'))).matchAll(/'([\w.-]+)': \['(\w)', '([\w-]+)'\]/g)].map((m) => [m[1], `${m[2]}-${m[3]}`]);

@@ -301,7 +301,7 @@ test('the scope page asks why, how long and who, and says nothing of the size; a
   assert.equal(applyScope(ctx.state.design).depth, 'full');
 });
 
-test('the design walk: every page draws, the rating and the feeling are not picked for you, and Next waits for them', async () => {
+test('the design walk: every page draws, the rating starts on 12, and Next waits for the feeling', async () => {
   dataset.arch = await loadArch();
   try {
     const { ctx } = await described('a third person adventure where you play as a small robot');
@@ -313,11 +313,12 @@ test('the design walk: every page draws, the rating and the feeling are not pick
     const written = (out) => allNodes(out).map((n) => n.textContent || '').join(' ');
     state.walkStep = 'age';
     let out = draw('design');
-    /* The rating slider of 10 December (2026-12-28): how many players each rating gives up, and nothing chosen until they do. */
+    /* The rating slider of 10 December (2026-12-28): how many players each rating gives up. It starts on 12, never blank, and is theirs on Next. */
     assert.match(textOf(out), /What age rating is it aiming for/);
-    assert.match(written(out), /No rating chosen yet/);
-    assert.doesNotMatch(written(out), /% of players/);
-    assert.ok('disabled' in next(out).attrs);
+    assert.match(written(out), /For 12 and over/);
+    assert.match(written(out), /About 20% of players are too young for it/);
+    assert.ok(!('disabled' in next(out).attrs));
+    assert.ok(!state.design.walk || !state.design.walk.age, 'showing it chooses nothing');
     state.design.route.age = 'pegi16';
     state.design.walk.age = true;
     out = draw('design');
