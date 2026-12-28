@@ -807,7 +807,7 @@ test('a ForgeBench key: made only by the signed-in dashboard; each run names its
   for (const o of [{}, { bearer: TEAM }, { bearer: plain }]) assert.equal((await make(o)).status, 401);
   const key = (await make({ cookie })).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
   /* the free check */
-  const c = (await check(key)).json; assert.equal(c.ok, true); assert.deepEqual(c.groups, ['control', 'test', 'benchmark']); assert.ok(c.features.includes('at'));
+  const c = (await check(key)).json; assert.equal(c.ok, true); assert.deepEqual(c.groups, ['control', 'control-assets', 'test', 'benchmark']); assert.ok(c.features.includes('at'));
   for (const k of [plain, odd]) assert.deepEqual((await check(k)).json.features, [], 'an open key never gets these');
   assert.equal((await check()).status, 401); assert.equal((await check(key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A'))).status, 401); assert.equal((await s.store.list('builds')).length, 0);
   const tool = async (bearer, name, args) => { const r = (await s.call('/mcp', { method: 'POST', bearer, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json.result; return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };

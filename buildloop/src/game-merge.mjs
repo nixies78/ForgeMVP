@@ -40,16 +40,17 @@ export function createGameMerger(store, { now = () => new Date() } = {}) {
   };
   return {
     /** An existing game the new run should join: same person, same normalised name. Null when there is none (or no person to go by). */
-    async findMatch(name, reporter) {
+    async findMatch(name, reporter, { bench = false } = {}) {
       const norm = normName(name), who = reporter ? String(reporter).trim().toLowerCase() : null;
-      if (!norm || !who || TEST_GAME.test(String(name))) return null;
+      if (!norm || (!who && !bench) || TEST_GAME.test(String(name))) return null;
       const games = (await store.list('games', {}, { limit: 5000 })).filter((g) => norm === normName(g.name) && !TEST_GAME.test(g.name || ''));
       const cands = [];
       for (const g of games) {
         const target = g.merged_into ? await store.get('games', g.merged_into) : g;
         if (!target) continue;
         const bs = await store.list('builds', { game_id: target.game_id }, { limit: 500 });
-        if (bs.some((b) => personKey(b, target) === who)) cands.push(target);
+        /* ForgeBench builds the same game on several computers: for those runs the computer is not what tells games apart. */
+        if (bs.some((b) => (bench ? b.versions && b.versions.unattended : personKey(b, target) === who))) cands.push(target);
       }
       cands.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
       return cands[0] || null;
@@ -79,6 +80,8 @@ export function createGameMerger(store, { now = () => new Date() } = {}) {
       }
       return out;
     },
+    /** Put some runs of one game under another. Logged like a merge, so it can be undone. */
+    async move(fromId, intoId, codes) { return moves(fromId, intoId, 'label', codes); },
     async merge(fromId, intoId) {
       if (!fromId || !intoId || fromId === intoId) throw new Error('Choose two different games.');
       const from = await store.get('games', fromId), into = await store.get('games', intoId);

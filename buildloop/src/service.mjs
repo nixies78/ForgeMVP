@@ -49,7 +49,12 @@ export function createService(store, { now = () => new Date() } = {}) {
   const isBench = (ctx, b) => Boolean(ctx.identity && ctx.identity.bench && (!b || (b.versions && b.versions.unattended)));
   /* Two copies of one report can arrive at the same moment: the id is worked out from the report, so the database keeps only the first. */
   const insertOnce = async (table, id, row) => { try { await store.insert(table, row); } catch (e) { if (!await store.get(table, id)) throw e; } };
-  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run'], SAME_START = 10 * 60000;
+  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run', 'log_change', 'label_run', 'mark_finished'], SAME_START = 10 * 60000;
+  /** The settings a run was built with, so two Controls can be told apart by what was different. Plain values only. */
+  const cleanSettings = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).slice(0, 16).map(([k, x]) => [String(k).slice(0, 40), typeof x === 'number' && Number.isFinite(x) ? x : Array.isArray(x) ? x.slice(0, 12).map((y) => String(y).slice(0, 60)) : text(x, 300)])) : null);
+  const CHANGE_TYPES = ['bug', 'missing', 'change'], CHANGE_STATES = ['open', 'again', 'fixed', 'put_back', 'dropped'];
+  /** The first build of a game, from the code of that build. A change always belongs to it, never to another change. */
+  const firstBuild = async (code) => { const b = await ensureBuild(code); if (b.versions && b.versions.change_of) throw new ToolError('That is a change, not the first build of a game.'); return b; };
   const shortHash = (...parts) => crypto.createHash('sha256').update(parts.join('|')).digest('hex');
   const library = createLibrary(store, { stamp });
   const upgrades = createUpgrades(store, { stamp });
@@ -79,11 +84,13 @@ export function createService(store, { now = () => new Date() } = {}) {
       if (!ENGINES.includes(engine)) throw new ToolError(`engine must be one of ${ENGINES.join(', ')}`);
       const bench = isBench(ctx), at = bench ? timeOf(a.at) : stamp(), runId = bench ? need(a.run_id, 'run_id', 200) : null;
       if (bench && !GROUPS.includes(a.cohort)) throw new ToolError(`cohort is required with this key: ${GROUPS.join(', ')}`);
+      let root = null;
       const benchCode = bench ? 'FB-' + shortHash('bench-run', runId).slice(0, 10).toUpperCase() : null, sent = bench ? await store.get('builds', benchCode) : null;
       if (sent) return { build_code: sent.build_code, game_id: sent.game_id, revision_no: sent.revision_no, harness: sent.harness, message: 'Already recorded.' };
       if (bench) {
         /* Somebody may have added this run from a results file first (earlier-runs.mjs). Say so, and leave that one as it is. */
         a = { ...a, game_id: undefined, revision_of: undefined };
+        if (a.change_of) { root = await firstBuild(a.change_of); if (!isBench(ctx, root)) throw new ToolError('That run was not started with a ForgeBench key, so this key can\'t change it.'); need(a.request_no, 'request_no', 12); a.game_id = root.game_id; }
         const v = a.versions && typeof a.versions === 'object' ? a.versions : {}, pc = cleanName(v.computer || a.reporter);
         const filed = v.run && (await store.list('builds', {}, { orderBy: 'started_at', desc: true, limit: 5000 })).find((x) => x.versions && x.versions.added_later && x.versions.run === String(v.run) && x.versions.computer === pc && Math.abs(new Date(x.started_at) - new Date(at)) < SAME_START);
         if (filed) return { build_code: filed.build_code, game_id: filed.game_id, revision_no: filed.revision_no, harness: filed.harness, already_added: true, message: 'This run was already added from a results file. Nothing more can be added to it with this key.' };
@@ -92,7 +99,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       /* One game is one row: an explicit id wins (a merged game resolves to the one it joined); else the same person's game with the same normalised name. */
       let gid = text(a.game_id, 40), joined = false;
       if (gid) { const g0 = await store.get('games', gid); if (g0 && g0.merged_into) gid = g0.merged_into; }
-      else if (a.game_name) { const m = await merger.findMatch(a.game_name, reporter); if (m) { gid = m.game_id; joined = true; } }
+      else if (a.game_name) { const m = await merger.findMatch(a.game_name, reporter, { bench }); if (m) { gid = m.game_id; joined = true; } }
       if (bench && !gid) gid = 'G-' + shortHash('bench-game', runId).slice(0, 10).toUpperCase();
       const game = await saveGame({ game_id: gid, name: joined || (gid && await store.get('games', gid)) ? null : a.game_name, engine, description: a.what_building });
       let revisionNo = 0;
@@ -101,18 +108,19 @@ export function createService(store, { now = () => new Date() } = {}) {
         parent = await ensureBuild(a.revision_of);
         revisionNo = Number(parent.revision_no || 0) + 1;
       } else {
-        const earlier = (await store.list('builds', { game_id: game.game_id })).filter((x) => !bench || new Date(x.started_at) < new Date(at));
+        const earlier = (await store.list('builds', { game_id: game.game_id })).filter((x) => !bench || new Date(x.started_at) < new Date(at)).filter((x) => !root || x.build_code === root.build_code || (x.versions && x.versions.change_of === root.build_code));
         if (earlier.length) { parent = earlier.sort((x, y) => new Date(x.started_at) - new Date(y.started_at)).pop(); revisionNo = Number(parent.revision_no || 0) + 1; }
       }
       const versions = { ...(a.versions && typeof a.versions === 'object' ? Object.fromEntries(Object.entries(a.versions).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 80)])) : {}), tools: TOOLS_VERSION };
       /* Which reporting key started this run (a fingerprint, not the key), so only that key can add pictures to it. Never taken from the caller. */
       delete versions.reported_with; if (ctx.identity && ctx.identity.print) versions.reported_with = ctx.identity.print;
-      delete versions.unattended; if (bench) versions.unattended = true;
+      for (const k of ['unattended', 'title', 'settings', 'change_of', 'request', 'attempt', 'asset_usd', 'asleep_minutes', 'finished_at']) delete versions[k];
+      if (bench) Object.assign(versions, { unattended: true, ...(text(a.title, 80) ? { title: text(a.title, 80) } : {}), ...(cleanSettings(a.settings) ? { settings: cleanSettings(a.settings) } : {}), ...(root ? { change_of: root.build_code, request: text(a.request_no, 12), attempt: Math.max(1, Math.min(99, Math.round(Number(a.attempt) || 1))) } : {}) });
       const code = benchCode || newCode('FB');
       await insertOnce('builds', code, {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: bench ? a.cohort : ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: at, status: 'running', versions
+        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: root ? root.cohort : bench ? a.cohort : ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: at, status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
@@ -196,6 +204,46 @@ export function createService(store, { now = () => new Date() } = {}) {
       return out;
     },
 
+    /* ----- only for a ForgeBench key, and only on runs it started ----- */
+    /** One change the owner asked for after the game was built. The words never change once logged; the type and how it went may. */
+    async log_change(a) {
+      const b = await firstBuild(a.build_code), no = need(a.request_no, 'request_no', 12), id = 'CR-' + shortHash(b.build_code, no).slice(0, 24), have = await store.get('change_requests', id);
+      const type = String(a.type || (have && have.type) || '').toLowerCase(), status = String(a.status || (have && have.status) || 'open').toLowerCase();
+      if (!CHANGE_TYPES.includes(type)) throw new ToolError(`type must be ${CHANGE_TYPES.join(', ')}`);
+      if (!CHANGE_STATES.includes(status)) throw new ToolError(`status must be ${CHANGE_STATES.join(', ')}`);
+      const words = have ? null : need(a.words, 'words', 6000), asked = have ? null : timeOf(a.asked_at), at = a.status_at ? timeOf(a.status_at) : asked || stamp();
+      if (!have) await insertOnce('change_requests', id, { id, build_code: b.build_code, request_no: no, words, type, round: Math.max(1, Math.min(999, Math.round(Number(a.round) || 1))), asked_at: asked, status, status_at: at, status_note: text(a.note, 4000), created_at: stamp() });
+      /* An answer that arrives late must not undo a newer one. */
+      else if (new Date(at) >= new Date(have.status_at)) await store.update('change_requests', id, { type, status, status_at: at, status_note: a.note === undefined ? have.status_note : text(a.note, 4000) });
+      return { recorded: true, request_no: no };
+    },
+
+    /** File a finished build under the game it copies ("Doom clone") and keep its own title. `undo` puts it back where it was. */
+    async label_run(a) {
+      const b = await firstBuild(a.build_code), was = b.versions.labelled || null;
+      const line = (await store.list('builds', { game_id: b.game_id }, { limit: 5000 })).filter((x) => x.build_code === b.build_code || (x.versions && x.versions.change_of === b.build_code)).map((x) => x.build_code);
+      if (a.undo === true) {
+        if (!was) return { labelled: false, message: 'There was no label to undo.' };
+        if (was.from !== b.game_id) await merger.move(b.game_id, was.from, line);
+        /* Neither name now stands for the other: the label can be given again later. */
+        for (const g of [was.from, b.game_id]) await store.update('games', g, { merged_into: null });
+        const { labelled, title, ...rest } = b.versions; await store.update('builds', b.build_code, { versions: { ...rest, ...(was.title ? { title: was.title } : {}) } });
+        return { labelled: false, game_id: was.from };
+      }
+      const copies = need(a.copies, 'copies', 200), from = await store.get('games', b.game_id), hit = await merger.findMatch(copies, null, { bench: true });
+      const into = hit ? hit.game_id : (await saveGame({ game_id: 'G-' + shortHash('bench-copy', copies.toLowerCase()).slice(0, 10).toUpperCase(), name: copies, engine: b.engine, description: `Our own builds of a ${copies}. The names, art, levels and music are original.` })).game_id;
+      if (into !== b.game_id) await merger.move(b.game_id, into, line);
+      await store.update('builds', b.build_code, { versions: { ...b.versions, title: text(a.title, 80) || b.versions.title || (from && from.name), labelled: was || { from: b.game_id, title: b.versions.title || null, at: stamp() } } });
+      return { labelled: true, game_id: into };
+    },
+
+    /** The owner says the game is finished (or, with finished false, that it isn't after all). */
+    async mark_finished(a) {
+      const b = await firstBuild(a.build_code), { finished_at, ...rest } = b.versions;
+      await store.update('builds', b.build_code, { versions: a.finished === false ? rest : { ...rest, finished_at: finished_at || timeOf(a.at) } });
+      return { finished: a.finished !== false };
+    },
+
     async request_asset(a) {
       const b = await ensureBuild(a.build_code);
       const kind = need(a.kind, 'kind', 40).toLowerCase();
@@ -261,7 +309,8 @@ export function createService(store, { now = () => new Date() } = {}) {
         if (new Date(t).getTime() < start) throw new ToolError('the run ends before it starts');
         for (const s of await store.list('stages', { build_code: b.build_code })) if (s.status === 'open') await store.update('stages', s.id, { status: 'unclosed', ended_at: t });
         if (start !== was) for (const s of await store.list('stages', { build_code: b.build_code })) if (new Date(s.started_at).getTime() === was) await store.update('stages', s.id, { started_at: iso(start) });
-        await store.update('builds', b.build_code, { ...(start !== was ? { started_at: iso(start) } : {}), status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t });
+        await store.update('builds', b.build_code, { ...(start !== was ? { started_at: iso(start) } : {}), status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t,
+          ...(bench && (num(a.asset_usd) || num(a.asleep_minutes)) ? { versions: { ...b.versions, ...(num(a.asset_usd) ? { asset_usd: num(a.asset_usd) } : {}), ...(num(a.asleep_minutes) ? { asleep_minutes: num(a.asleep_minutes) } : {}) } } : {}) });
       }
       const tk = { input: Number(a.tokens_in) || 0, output: Number(a.tokens_out) || 0, cache_read: Number(a.tokens_cache_read) || 0, cache_write: Number(a.tokens_cache_write) || 0 };
       /* The harness's own cost figure (Claude's final report has one) beats an estimate from tokens. */
@@ -283,6 +332,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       if (!BENCH_TOOLS.includes(name)) throw new ToolError(`A ForgeBench key can't use ${name}.`);
       if (name !== 'start_run' && !isBench(ctx, await ensureBuild(a.build_code))) throw new ToolError('That run was not started with a ForgeBench key, so this key can\'t change it.');
     }
+    else if (['log_change', 'label_run', 'mark_finished'].includes(name)) throw new ToolError(`Only a ForgeBench key can use ${name}.`);
     return fn(a, ctx);
   };
 

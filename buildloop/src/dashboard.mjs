@@ -45,6 +45,7 @@ import { spendOf, PRICES, HOURLY_PROFILE } from './prices.mjs';
 
 import { GROUPS, COMPARED } from './report-key.mjs';
 export { GROUPS };
+export const GROUP_NAME = { control: 'Control', 'control-assets': 'Control + assets', test: 'Test', benchmark: 'Benchmark' };
 /** The group a run counts in: the owner's override, else what the run reported, else its game's default, else the dashboard-wide default (Control until Forge itself sets groups). */
 export function effectiveGroup(b, g, def = 'control') {
   if (GROUPS.includes(b.group_override)) return { group: b.group_override, source: 'override' };
@@ -169,14 +170,15 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   async function load() {
     if (cache && Date.now() - cache.t < ttlMs) return cache.v;
     const big = { limit: 5000 };
-    const [builds, games, stages, problems, reports, reviews, feedback, shots, inputs, settings] = await Promise.all([
+    const [builds, games, stages, problems, reports, reviews, feedback, shots, inputs, settings, requests] = await Promise.all([
       store.list('builds', {}, { orderBy: 'started_at', desc: true, limit: 5000 }), store.list('games', {}, big), store.list('stages', {}, big),
       store.list('problems', {}, { orderBy: 'created_at', desc: true, limit: 5000 }), store.list('reports', {}, { orderBy: 'at', desc: true, limit: 5000 }),
-      store.list('reviews', {}, big), store.list('feedback', {}, big), store.list('screenshots', {}, big), store.list('human_inputs', {}, { orderBy: 'at', limit: 5000 }), store.list('dash_settings', {}, big)
+      store.list('reviews', {}, big), store.list('feedback', {}, big), store.list('screenshots', {}, big), store.list('human_inputs', {}, { orderBy: 'at', limit: 5000 }), store.list('dash_settings', {}, big),
+      store.list('change_requests', {}, { orderBy: 'asked_at', limit: 5000 }).catch(() => []) // the page must still open if this table is not there yet
     ]);
     const group = (rows, key) => { const m = new Map(); for (const r of rows) { const k = r[key]; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
     const st = new Map(settings.map((x) => [x.key, x.value]));
-    const v = { defaultGroup: COMPARED.includes(st.get('default_group')) ? st.get('default_group') : 'control', builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews, 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
+    const v = { defaultGroup: ['control', 'test'].includes(st.get('default_group')) ? st.get('default_group') : 'control', builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews, 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), byCode: new Map(builds.map((b) => [b.build_code, b])), requests: group(requests, 'build_code'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
     cache = { t: Date.now(), v };
     return v;
   }
@@ -196,7 +198,9 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const real = problems.filter((p) => p.stage !== 'metrics');
     const rep = d.reports.get(b.build_code) || [];
     const fb = d.feedback.get(b.build_code);
-    const eg = effectiveGroup(b, g, d.defaultGroup);
+    /* A change belongs to the build it changes, so it is in that build's group whatever that is set to later. */
+    const v = b.versions || {}, first = v.change_of ? d.byCode.get(v.change_of) : null;
+    const eg = effectiveGroup(first && !b.group_override ? first : b, g, d.defaultGroup);
     /* An open run has no end time, so its length so far is measured to the last thing it reported. */
     const ts = [new Date(b.started_at).getTime(), ...[...rep.map((x) => x.at), ...stages.flatMap((x) => [x.started_at, x.ended_at]), ...problems.filter((x) => x.stage !== 'metrics').map((x) => x.created_at), b.ended_at].filter(Boolean).map((x) => new Date(x).getTime())];
     let soFar = null;
@@ -209,9 +213,12 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     /* The same goes for a run a ForgeBench key reported: a program built it, with nobody to wait for. */
     const alone = Boolean(b.versions && b.versions.unattended), whole = later || (alone && t1 != null);
     const rough = !whole && t1 != null && elapsed > IDLE_GAP && !ts.some((t) => t > t0 + 60000 && t < t1 - 60000);
-    const spans = rough || whole ? [[t0, t1]] : activeSpans(ts);
-    const active = rough || whole ? elapsed : activeMinutes(ts);
+    /* Time the computer was asleep is not work. */
+    const slept = whole ? Math.min(elapsed || 0, Number(v.asleep_minutes) || 0) : 0;
+    const spans = rough || whole ? [[t0, t1 - slept * 60000]] : activeSpans(ts);
+    const active = rough || whole ? Math.round((elapsed - slept) * 10) / 10 : activeMinutes(ts);
     const row = {
+      title: (first ? (first.versions || {}).title : v.title) || null, change_of: v.change_of || null, request: v.request || null, attempt: v.attempt || null, assets_usd: Number(v.asset_usd) || 0,
       code: b.build_code, game_id: b.game_id, game: (g && g.name) || b.game_id, person: who.name, person_from: who.from, cohort: eg.group, cohort_source: eg.source, cohort_reported: b.cohort || null, test: isTest(b, g, eg.group), added_later: later, unattended: alone,
       started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null, minutes: mins(b.started_at, b.ended_at), minutes_so_far: soFar, status: b.status, outcome: b.outcome,
       rating: fb ? fb.rating : null, engine: b.engine, harness: b.harness, model: eff.model, model_label: modelName(eff.model, { custom: eff.source === 'override' }), model_id: (findModel(eff.model) || {}).id || eff.model || null, model_reported: b.model || null, what_building: b.what_building || null, model_source: eff.source, revision: b.revision_no,
@@ -224,11 +231,12 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   }
   /* Each row's working stretches, kept beside the row so they are not sent to the page. */
   const spansOf = new WeakMap();
+  const cents = (n) => Math.round(n * 100) / 100, tenth = (n) => Math.round(n * 10) / 10;
   const round3 = (n) => Math.round(n * 1000) / 1000;
   /** Working minutes of a run inside the chosen time (all of it when no time was chosen). */
   const workingIn = (row, f) => round3(spanMinutes(spansOf.get(row) || [], f.from, f.to));
 
-  const sumSpend = (rs) => { const k = rs.filter((r) => r.spend.usd != null); return { usd: Math.round(k.reduce((n, r) => n + r.spend.usd, 0) * 100) / 100, priced: k.length, runs: rs.length, from_tokens: k.filter((r) => r.spend.basis === 'tokens').length }; };
+  const sumSpend = (rs) => { const k = rs.filter((r) => r.spend.usd != null), assets = rs.reduce((n, r) => n + r.assets_usd, 0); return { usd: Math.round((k.reduce((n, r) => n + r.spend.usd, 0) + assets) * 100) / 100, assets: cents(assets), priced: k.length, runs: rs.length, from_tokens: k.filter((r) => r.spend.basis === 'tokens').length }; };
 
   /** Was this run being worked on, or did it start or report anything, inside the chosen time? Then it counts, even if it started before: the list holds every run the bars count. */
   const activeIn = (d, code, start, f) => [start, ...(d.reports.get(code) || []).map((x) => x.at), ...(d.stages.get(code) || []).map((x) => x.started_at), ...(d.problems.get(code) || []).map((x) => x.created_at)]
@@ -346,7 +354,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       if (n) { x.r.spend.overlaps = n; x.r.spend.note += ` Overlaps ${n} other run${n === 1 ? '' : 's'} by the same person: if one agent session reported them, the same hours are counted more than once.`; }
     }
   }
-  const cleanGroup = (v) => { const g = v == null || v === '' ? null : String(v).toLowerCase(); if (g && !GROUPS.includes(g)) throw new Error('Group must be control, test or benchmark.'); return g; };
+  const cleanGroup = (v) => { const g = v == null || v === '' ? null : String(v).toLowerCase(); if (g && !GROUPS.includes(g)) throw new Error('Group must be control, control-assets, test or benchmark.'); return g; };
   /** Set (or with null, reset) the owner's group for some runs. */
   async function setGroup({ codes, group }) {
     const list = [...new Set((Array.isArray(codes) ? codes : []).map(String))].slice(0, 300);
@@ -366,10 +374,57 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   }
   /** What a run that reported no group (and whose game has no default) counts as. */
   async function setDefaultGroup({ group }) {
-    const v = cleanGroup(group); if (!COMPARED.includes(v)) throw new Error('Choose control or test.');
+    const v = cleanGroup(group); if (!['control', 'test'].includes(v)) throw new Error('Choose control or test.');
     const row = { key: 'default_group', value: v, updated_by: 'dashboard', updated_at: now().toISOString() };
     if (await store.get('dash_settings', 'default_group')) await store.update('dash_settings', 'default_group', row); else await store.insert('dash_settings', row);
     cache = null; return { default_group: v };
+  }
+
+  /* ---------- builds: a first build with every change asked for after it, and what it has all come to ---------- */
+  /** Where one request stands. "Fixed" is only ever the owner's word: the automatic checks can't tell. */
+  function standing(q, tries) {
+    const last = tries[tries.length - 1];
+    if (last && last.status === 'running') return 'being changed';
+    if (q.status === 'fixed' || q.status === 'dropped') return q.status;
+    if (q.status === 'put_back') return 'put back';
+    if (!last) return 'waiting';
+    if (q.status === 'again' && last.started_at <= iso(q.status_at)) return 'needs another go';
+    return last.outcome === 'abandoned' ? "didn't work" : 'done, not judged yet';
+  }
+  /** Every ForgeBench first build among these rows, with its changes, whatever the filters say about the changes themselves. */
+  function buildsOf(rows, all, d) {
+    const changes = new Map(); for (const r of all) if (r.change_of) { if (!changes.has(r.change_of)) changes.set(r.change_of, []); changes.get(r.change_of).push(r); }
+    return rows.filter((r) => !r.change_of && (r.unattended || r.added_later)).map((r) => {
+      const b = d.byCode.get(r.code), v = b.versions || {}, tries = (changes.get(r.code) || []).sort((x, y) => (x.started_at < y.started_at ? -1 : 1)), end = v.finished_at ? new Date(v.finished_at).getTime() : null;
+      const part = (x) => ({ code: x.code, started_at: x.started_at, status: x.status, outcome: x.outcome, usd: x.spend.usd, assets_usd: x.assets_usd, minutes: x.status === 'running' ? x.minutes_so_far : tenth(x.working), shots: x.shots, checks: ((d.byCode.get(x.code) || {}).versions || {}).checks || null, summary: clip((d.byCode.get(x.code) || {}).summary, 300) });
+      const total = (xs) => ({ usd: cents(xs.reduce((n, x) => n + (x.usd || 0) + x.assets_usd, 0)), assets_usd: cents(xs.reduce((n, x) => n + x.assets_usd, 0)), minutes: tenth(xs.reduce((n, x) => n + (x.minutes || 0), 0)) });
+      const first = part(r), done = [first]; let k = 0;
+      const steps = tries.map((x) => { const p = { ...part(x), request: x.request, attempt: x.attempt }; done.push(p); const t = total(done); return { ...p, step: ++k, total_usd: t.usd, total_minutes: t.minutes }; });
+      const requests = (d.requests.get(r.code) || []).map((q) => { const mine = steps.filter((x) => x.request === q.request_no); return { no: q.request_no, words: q.words, type: q.type, round: q.round, asked_at: iso(q.asked_at), state: standing(q, mine), note: q.status_note, tries: mine, ...total(mine) }; }).sort((x, y) => (x.no < y.no ? -1 : 1));
+      const counted = (xs) => ({ total: xs.length, bug: xs.filter((q) => q.type === 'bug').length, missing: xs.filter((q) => q.type === 'missing').length, change: xs.filter((q) => q.type === 'change').length });
+      const needed = requests.filter((q) => q.state !== 'dropped'), before = (t) => end == null || new Date(t).getTime() <= end;
+      return { code: r.code, game_id: r.game_id, game: r.game, title: r.title, group: r.cohort, computer: r.person, model: r.model_label, started_at: r.started_at, settings: { engine_version: b.engine_version || null, ...(v.settings || {}), model: r.model_label }, settings_known: Boolean(v.settings), labelled: Boolean(v.labelled), first, requests, steps, needed: counted(needed), rounds: Math.max(0, ...requests.map((q) => q.round)), total: total(done),
+        finished: end == null ? null : { at: iso(end), needed: counted(needed.filter((q) => before(q.asked_at))).total, ...total(done.filter((x) => before(x.started_at))) } };
+    }).sort((x, y) => (x.started_at < y.started_at ? 1 : -1));
+  }
+  const SETTING = { model: 'Model', engine_version: 'Unreal', minutes: 'Time limit (min)', usd: 'Money limit ($)', asset_services: 'Asset services', asset_usd: 'Asset budget ($)', instructions: 'Extra instructions', brief: 'Brief', other: 'Other' };
+  /** The settings that are not the same in all of these builds, as text for each build. */
+  function differences(builds) {
+    const show = (x) => (x == null ? 'not recorded' : Array.isArray(x) ? x.join(', ') || 'none' : String(x));
+    const keys = [...new Set(builds.flatMap((b) => Object.keys(b.settings || {})))].filter((k) => new Set(builds.map((b) => show((b.settings || {})[k]))).size > 1);
+    /* A build from before settings were kept says so once. "No asset services" is only said where another build of the group had some. */
+    const said = keys.filter((k) => !/^asset_/.test(k) || builds.some((b) => { const x = (b.settings || {})[k]; return Array.isArray(x) ? x.length : x; })), always = ['Model', 'Unreal'];
+    return new Map(builds.map((b) => { const mine = said.map((k) => ({ what: SETTING[k] || k, value: show((b.settings || {})[k]) })); return [b.code, b.settings_known ? mine : [...mine.filter((x) => always.includes(x.what)), ...(mine.length ? [{ what: 'Other settings', value: 'not recorded' }] : [])]]; }));
+  }
+  /** The same game in all three groups. Averages are per build; a group with none says so. */
+  function sideBySide(builds) {
+    const games = new Map(); for (const b of builds) if (COMPARED.includes(b.group)) { if (!games.has(b.game_id)) games.set(b.game_id, []); games.get(b.game_id).push(b); }
+    const avg = (xs, f, r) => (xs.length ? r(xs.reduce((n, x) => n + (f(x) || 0), 0) / xs.length) : null);
+    return [...games.entries()].map(([id, bs]) => ({ game_id: id, game: bs[0].game, last: bs[0].started_at, groups: COMPARED.map((g) => {
+      const mine = bs.filter((b) => b.group === g), diff = differences(mine), fin = mine.filter((b) => b.finished);
+      return { group: g, name: GROUP_NAME[g], builds: mine.length, first_usd: avg(mine, (b) => (b.first.usd || 0) + b.first.assets_usd, cents), first_minutes: avg(mine, (b) => b.first.minutes, tenth), needed: avg(mine, (b) => b.needed.total, tenth), assets_usd: avg(mine, (b) => b.total.assets_usd, cents), total_usd: avg(mine, (b) => b.total.usd, cents), total_minutes: avg(mine, (b) => b.total.minutes, tenth), finished: fin.length, finished_usd: avg(fin, (b) => b.finished.usd, cents), finished_minutes: avg(fin, (b) => b.finished.minutes, tenth), finished_needed: avg(fin, (b) => b.finished.needed, tenth),
+        list: mine.map((b) => ({ code: b.code, title: b.title, model: b.model, started_at: b.started_at, first: b.first, needed: b.needed, total: b.total, finished: b.finished, different: diff.get(b.code) })) };
+    }) })).sort((x, y) => (x.last < y.last ? 1 : -1));
   }
 
   async function overview(q = {}) {
@@ -405,7 +460,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       default_group: d.defaultGroup, default_group_runs: visible.filter((r) => r.cohort_source === 'default').length, spend_flags: { idle_capped: rows.filter((r) => r.spend.basis === 'minutes' && r.spend.elapsed_min != null && r.spend.elapsed_min - r.spend.active_min >= 5).length, overlapping: rows.filter((r) => r.spend.overlaps).length, from_minutes: rows.filter((r) => r.spend.basis === 'minutes').length },
       unknown_models: visible.filter((r) => isUnknownLabel(r.model_label)).length,
       prices: { table: PRICES, hourly_profile: HOURLY_PROFILE },
-      compare: compareOf(rows),
+      compare: compareOf(rows), same_game: sideBySide(buildsOf(rows, visible, d)),
       game_rows: gameRows(rows, d).sort((a, b) => (a.last < b.last ? 1 : -1)),
       runs: rows.slice(0, 500), runs_total: rows.length
     };
@@ -422,7 +477,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   function compareOf(rows) {
     const out = {};
     for (const c of COMPARED) {
-      const rs = rows.filter((r) => r.cohort === c); if (!rs.length) continue;
+      const rs = rows.filter((r) => r.cohort === c && !r.change_of); if (!rs.length) continue;
       const done = rs.filter((r) => r.minutes != null), logged = rs.filter((r) => !r.added_later); // a run added afterwards kept no problem log, so it must not count as "no problems"
       const avgOf = (a, k) => { const v = a.filter((r) => r[k] != null); return v.length ? Math.round(v.reduce((n, r) => n + r[k], 0) / v.length * 10) / 10 : null; };
       const avg = (a, k) => (a.length ? Math.round(a.reduce((n, r) => n + (r[k] || 0), 0) / a.length * 10) / 10 : null);
@@ -444,6 +499,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       return { id, game: rs[0].game, description: g.description || null, test: rs.every((r) => r.test), runs: rs.length, open: rs.filter((r) => r.status === 'running').length,
         people: [...new Set(rs.map((r) => r.person).filter(Boolean))], cohorts: [...new Set(rs.map((r) => r.cohort).filter(Boolean))], models: [...new Set(rs.map((r) => groupLabel(r.model_label)))], first: rs[rs.length - 1].started_at, last: rs[0].started_at, last_code: rs[0].code, outcome: rs[0].status === 'running' ? 'open' : rs[0].outcome,
         working: round3(rs.reduce((n, r) => n + r.working_in, 0)), working_rough: rs.some((r) => r.working_rough && r.working_in > 0), minutes: Math.round(rs.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: rs.reduce((n, r) => n + r.problems, 0), minutes_lost: Math.round(rs.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10,
+        titles: [...new Set(rs.map((r) => r.title).filter((t) => t && t !== rs[0].game))], changes: rs.filter((r) => r.change_of).length, needed: [...new Set(rs.map((r) => r.change_of || r.code))].reduce((n, c) => n + (d.requests.get(c) || []).filter((x) => x.status !== 'dropped').length, 0),
         reports: rs.reduce((n, r) => n + r.reports, 0), shots: d.shotsByGame.get(id) || 0, spend: sumSpend(rs), breakdown: { parts: m.parts, waiting: m.waiting, working: m.working }, top_problem: top ? { title: top.title, count: top.count, minutes_lost: top.minutes_lost } : null };
     });
   }
@@ -496,7 +552,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const stepIns = probs.filter((p) => plainProblem(p).id === 'follow-up').length;
     return {
       game: { id, name: (g && g.name) || id, default_model: (g && g.default_model) || null, default_group: (g && g.default_group) || null, description: (g && g.description) || null, engine: (g && g.engine) || (rows[0] && rows[0].engine) || null, has_design: Boolean(g && g.gdd) },
-      people: [...new Set(rows.map((r) => r.person).filter(Boolean))], runs: rows.map((r) => ({ code: r.code, what: r.what_building, started_at: r.started_at, minutes: r.minutes, working: r.working, working_rough: r.working_rough, status: r.status, outcome: r.outcome, person: r.person, problems: r.problems, minutes_lost: r.minutes_lost, revision: r.revision })),
+      people: [...new Set(rows.map((r) => r.person).filter(Boolean))], builds: buildsOf(rows, rows, d), same_game: sideBySide(buildsOf(rows, rows, d))[0] || null, runs: rows.map((r) => ({ title: r.title, change_of: r.change_of, request: r.request, attempt: r.attempt, code: r.code, what: r.what_building, started_at: r.started_at, minutes: r.minutes, working: r.working, working_rough: r.working_rough, status: r.status, outcome: r.outcome, person: r.person, problems: r.problems, minutes_lost: r.minutes_lost, revision: r.revision })),
       totals: { runs: rows.length, working: round3(rows.reduce((n, r) => n + r.working, 0)), working_rough: rows.some((r) => r.working_rough), minutes: Math.round(rows.reduce((n, r) => n + (r.minutes || 0), 0) * 10) / 10, problems: probs.length - stepIns, minutes_lost: Math.round(rows.reduce((n, r) => n + r.minutes_lost, 0) * 10) / 10, step_ins: stepIns, reports: rows.reduce((n, r) => n + r.reports, 0) },
       breakdown: m, problem_groups: groups,
       merges: (await store.list('game_merges', { into_game_id: id }, { limit: 200 })).sort((a, b) => (a.at < b.at ? 1 : -1)).map((x) => ({ id: x.id, from_name: x.from_name, runs: JSON.parse(x.build_codes).length, how: x.how, at: iso(x.at), undone: Boolean(x.undone_at) }))
@@ -515,12 +571,13 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const log = (d.reports.get(code) || []).sort((x, y) => new Date(x.at) - new Date(y.at)).map((r) => ({ at: iso(r.at), tool: r.tool, ok: r.ok, ms: r.ms, detail: r.detail }));
     const all = d.builds.filter((x) => x.game_id === b.game_id).map((x) => ({ code: x.build_code, started_at: iso(x.started_at), status: x.status, outcome: x.outcome })).sort((x, y) => (x.started_at < y.started_at ? 1 : -1));
     const fb = d.feedback.get(code);
+    const rootCode = row.change_of || code, line = d.builds.filter((x) => x.build_code === rootCode || (x.versions && x.versions.change_of === rootCode)).map((x) => rowOf(x, d));
     return {
-      run: row, human_inputs: (d.inputs.get(code) || []).map((i) => ({ at: iso(i.at), kind: i.kind, summary: i.summary })), stages, problems, problem_groups: groupProblems(rawProblems), step_ins: rawProblems.filter((p) => plainProblem(p).id === 'follow-up').length, report_log: log, report_log_note: log.length ? null : row.added_later ? 'This run was added afterwards from a ForgeBench results file, so there were no live reports.' : 'No report calls were logged for this run (it ran before the report log existed). The problems and stages above are what was kept.',
+      build: buildsOf(line, line, d)[0] || null, run: row, human_inputs: (d.inputs.get(code) || []).map((i) => ({ at: iso(i.at), kind: i.kind, summary: i.summary })), stages, problems, problem_groups: groupProblems(rawProblems), step_ins: rawProblems.filter((p) => plainProblem(p).id === 'follow-up').length, report_log: log, report_log_note: log.length ? null : row.added_later ? 'This run was added afterwards from a ForgeBench results file, so there were no live reports.' : 'No report calls were logged for this run (it ran before the report log existed). The problems and stages above are what was kept.',
       reviews: (d.reviews.get(code) || []).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate: r.gate_total ? `${r.gate_passed}/${r.gate_total}` : null, overall: r.overall == null ? null : Number(r.overall), scores: r.scores, note: clip(r.note, 600) })),
       feedback: fb ? { rating: fb.rating, went_wrong: clip(fb.went_wrong, 600), would_change: clip(fb.would_change, 600), keep_going: fb.keep_going } : null,
       game: { id: b.game_id, name: (g && g.name) || b.game_id, default_model: (g && g.default_model) || null, default_group: (g && g.default_group) || null, description: (g && g.description) || null, engine: (g && g.engine) || b.engine, runs: all, has_design: Boolean(g && g.gdd) },
-      versions: b.versions && Object.fromEntries(Object.entries(b.versions).filter(([k]) => k !== 'reported_with')), revision_of: b.revision_of, change_reason: b.change_reason
+      versions: b.versions && Object.fromEntries(Object.entries(b.versions).filter(([k]) => !['reported_with', 'labelled'].includes(k))), revision_of: b.revision_of, change_reason: b.change_reason
     };
   }
 

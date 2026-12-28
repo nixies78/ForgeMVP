@@ -123,7 +123,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (req.method !== 'GET') return json(res, 405, { error: 'GET only' }, { Allow: 'GET' });
         const who = keys.verify(givenCode(req).toString()); if (!who) return void gate(req, res);
         let storeOk = true; try { await store.list('builds', {}, { limit: 1 }); } catch { storeOk = false; }
-        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable'] : [] });
+        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings'] : [] });
       }
 
       if (p === '/api/run-pictures') {

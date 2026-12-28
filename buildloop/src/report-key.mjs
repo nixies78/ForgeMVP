@@ -11,9 +11,9 @@
 import crypto from 'node:crypto';
 
 const b64 = (s) => Buffer.from(s).toString('base64url');
-/** Control and test are compared with each other. Benchmark runs (ForgeBench) are listed and timed but never part of that comparison. */
-export const GROUPS = ['control', 'test', 'benchmark'];
-export const COMPARED = ['control', 'test'];
+/** Control (no asset services), control with an asset budget, and test (built with Forge) are compared with each other. Benchmark runs (ForgeBench) are listed and timed but never part of that comparison. */
+export const GROUPS = ['control', 'control-assets', 'test', 'benchmark'];
+export const COMPARED = ['control', 'control-assets', 'test'];
 export const cleanName = (n) => String(n || '').replace(/[^\p{L}\p{N} ._'-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40);
 
 export function createReportKeys({ secretParts = [], revoked = [], now = () => new Date() } = {}) {

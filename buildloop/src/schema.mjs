@@ -41,6 +41,8 @@ export const TABLES = {
   human_inputs: { pk: 'id', cols: ['id', 'build_code', 'kind', 'summary', 'at'], json: [] },
   screenshots: { pk: 'id', cols: ['id', 'kind', 'target', 'game_id', 'caption', 'mime', 'bytes', 'created_at'], json: [] },
   screenshot_blobs: { pk: 'id', cols: ['id', 'data'], json: [] },
+  /* 012_change_requests.sql */
+  change_requests: { pk: 'id', cols: ['id', 'build_code', 'request_no', 'words', 'type', 'round', 'asked_at', 'status', 'status_at', 'status_note', 'created_at'], json: [] },
   /* 011_group_override.sql */
   dash_settings: { pk: 'key', cols: ['key', 'value', 'updated_by', 'updated_at'], json: [] },
   auth_events: { pk: 'id', cols: ['id', 'at', 'ip', 'ok', 'note'], json: [] }
