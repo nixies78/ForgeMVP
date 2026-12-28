@@ -281,12 +281,24 @@ test('the review screen: each main answer is a picture to click, guesses are mar
     assert.doesNotMatch(textOf(tiles.find((t) => t.attrs['data-tile'] === 'view')), /Guess/, 'known from Doom');
     const vague = allNodes((await described('a game')).draw('review'));
     assert.ok(vague.some((n) => n.attrs && n.attrs['data-tile'] && /Guess/.test(textOf(n))), 'what nobody said is marked');
+    assert.ok(!nodes.some((n) => n.tagName === 'INPUT') && !/Idea:/.test(text), 'no name box here (2026-12-28, Edward)');
     for (const key of ['age', 'tone', 'world-style']) assert.ok(!nodes.some((n) => n.attrs && (n.attrs['data-tile'] === key || n.attrs['data-row'] === key)), `${key} is chosen on its own page (2026-12-27)`);
     assert.match(text, /See all \d+ answers/);
     const keys = nodes.filter((n) => n.attrs && n.attrs['data-row']).map((n) => n.attrs['data-row']);
     assert.equal(new Set(keys).size, keys.length, 'one fact is one row');
     assert.ok(nodes.some((n) => n.tagName === 'BUTTON' && /^Next/.test(textOf(n).trim()) && !('disabled' in n.attrs)));
   } finally { dataset.arch = null; }
+});
+
+test('the scope page asks why, how long and who, and says nothing of the size; a size picked by hand in a saved game stays', async () => {
+  const { renderScope } = await import('../public/js/guide/screens/scope.js');
+  const { applyScope } = await import('../public/js/project-scope.js');
+  const ctx = session(story, 'scope');
+  Object.assign(ctx.state.design, { purpose: 'production', depth: 'full', confirmed: { ...ctx.state.design.confirmed, depth: true } });
+  const text = textOf(renderScope(ctx));
+  assert.match(text, /How long do you have\?[^]*Who is making it\?[^]*Continue/);
+  assert.doesNotMatch(text, /From your answers|You chose|Sketch|Standard/);
+  assert.equal(applyScope(ctx.state.design).depth, 'full');
 });
 
 test('the design walk: every page draws, the rating and the feeling are not picked for you, and Next waits for them', async () => {
@@ -297,14 +309,19 @@ test('the design walk: every page draws, the rating and the feeling are not pick
     const { renderWalk } = await import('../public/js/guide/screens/design-walk.js');
     const draw = () => renderWalk(ctx);
     const next = (out) => allNodes(out).find((n) => n.tagName === 'BUTTON' && /g-btn-primary/.test(n.attrs.class || n.className || ''));
+    /* The slider fills its words in with textContent, which the stand-in page keeps on the node itself. */
+    const written = (out) => allNodes(out).map((n) => n.textContent || '').join(' ');
     state.walkStep = 'age';
     let out = draw('design');
-    assert.match(textOf(out), /We suggest PEGI \d+/);
-    assert.ok(allNodes(out).filter((n) => n.attrs && n.attrs['aria-pressed'] === 'true').length === 0);
+    /* The rating slider of 10 December (2026-12-28): how many players each rating gives up, and nothing chosen until they do. */
+    assert.match(textOf(out), /What age rating is it aiming for/);
+    assert.match(written(out), /No rating chosen yet/);
+    assert.doesNotMatch(written(out), /% of players/);
     assert.ok('disabled' in next(out).attrs);
-    state.design.route.age = 'pegi12';
+    state.design.route.age = 'pegi16';
     state.design.walk.age = true;
     out = draw('design');
+    assert.match(written(out), /About 40% of players are too young for it/);
     assert.ok(!('disabled' in next(out).attrs));
     state.walkStep = 'feel';
     out = draw('design');

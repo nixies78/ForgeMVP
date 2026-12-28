@@ -15,6 +15,7 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
 import { recordFromState } from '../state.js';
+import { archOf, moneyModel } from '../../route/v2-route.js';
 import { CARD_TITLES, RULES_URL, emptyBusiness, flagsFor, moneyLine, outfitWording, refByName, similarInfo } from '../../business/engine.js';
 
 const BADGE = { rules: 'Rules guess', ai: 'AI draft', you: 'Yours' };
@@ -86,9 +87,17 @@ export function renderBusiness(ctx) {
 
   const money = moneyLine(biz.money, lib);
   const wording = biz.money.includes('custom_outfits') ? outfitWording(lib) : null;
+  /* Asked here since 2026-12-28 (Edward: "do within the business side of things"); before, it was a guess among the gameplay answers. */
+  const model = moneyModel(archOf(ctx.data), d.route);
+  const modelPick = model
+    ? h('div', { class: 'g-biz-model' }, h('p', { class: 'g-biz-ask', id: 'biz-model' }, 'How will it make money?', model.guess ? h('span', { class: 'g-biz-badge is-rules' }, 'Our guess') : null),
+      h('div', { class: 'g-biz-chips', role: 'group', 'aria-labelledby': 'biz-model' }, ...model.answers.map((o) => h('button', { type: 'button', class: `g-chip${o.id === model.id ? ' is-on' : ''}`, 'data-model': o.id, 'aria-pressed': o.id === model.id ? 'true' : 'false', on: { click: () => actions.chooseBusinessModel(o.id) } }, o.label))),
+      h('p', { class: 'g-meta-line' }, 'And on a Fortnite island:'))
+    : null;
   const moneyCard = h(
     'section', { class: 'g-biz-card g-biz-wide', 'aria-label': CARD_TITLES.money },
     head('money'),
+    modelPick,
     h('div', { class: 'g-biz-checks' }, ...data.money.map((m) => {
       const locked = m.id === 'engagement' && biz.money.includes('custom_outfits');
       const box = h('input', { type: 'checkbox', checked: biz.money.includes(m.id), disabled: locked, 'aria-label': m.label, on: { change: () => actions.toggleMoney(m.id) } });

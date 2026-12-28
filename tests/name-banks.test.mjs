@@ -261,7 +261,10 @@ test('the screen: a big box, three ideas, Show me others, Skip, Back; the action
   assert.match(screen, /e\.key === 'Enter'/, 'Enter in the box goes on');
   assert.match(screen, /actions\.pickName\(idea\.name\)/);
   const app = await read('public/js/guide/app.js');
-  assert.match(app, /finishNaming\(\{ skip = false \} = \{\}\) \{\s*\n\s*if \(skip\) state\.gameName = '';[\s\S]{0,160}nameAsked = true;\s*\n\s*goNext\(ctx\);/);
+  assert.match(app, /finishNaming\(\{ skip = false \} = \{\}\) \{\s*\n\s*if \(skip\) state\.gameName = '';[\s\S]{0,160}nameAsked = true;[\s\S]{0,420}goNext\(ctx\);/);
+  /* Saving or building from the downloads page with no name asks here, then carries on (2026-12-28). */
+  assert.match(app, /askName\('save'\)/);
+  assert.match(app, /askName\('build'\)/);
   assert.match(app, /shuffleNames\(\) \{\s*\n\s*state\.design\.nameRound = \(state\.design\.nameRound \|\| 0\) \+ 1;/);
   assert.match(app, /name: renderName/);
   assert.match(app, /fetch\('data\/library\/name-banks\.json'/);

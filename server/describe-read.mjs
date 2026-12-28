@@ -9,12 +9,17 @@
  * It replaces two calls (a reading that could answer only what the words said, and a second about the named game). The words the
  * creator wrote still count for more: `said` holds the exact words behind an answer, checked against the description here.
  *
+ * Since 2026-12-28 it reads two boxes (public/js/two-boxes.js): the games it plays most like, and what you do in it. The second is the
+ * creator's own game and wins where they disagree; the AI lists what it changed (`changed`), so the hand-written sheet of the game named
+ * is not put back over it.
+ *
  * Nothing the AI sends is trusted: every id is checked against the lists it came from.
  */
 import { FAMILIES, KIND_BY_ID, defaultKindOf } from '../public/js/route/kinds.js';
 import { PACK_SETUPS, setupOf } from '../public/js/route/v2-route.js';
 import { EXTRA_FACTS } from '../public/js/route/facts.js';
 import { saysPlayers } from '../public/js/route/decide.js';
+import { bothBoxes, boxesForAi, boxesOf } from '../public/js/two-boxes.js';
 
 /** Questions a Fortnite island has no choice about. */
 export const SKIP = new Set(['platform', 'controls', 'orientation', 'playSpace']);
@@ -82,26 +87,30 @@ export function setupsOf(packId) {
   return out;
 }
 
-export function buildReadPrompt(text, qdata) {
+/** `input` is { like, text }, or a plain string: an old single description. */
+export function buildReadPrompt(input, qdata) {
+  const { like, text } = boxesOf(input);
+  const both = Boolean(like && text);
   const lines = [
     'You fill in a game design form for a creator who described their game in a few words. Answer EVERY question below for THEIR game, so they do not have to.',
     '',
     'How to answer:',
     '1. If the words name or plainly refer to a game you know ("a Doom clone", "like Stardew Valley", "elden ring but cute"), answer from how that game really plays: its own rules, not what is typical of its kind. Then apply whatever the creator changes.',
-    '2. If they name two or more games ("X meets Y", "like X and Y"), design ONE game that mixes them: what players do comes from both, and every other answer is the one that makes the mix work. List both in "games".',
+    '2. If they name two or more games ("X meets Y", "like X and Y"), design ONE game that mixes them: what players do comes from both, and every other answer is the one that makes the mix work. List both in "games". But when they take ONE thing from a second game ("X, but with the grappling hook from Y"), the game is X: answer everything from X, change only what that one thing changes, and set "base" to X.',
     '3. If no game is named, give the answer that fits the description best.',
     '4. The answers describe one game, so they must agree with each other: a game for one player has no team win and no shared world; an endless game has no ending; enemies cannot come in waves when there are no enemies.',
     '5. Say what is true, also when it is "none" or "no". "none" and "nothing" never sit in a list beside something else.',
+    ...(like ? [`6. BOX 1 names games for how they PLAY. Take the mechanics from them: what players do, the view, the fights, getting stronger, how it ends.${both ? ' BOX 2 is the creator\'s own game. Where the two disagree, BOX 2 wins, and every other answer must then agree with it.' : ''}`] : []),
+    ...(both ? ['In "changed", list the question ids (and "kind") where BOX 2 makes the answer different from the game named in BOX 1; at most 8, usually none to four. When it is no longer that kind of game, ["kind"] is enough. Saying more about what that game does already changes nothing. A game with nothing changed: [].'] : []), // with one box the AI listed changes that were none (28 December)
     '',
     'Be honest about what you do not know. "unsure" may hold ONLY these: kind, players, sides, view, control, activity, time, worldShape, win, failure, session, and the first question of the kind\'s group; at most three, the most important first. List one only when the words and the games named truly leave two answers about as likely, with the other answer and a reason of at most 10 words. A well-known game with a small change leaves nothing unsure: send {}. A vague description ("a shooting game", "something with friends") leaves the kind and the players unsure.',
     'In "said", give the exact words (at most 8, copied from the description) for each question the description itself answers. The name of a game is not an answer to a question: leave those out.',
     'In "otherKinds", give three other kinds of game the creator could just as well mean, the likeliest first.',
     '',
     'Reply with one JSON object only, no prose, in this shape:',
-    '{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","otherKinds":["<kind id>","<kind id>","<kind id>"],"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}',
+    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
     '',
-    'Description:',
-    text,
+    boxesForAi(input),
     '',
     'Questions:'
   ];
@@ -167,13 +176,17 @@ function tidy(q, value) {
 
 /**
  * The AI's reply, checked: { answers, conf, alt, why, facts, kind, pack, kindConf, kindAlt, otherKinds, setup, arrange, games, game }.
+ *   base       the game it mainly plays like, when only one thing is borrowed from another; changed: the ids the creator's words change
  *   conf[key]  'said'   the creator's own words say it (the quote is in the description)
  *              'game'   known from a game they named
  *              'likely' the AI's best answer, not in doubt
  *              'unsure' another answer is about as likely (alt[key] holds it)
  */
-export function acceptRead(reply, qdata, text = '') {
-  const out = { answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null };
+export function acceptRead(reply, qdata, input = '') {
+  const text = bothBoxes(input);
+  const boxes = boxesOf(input);
+  const both = Boolean(boxes.like && boxes.text);
+  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const hay = plain(text);
   for (const g of (Array.isArray(reply.games) ? reply.games : []).slice(0, 3)) {
@@ -184,6 +197,7 @@ export function acceptRead(reply, qdata, text = '') {
   }
   out.games = [...new Set(out.games)];
   out.game = out.games.length === 1 ? out.games[0] : null;
+  if (out.games.length > 1 && typeof reply.base === 'string') out.base = out.games.find((g) => plain(g) === plain(short(reply.base, 60))) || null;
   /* A small model sometimes gives the group instead of the kind. */
   const k = KIND_BY_ID.get(reply.kind) || (PACK_SETUPS[reply.kind] ? defaultKindOf(reply.kind) : null);
   if (k) { out.kind = k.id; out.pack = k.pack; }
@@ -197,6 +211,7 @@ export function acceptRead(reply, qdata, text = '') {
     const v = tidy(q, value);
     if (v !== null) out.answers[q.key || q.id] = v;
   }
+  out.changed = [...new Set((both && Array.isArray(reply.changed) ? reply.changed : []).filter((x) => typeof x === 'string').map((x) => (x === 'kind' ? x : [x, `${out.pack}.${x}`, `feel.${out.pack}.${x}`].find((y) => y in out.answers))).filter(Boolean))];
   for (const f of EXTRA_FACTS) {
     const v = given[f.id];
     if (f.number) { const n = Math.round(Number(v)); if (n >= 1 && n <= 50) out.facts[f.id] = n; }

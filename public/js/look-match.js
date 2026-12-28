@@ -82,16 +82,57 @@ function mentions(text, term) {
   return said;
 }
 
+/** Words that say how grim or how cheerful the look should be, whatever the game is. */
+const GRIM = ['dark', 'grim', 'gritty', 'grimy', 'bleak', 'horror', 'horrific', 'horrible', 'scary', 'creepy', 'eerie', 'sinister', 'menacing', 'nightmare', 'terrifying', 'frightening', 'spooky', 'gothic', 'bloody', 'blood', 'gore', 'gory', 'brutal', 'violent', 'disturbing', 'macabre', 'ominous', 'hellish', 'grotesque', 'morbid', 'oppressive', 'depressing', 'haunted', 'filthy', 'decaying'];
+const CHEERFUL = ['cute', 'cuddly', 'adorable', 'sweet', 'kawaii', 'child', 'children', 'childlike', 'childish', 'kid', 'kiddie', 'toddler', 'family', 'friendly', 'cheerful', 'cheery', 'happy', 'joyful', 'playful', 'cosy', 'cozy', 'wholesome', 'heartwarming', 'gentle', 'innocent', 'bright', 'colourful', 'colorful', 'cartoon', 'toy', 'candy', 'pastel', 'bubbly', 'silly', 'whimsical', 'plush', 'pixar', 'disney', 'nintendo'];
+/** Words too loose to name a picture by themselves: a colour, or a thing. "Toy box" is not Cardboard, and "black and white" is not Clean future. */
+const LOOSE = ['white', 'black', 'red', 'green', 'grey', 'gold', 'orange', 'brown', 'pink', 'box', 'bold', 'film', 'tv', 'tape', 'space', 'plan', 'lines', 'shapes', 'model', 'small', 'tiny', 'simple', 'street', 'broken', 'rich', 'night', 'rain', 'print', 'cold', 'heat', 'sea', 'glass', 'depth', 'poster', 'graphics', 'metal', 'heavy'];
+/** Asked for in black and white, only these will do. */
+const MONO = /\b(black and white|monochrome|greyscale|grayscale)\b/;
+const INKED = /black and white|monochrome|\bink\b/;
+/** In "toy soldiers" the look is the toy, not the soldier. */
+const TOY_OF = /\b(toy|toys|plush|lego|plastic) (?!(?:box|like|style|look|and|or|with|but|in|on|from|for|land|town|story)\b)[a-z0-9]+\b/g;
+export const lookWords = (words) => plain(words).replace(TOY_OF, '$1');
+
+/**
+ * What the creator's words for the look ask for: 1 cheerful, -1 grim, or null when they say neither, or both ("cute but creepy").
+ * One stray word does not turn it: "dark and grimy, like an old horror film, with bright red lights" is grim.
+ */
+export function wordsMood(words) {
+  const text = lookWords(words);
+  let up = 0;
+  let down = 0;
+  for (const w of CHEERFUL) if (mentions(text, w) > 0) up += 1;
+  for (const w of GRIM) {
+    const said = mentions(text, w);
+    if (said > 0) down += 1;
+    else if (said < 0) up += 1;
+  }
+  if (up && up >= down * 2) return 1;
+  if (down && down >= up * 2) return -1;
+  return null;
+}
+
+/**
+ * Does the picture say the opposite of the words? A slightly grim or slightly bright one may stay when the words name its way of drawing
+ * ("cute, like an old PlayStation game"); one that is grim or bright because of what is in it (a war, a ruin) may not.
+ */
+export function against(look, mood, named) {
+  if (!mood || look.mood * mood >= 0) return false;
+  return Math.abs(look.mood) >= 2 || !named || look.style === 'grounded';
+}
+
 /** One picture's fit: { score, why, clash }. The creator's own words for the look count most and can overrule the mood. */
 export function scoreLook(look, ctx) {
-  const words = plain(ctx.words);
+  const words = lookWords(ctx.words);
   const desc = plain(ctx.desc);
   let score = 0;
   let own = 0;
+  let ruledOut = false;
   const why = [];
   for (const w of [look.label, ...look.words]) {
     const a = mentions(words, w);
-    if (a) { own += a * 8; if (a > 0) why.push(w.toLowerCase()); }
+    if (a) { own += a * 8; if (a > 0) why.push(w.toLowerCase()); else ruledOut = true; }
     const b = mentions(desc, w);
     if (b) own += b * 2;
   }
@@ -112,22 +153,59 @@ export function scoreLook(look, ctx) {
   if (world !== null && !asked) score -= Math.abs(world - look.mood) * 0.9;
   if (ctx.tone && !asked) score -= Math.abs((TONE_MOOD[ctx.tone] || 0) - look.mood) * 0.5;
   const tooOld = ctx.age !== null && ctx.age !== undefined && look.age > ctx.age;
-  return { score, own, why, tooOld, clash: moodClashes(look.mood, ctx) };
+  return { score, own, why, ruledOut, tooOld, clash: moodClashes(look.mood, ctx) };
+}
+
+/**
+ * The pictures for a creator who said how it should look (2026-12-28: "toy box, child friendly" for a game in hell was given Military and
+ * Blood-red gothic). Their words decide; the place, the subjects and the game they named only settle ties. A picture that says the
+ * opposite is never used, even to fill a space: there are simply fewer.
+ *   fits     named in the words, or put forward by the AI, and not against them; then, when the words only give a mood, others that share it
+ *   others   what is left and still not against them, for "Show different ones"
+ */
+function byWords(list, ctx, rank) {
+  const mood = wordsMood(ctx.words);
+  const said = lookWords(ctx.words);
+  const mono = MONO.test(said) && !/\b(not|no) (in )?(black and white|monochrome|greyscale|grayscale)\b/.test(said);
+  const moodWord = (w) => GRIM.includes(w) || CHEERFUL.includes(w);
+  const all = list
+    .map((x) => ({ ...x, by: x.why.filter((w) => !LOOSE.includes(w)) }))
+    .filter((x) => !x.ruledOut && !against(x.look, mood, x.by.length > 0) && (mood || !x.clash || x.by.length) && (!mono || INKED.test(x.look.words.join(' '))))
+    .map((x) => {
+      const named = Math.min(24, x.by.length * 8 + (x.why.length - x.by.length) * 2);
+      return { ...x, tie: x.score, score: (rank.has(x.look.id) ? 100 : 0) + (rank.get(x.look.id) || 0) + named + (mood ? x.look.mood * mood : 0) * 2 };
+    })
+    .sort((a, b) => b.score - a.score || b.tie - a.tie || a.look.id.localeCompare(b.look.id));
+  /* "Cute pixel art" names a way of drawing: a cute picture that is not in pixels is no answer to it. */
+  const drawn = (x) => x.by.some((w) => !moodWord(w));
+  const exact = all.filter(drawn).length >= 2;
+  const fits = (x) => rank.has(x.look.id) || (exact ? drawn(x) : x.by.length > 0 || Boolean(mood && x.look.mood * mood >= 2));
+  const first = all.filter(fits);
+  return { first, rest: all.filter((x) => !fits(x)).sort((a, b) => b.score - a.score || b.tie - a.tie) };
 }
 
 /**
  * The best pictures, best first: [{ look, score, why }]. Never one the rating rules out; one whose mood clashes only when the creator's
  * words asked for it. `ai` holds ids the AI put forward, in order: they lead, held to the same two rules. Near-twins are spread out:
- * at most two of one art style in each page of `page`.
+ * at most two of one art style in each page of `page`. When the creator gave words for the look, only pictures that fit them come back
+ * (so perhaps fewer than `limit`), unless `wider` asks for the rest that at least do not go against them.
  */
-export function matchLooks(lib, ctx, { limit = 6, skip = [], ai = [], page = 6 } = {}) {
+export function matchLooks(lib, ctx, { limit = 6, skip = [], ai = [], page = 6, wider = false } = {}) {
   const seen = new Set(skip);
   const rank = new Map(ai.map((id, i) => [id, 14 - i]));
-  const list = picturesOf(lib)
-    .map((look) => ({ look, ...scoreLook(look, ctx) }))
-    .filter((x) => !x.tooOld && !seen.has(x.look.id) && (!x.clash || x.own >= 4))
-    .map((x) => ({ ...x, score: x.score + (rank.get(x.look.id) || 0) }))
-    .sort((a, b) => b.score - a.score || a.look.id.localeCompare(b.look.id));
+  const allowed = picturesOf(lib).map((look) => ({ look, ...scoreLook(look, ctx) })).filter((x) => !x.tooOld);
+  let list = null;
+  if (String(ctx.words || '').trim()) {
+    const { first, rest } = byWords(allowed, ctx, rank);
+    /* Words that fit nothing ("like my gran's kitchen", with no AI) leave the game itself to go by. */
+    if (first.length || wordsMood(ctx.words)) list = (wider || !first.length ? [...first, ...rest] : first).filter((x) => !seen.has(x.look.id));
+  }
+  if (!list) {
+    list = allowed
+      .filter((x) => !seen.has(x.look.id) && (!x.clash || x.own >= 4))
+      .map((x) => ({ ...x, score: x.score + (rank.get(x.look.id) || 0) }))
+      .sort((a, b) => b.score - a.score || a.look.id.localeCompare(b.look.id));
+  }
   const out = [];
   const held = [];
   for (const x of list) {

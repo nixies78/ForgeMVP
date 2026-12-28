@@ -43,6 +43,8 @@ export function emptyRecord() {
      *  progress (a comma-separated list of VALUE_LABELS.progress ids). Added 2026-12-07 so the chat and the guide fill the
      *  same fields; each is null until said. The route's own answers (route.age, route.q) count when these are empty. */
     desc: '',
+    /** The games it plays most like, for how they play only (two-boxes.js, 2026-12-28). */
+    playsLike: '',
     ageBand: null,
     scare: null,
     violence: null,
@@ -623,7 +625,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'playsLike', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -682,6 +684,7 @@ export function recordFromQuery(search, { dataset, lib }) {
     paletteOwn: (v) => Boolean(parseOwn(v)),
     paletteMade: (v) => Boolean(parseMade(v)),
     desc: (v) => v.length <= 1500,
+    playsLike: (v) => v.length <= 600,
     feelText: (v) => v.length <= 400,
     signature: (v) => v.length <= 400,
     lookText: (v) => v.length <= 400,

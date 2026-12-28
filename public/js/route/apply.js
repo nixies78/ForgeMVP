@@ -198,7 +198,8 @@ const PACK_CAMERA = {
 };
 
 /** The route's summary sections ({ id, title, step, lines }) for the design document; empty when there is no route. */
-export function routeSummary(route, dataset) {
+/** `business: false` leaves out how it makes money: the document has a business chapter of its own that says it. */
+export function routeSummary(route, dataset, { business = true } = {}) {
   if (!looksLikeRoute(route)) return { sections: [], text: '' };
   connectRoute(dataset);
   const a = Object.assign(E.newState(), route);
@@ -208,7 +209,7 @@ export function routeSummary(route, dataset) {
   const sum = E.summary(a);
   /* The design questions v2 answers (2026-12-14): the kind of game, the basics, the shape, the systems, the feel, the
    * design rules the build must follow and the modules it is built from. Only when the guide loaded the architecture. */
-  const extra = v2Sections(archOf(dataset), a);
+  const extra = v2Sections(archOf(dataset), a, { business });
   if (!extra.length) return sum;
   const sections = [...sum.sections, ...extra];
   const text = ['GAME DESIGN SUMMARY', ''].concat(...sections.map((x) => [x.title.toUpperCase(), ...x.lines.map((l) => '- ' + l), ''])).join('\n').trim() + '\n';

@@ -130,6 +130,21 @@ export function suggestFor(q, text, context = {}) {
   return { ids, why: line.length > 110 ? `${line.slice(0, 107).replace(/\s+\S*$/, '')}...` : line, source: arch.id };
 }
 
+/** Only what plain keywords in the words say, whatever the kind of game: { question id: { ids, why } }. */
+export function keywordAnswers(questions, text) {
+  const hay = clean(text);
+  const out = {};
+  for (const [re, answers, why] of OVERRIDES) {
+    if (!says(re, hay)) continue;
+    for (const [id, ids] of Object.entries(answers)) {
+      const q = questions.find((x) => x.id === id);
+      const real = q && !out[id] ? ids.filter((x) => q.answers.some((o) => o.id === x)) : [];
+      if (real.length) out[id] = { ids: real, why };
+    }
+  }
+  return out;
+}
+
 /** Suggestions for many questions at once: { key: { ids, why } }. Only keys with a suggestion are present. */
 export function suggestAll(questions, text, context = {}) {
   const out = {};

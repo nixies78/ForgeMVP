@@ -1,17 +1,19 @@
 /**
- * Screens - the design walk (2026-12-27): age rating, feeling, look, pictures, character. One thing to a page, few words. What each page
+ * Screens - the design walk (2026-12-27): age rating, feeling, place, look, pictures, character. One thing to a page, few words. What each page
  * means and keeps is in ../walk.js; this file only draws it.
  */
 
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
-import { toneFamilyIcon, toneIcon } from '../choice-icon.js';
-import { RATINGS, ratingOf } from '../../age-rating.js';
+import { toneFamilyIcon, toneIcon, worldIcon } from '../choice-icon.js';
+import { ageSlider } from '../render/age-slider.js';
 import { offeredIds } from '../../design-record.js';
 import { MAX_TEXT } from '../../look-direction.js';
 import { lookPicById, lookPicks, lookPicSrc } from '../../look-match.js';
 import { recordFromState } from '../state.js';
-import { MAX_HERO, MAX_PICKS, matchKey, suggestedAge, suggestedTones, walkOf, walkReady, walkStepOf, walkSteps } from '../walk.js';
+import { MAX_THEMES, themeGroupsFor, themeList, worldOf } from '../../world-lists.js';
+import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
+import { MAX_HERO, MAX_PICKS, matchKey, placeChoices, suggestedAge, suggestedTones, walkOf, walkReady, walkStepOf, walkSteps } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -37,28 +39,12 @@ export function renderWalk(ctx) {
 }
 
 const PAGES = {
-  /* Always asked, even when Forge has a good idea of it: who can play is a business decision. */
-  age({ state, actions, lib }) {
-    const picked = walkOf(state).age ? (state.design.route || {}).age : null;
-    const hint = suggestedAge(lib, state.design);
-    const card = (r) => h('button', {
-      type: 'button', id: `walk-${r.id}`, class: `g-ask-card g-walk-age is-${r.colour}${r.id === picked ? ' is-on' : ''}${r.id === hint.id ? ' is-hint' : ''}`, 'data-value': r.id, 'aria-pressed': r.id === picked ? 'true' : 'false',
-      on: { click: () => actions.walkAge(r.id) }
-    },
-    h('span', { class: `g-review-age is-${r.colour}`, 'aria-hidden': 'true' }, String(r.age)),
-    h('span', { class: 'g-ask-label' }, r.pegi),
-    h('span', { class: 'g-ask-note' }, r.line),
-    h('span', { class: 'g-walk-lost' }, r.lost ? `Shuts out about ${r.lost}% of players` : 'Everyone can play'),
-    r.id === hint.id ? h('span', { class: 'g-ask-guess' }, 'We suggest') : null);
-    const hinted = ratingOf(hint.id);
+  /* Always asked, even when Forge has a good idea of it: who can play is a business decision. The rating slider of 10 December, with
+     nothing chosen until the creator does (2026-12-28, Edward). */
+  age({ state, actions }) {
     return {
-      title: 'What age is it for?',
-      help: 'This decides who is allowed to play, so it is your call.',
-      nodes: [
-        h('p', { class: 'g-walk-why' }, `We suggest ${hinted.pegi}, ${hint.why}.`),
-        h('div', { class: 'g-ask g-walk-ages', role: 'group', 'aria-label': 'Age rating' }, ...RATINGS.map(card)),
-        h('p', { class: 'g-meta-line' }, 'The player shares are a best guess. The real rating is given when the game is published.')
-      ]
+      ...ageSlider({ value: walkOf(state).age ? (state.design.route || {}).age : null, suggested: suggestedAge(state.design), onPick: (id) => actions.walkAge(id) }),
+      need: 'Choose a rating to go on'
     };
   },
 
@@ -86,6 +72,53 @@ const PAGES = {
           h('div', { class: 'g-tone-row' }, ...f.tones.map((id) => tile(lib.tone[id])))))),
         line
       ]
+    };
+  },
+
+  /* Where it is set and what it is about (2026-12-28, Edward: "these are questions that we need to do at the design, look and feel side
+     of things"). A few pictures first, every one of them a click away. */
+  place({ state, actions, lib }) {
+    const w = worldOf(lib) || { settings: {}, themes: {}, settingGroups: [] };
+    const d = state.design;
+    const record = recordFromState(state);
+    const { places, themes, hinted, said } = placeChoices(lib, state, record);
+    const picked = themeList(d.themes);
+    const own = d.setting === OWN_SETTING && !d.worldSetting;
+    const card = (kind, x, on, onPick) => x && h('button', { type: 'button', id: `walk-${kind}-${x.id}`, class: `g-ask-card g-place-card${on ? ' is-on' : ''}`, 'data-place': x.id, title: x.line, 'aria-pressed': on ? 'true' : 'false', on: { click: onPick } },
+      h('span', { class: 'g-ask-pic' }, worldIcon(x.icon)), h('span', { class: 'g-ask-label' }, x.label),
+      said.has(x.id) ? h('span', { class: 'g-ask-guess is-said' }, 'You said') : hinted.has(x.id) ? h('span', { class: 'g-ask-guess is-said' }, 'Suggested') : null,
+      on ? h('span', { class: 'g-ask-tick', 'aria-hidden': 'true' }, '✓') : null);
+    const placeCard = (id) => card('place', w.settings[id], d.worldSetting === id, () => actions.walkPlace(id));
+    const themeCard = (id) => card('theme', w.themes[id], picked.includes(id), () => actions.walkTheme(id));
+    const grid = (name, cards) => h('div', { class: 'g-ask is-many g-place-grid', role: 'group', 'aria-label': name }, ...cards);
+    const every = (name, groups, items, openId, pick, make) => {
+      const open = groups.find((g) => g.id === openId) || groups.find((g) => g[items].some((id) => id === d.worldSetting || picked.includes(id))) || groups[0];
+      return open ? frag(
+        h('div', { class: 'g-chips g-theme-groups', role: 'group', 'aria-label': name }, ...groups.map((g) => h('button', { type: 'button', id: `walk-group-${g.id}`, class: `g-chip${g === open ? ' is-on' : ''}`, 'aria-pressed': g === open ? 'true' : 'false', on: { click: () => pick(g.id) } }, g.label))),
+        grid(open.label, open[items].map(make))
+      ) : null;
+    };
+    const box = state.placeOwn || own ? h('input', { id: 'walk-place-own', class: 'g-input', type: 'text', maxlength: '80', value: own ? d.settingText || '' : '', placeholder: 'For example: inside a giant clock', 'aria-label': 'Your own place', on: { input: () => { actions.walkPlaceOwn(box.value); for (const c of document.querySelectorAll('.g-place-card.is-on[id^="walk-place-"]')) c.classList.remove('is-on'); const next = document.querySelector('.g-btn-primary'); if (next) next.disabled = !box.value.trim(); } } }) : null;
+    return {
+      title: 'Where is it set?',
+      help: 'Pick one. The setting and what it is about shape the look, the props and the characters.',
+      nodes: [
+        state.placeAll
+          ? every('Kinds of place', w.settingGroups, 'settings', state.placeGroup, (id) => actions.walkPlaceShow({ placeGroup: id }), placeCard)
+          : grid('Places', places.map(placeCard)),
+        h('p', { class: 'g-meta-line g-place-more' },
+          link(state.placeAll ? 'Show fewer' : 'See every place', () => actions.walkPlaceShow({ placeAll: !state.placeAll }), 'walk-place-all'),
+          link('Somewhere else', () => actions.walkPlaceShow({ placeOwn: true }), 'walk-place-else'),
+          h('button', { type: 'button', id: 'walk-place-open', class: `g-link-button${d.setting === OPEN_SETTING ? ' is-on' : ''}`, 'aria-pressed': d.setting === OPEN_SETTING ? 'true' : 'false', on: { click: () => actions.walkPlaceOpen() } }, d.setting === OPEN_SETTING ? '✓ Not sure yet' : 'Not sure yet')),
+        box,
+        h('h2', { class: 'g-world-section' }, 'What is it about?'),
+        h('p', { class: 'g-meta-line' }, `Pick up to ${MAX_THEMES}, or leave it.`),
+        state.themeAll
+          ? every('Kinds of subject', themeGroupsFor(lib, { ...record, ageBand: (d.route || {}).age || record.ageBand }), 'themes', state.themeGroup, (id) => actions.walkPlaceShow({ themeGroup: id }), themeCard)
+          : grid('Subjects', themes.map(themeCard)),
+        h('p', { class: 'g-meta-line g-place-more' }, link(state.themeAll ? 'Show fewer' : 'See every subject', () => actions.walkPlaceShow({ themeAll: !state.themeAll }), 'walk-theme-all'))
+      ],
+      need: 'Pick a place to go on'
     };
   },
 

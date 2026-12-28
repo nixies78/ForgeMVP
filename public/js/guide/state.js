@@ -214,6 +214,8 @@ export function createDesign() {
     depth: null,
     /** The creator's own description and content limits, shared with the AI chat (design-record.js), 2026-12-07. */
     desc: '',
+    /** The games it plays most like, for how they play only (two-boxes.js). */
+    playsLike: '',
     ageBand: null,
     scare: null,
     violence: null,
@@ -308,6 +310,7 @@ export function recordFromState(state) {
     assetBase: d.assetBase || '',
     assetSources: d.assetSources || '',
     desc: d.desc || '',
+    playsLike: d.playsLike || '',
     namedGame: d.namedGame || '',
     ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
@@ -345,7 +348,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -681,7 +684,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', look: 'Look', match: 'Pictures', hero: 'Character', sketch: 'Sketches' };
+const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', place: 'Setting', look: 'Look', match: 'Pictures', hero: 'Character', sketch: 'Sketches' };
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
@@ -811,6 +814,7 @@ function baseTrail(dataset, state) {
       return [home, backTo(typeLabel, '#/gametype'), backTo('Assets', '#/assets'), { label: 'Starter pack' }];
 
     case 'name':
+      if (state.nameThen) return [home, backTo('Downloads', '#/downloads'), { label: 'Name your game' }];
       return [home, backTo(typeLabel, '#/gametype'), backTo('How it looks', '#/look'), { label: 'Name your game' }];
 
     /* "About you": experience, then who is building it, then how the logic and the assets are made (2026-12-06). */
@@ -968,6 +972,7 @@ export function predecessor(dataset, state, lib = null) {
     case 'minimap':
       return { screen: 'hudcontents' };
     case 'name': {
+      if (state.nameThen) return { screen: 'downloads' };
       const chain = lookChain(state, lib);
       return { screen: chain.length ? chain[chain.length - 1] : 'tone' };
     }

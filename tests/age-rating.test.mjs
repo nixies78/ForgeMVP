@@ -64,10 +64,14 @@ test('old age groups still load, as their nearest rating', () => {
 });
 
 test('the age page is a slider with the rating box, the market share and the rules table, and it waits for Next', async () => {
-  const src = await readFile(new URL('../public/js/guide/screens/route.js', import.meta.url), 'utf8');
+  /* One drawing for the design walk's first page and the route's own (2026-12-28). */
+  const read = (p) => readFile(new URL(`../public/js/guide/${p}`, import.meta.url), 'utf8');
+  const src = await read('render/age-slider.js');
+  for (const p of ['screens/route.js', 'screens/design-walk.js']) assert.match(await read(p), /ageSlider\(\{/, p);
+  const route = await read('screens/route.js');
   assert.match(src, /type: 'range', id: 'g-rating-slider'/);
   assert.match(src, /g-rating-box/);
   assert.match(src, /too young for it \(best guess\)/);
   assert.match(src, /g-rating-rules/);
-  assert.doesNotMatch(src, /AUTO_ADVANCE|advance: true, options/, 'no route page moves on by itself: a click only selects, Next moves on');
+  assert.doesNotMatch(route, /AUTO_ADVANCE|advance: true, options/, 'no route page moves on by itself: a click only selects, Next moves on');
 });

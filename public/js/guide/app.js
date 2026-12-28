@@ -26,7 +26,8 @@ import { measureHeader, measureHeight } from './chrome.js';
 import { parseShare, shareUrl } from './share.js';
 import { saveSession, restoreSession, sessionStore } from './session-keep.js';
 import { bestGuessAnswers, completeRecord, mergeAiRecord, settleAsGuesses } from './quick-fill.js';
-import { applyDescribedGuesses, cleanWords, forgetDescribedLook } from './described.js';
+import { applyDescribedGuesses, forgetDescribedLook } from './described.js';
+import { bothBoxes, boxesOf } from '../two-boxes.js';
 import { suggestionsFor } from '../name-banks.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
@@ -380,7 +381,7 @@ function resumeDescribe(ctx) {
   const a = ctx.state.design.route;
   const rv = a && a.v2 && a.v2.review;
   if (!rv || !rv.pending) return;
-  if (ctx.state.screen === 'route' && ctx.state.routeStep === 'matching' && a.desc) ctx.actions.describeUse(a.desc, { again: true });
+  if (ctx.state.screen === 'route' && ctx.state.routeStep === 'matching' && bothBoxes(a)) ctx.actions.describeUse(boxesOf(a), { again: true });
   else rv.pending = false;
 }
 
@@ -748,28 +749,18 @@ function createActions(ctx) {
       navigate(ctx, { screen: 'route', step });
     },
 
-    /** The setting picked on the route's own page (one of the AI's few, or null to keep the one shown). */
-    routeSetting(id) {
-      const a = routeAnswers(data, state);
-      if (!a || !a.v2) return;
-      const w = (a.v2.world = a.v2.world || { settings: [], themes: [], styles: [], sure: {} });
-      w.setting = id || w.setting;
-      w.picked = true;
-      state.design.confirmed = { ...state.design.confirmed, setting: false };
-      if (w.setting) setWorldSetting(state.design, ctx.lib, w.setting);
-      if (routeSteps(data, state).includes('setting')) markAsked(a, 'world-setting');
-      invalidateSignoff(ctx);
-      actions.routeNext();
-    },
-
     /**
      * Describe your game: keep the words (or skip), then use them once to guess at the later questions. Nothing the creator
-     * chose is replaced (described.js); the words go to the design record's `desc`, so the document and the chat carry them.
+     * chose is replaced (described.js); the words go to the design record, so the document and the chat carry them.
+     * `boxes` is { like, text } (two-boxes.js): the games it plays like, for how they play only, and what you do in the creator's own game.
+     * Everything about the look (the pictures, the feeling) reads the second alone.
      */
-    async describeUse(text, { skip = false, again = false, clear = false } = {}) {
+    async describeUse(boxes, { skip = false, again = false, clear = false } = {}) {
       const a = routeAnswers(data, state) || (state.design.route = Object.assign(RouteEngine.newState(), state.design.route || {}));
-      const words = skip ? '' : cleanWords(text);
-      const before = cleanWords(a.desc || '');
+      const { like, text } = skip ? { like: '', text: '' } : boxesOf(boxes);
+      const words = bothBoxes({ like, text });
+      const before = bothBoxes(a);
+      const same = a.desc === text && (a.playsLike || '') === like;
       a.descDone = true;
       state.routeEdit = false;
       const forget = () => {
@@ -781,14 +772,14 @@ function createActions(ctx) {
       if (clear && before) {
         forget();
         if (a.v2) a.v2.review = null;
-        a.desc = '';
-        state.design.desc = '';
+        a.desc = a.playsLike = '';
+        state.design.desc = state.design.playsLike = '';
         state.design.namedGame = '';
         ctx.describeRun = (ctx.describeRun || 0) + 1;
         invalidateSignoff(ctx);
       }
       /* Back to this page and Next with the same words: they have been read, so what was ticked and unticked stays. */
-      if (words && words === before && !again && a.v2 && a.v2.auto && a.v2.read) {
+      if (words && same && !again && a.v2 && a.v2.auto && a.v2.read) {
         actions.routeNext();
         return;
       }
@@ -798,8 +789,8 @@ function createActions(ctx) {
         if (!a.v2.review) a.v2.review = { done: false, seen: false, pending: false };
       }
       if (words) {
-        a.desc = words;
-        state.design.desc = words;
+        a.desc = state.design.desc = text;
+        a.playsLike = state.design.playsLike = like;
         invalidateSignoff(ctx);
         /* The words settle as much of the game as they can (2026-12-27, Edward: "only pick out the ones that we don't know the answers
          * to"): one AI call reads them and answers every question from what it knows of the games they name, a hand-written sheet wins
@@ -811,7 +802,7 @@ function createActions(ctx) {
         if (arch) {
           const v0 = v2Of(a);
           /* New words start clean: what the earlier ones set goes, what the creator picked on a page of its own stays. */
-          if (again || (before && before !== words)) forget();
+          if (again || (before && !same)) forget();
           v0.review = { done: false, seen: false, pending: true };
           navigate(ctx, { screen: 'route', step: 'matching' });
         }
@@ -819,13 +810,14 @@ function createActions(ctx) {
           if (!arch) return;
           const live = routeAnswers(data, state) || a;
           const got = settleDescribed(arch, live, { text: words, read });
-          state.design.namedGame = got.mix ? '' : String(got.games[0] || '').slice(0, 60);
+          state.design.namedGame = got.mix ? '' : String(got.base || got.games[0] || '').slice(0, 60);
         };
         state.design.namedGame = '';
-        applyLookGuesses(state.design, readLookWords(words), ctx.lib);
+        /* A game named here is about how it plays, so it is no reference for the look. */
+        applyLookGuesses(state.design, { ...readLookWords(text), refs: null }, ctx.lib);
         settle();
         const run = (ctx.describeRun = (ctx.describeRun || 0) + 1);
-        const current = () => ctx.describeRun === run && state.design.desc === words;
+        const current = () => ctx.describeRun === run && state.design.desc === text && (state.design.playsLike || '') === like;
         const refresh = () => {
           saveSession(sessionStore(), state);
           const el = typeof document !== 'undefined' && document.activeElement;
@@ -840,7 +832,7 @@ function createActions(ctx) {
         const heard = (what, got) => { if (!got || !got.ok || got.reason) failed.add(got && got.reason === 'off' ? 'off' : what); return got; };
         if (arch) {
           ctx.busy = (ctx.busy || 0) + 1;
-          const answered = late(postJson('/api/describe-answers', { text: words }), 30000).then((fromAi) => {
+          const answered = late(postJson('/api/describe-answers', { like, text }), 30000).then((fromAi) => {
             heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
           }).catch(() => {}).then(() => {
@@ -850,13 +842,14 @@ function createActions(ctx) {
           waits.push(answered);
           /* Where it is set, what it is about and how it looks (server/describe-world.mjs). */
           ctx.busy = (ctx.busy || 0) + 1;
-          const world = late(postJson('/api/describe-world', { text: words }), 30000).then((got) => {
+          const world = late(postJson('/api/describe-world', { like, text }), 30000).then((got) => {
             heard('world', got);
             if (current() && got && got.ok && !got.reason) {
               const live = routeAnswers(data, state) || a;
               /* A setting the creator already picked stays. */
               const mine = (state.design.confirmed || {}).setting ? { setting: state.design.worldSetting || null, picked: true } : {};
-              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, sure: got.sure || {}, conf: got.conf || {}, ...mine };
+              live.v2.world = null;
+              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, said: got.said || {}, sure: got.sure || {}, conf: got.conf || {}, ...mine };
               state.design.worldGuess = { settings: got.settings || [], themes: got.themes || [], artStyles: got.styles || [], game: got.game || null };
             }
           }).catch(() => {}).then(() => {
@@ -868,8 +861,9 @@ function createActions(ctx) {
           /* Past the wait the page moves on; the answers still land when they come (the review screen redraws). */
           answered.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
         }
-        late(postJson('/api/design-chat', {
-          messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${words}". Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
+        /* Only their own words can say anything about the feeling and the look; the games it plays like cannot. */
+        if (text) late(postJson('/api/design-chat', {
+          messages: [{ role: 'user', content: `This is how the creator describes their game, in their own words: "${text}". It is about how it plays: a game named in it says nothing about the setting, the subject or the look. Fill in only what these words support, each as a guess; leave everything else empty. Do not change anything the creator already chose.` }],
           record: recordFromState(state)
         }), 25000).then((result) => {
           if (!current() || !result || !result.record) return;
@@ -1772,6 +1766,11 @@ function createActions(ctx) {
     },
 
     /** Go on to the design document, named or not ("Skip, name it later" leaves the name empty). */
+    /** "How will it make money?" on the business case page: the route's own `business` answer (questions.json), asked there since 2026-12-28. */
+    chooseBusinessModel(id) {
+      actions.routeAnswer('business', (a) => { v2Of(a).answers.business = id; }, { stay: true });
+    },
+
     /* ---------- the business case page (screens/business.js, business/engine.js, server/business-fill.mjs) ---------- */
 
     /** Make sure the page has its cards: the rules fill-in at once, then (once per game) one AI call, if the server has a key. */
@@ -1918,10 +1917,24 @@ function createActions(ctx) {
       renderScreen(ctx);
     },
 
+    /** Something on the downloads page needs a name (saving, building): ask on the "Name your game" page, then carry on with it. */
+    askName(then) {
+      state.nameThen = then;
+      navigate(ctx, { screen: 'name' });
+    },
+
     finishNaming({ skip = false } = {}) {
       if (skip) state.gameName = '';
       state.gameName = String(state.gameName || '').trim();
       state.design.nameAsked = true;
+      const then = state.nameThen;
+      state.nameThen = null;
+      if (then) {
+        if (then === 'build' && !skip) return actions.startBuilding();
+        navigate(ctx, { screen: 'downloads' });
+        if (then === 'save' && !skip) actions.saveGame(state.gameName);
+        return;
+      }
       goNext(ctx);
     },
 
@@ -1969,6 +1982,7 @@ function createActions(ctx) {
 
     saveGame(name) {
       const trimmed = (name || '').trim();
+      if (!trimmed && state.screen === 'downloads') return actions.askName('save');
       if (!trimmed) {
         state.notice = { tone: 'warn', text: 'Give the game a name before saving.', on: state.screen };
         renderScreen(ctx);
@@ -2037,12 +2051,11 @@ function createActions(ctx) {
      * is the creator's; applyScope fills best guesses for the rest, and for learning or a production the experience too.
      */
     chooseScope(field, value) {
-      if (!['purpose', 'timeline', 'team', 'depth'].includes(field)) return;
+      if (!['purpose', 'timeline', 'team'].includes(field)) return;
       const d = state.design;
       d[field] = value;
       const c = (d.confirmed = { ...d.confirmed });
       if (field === 'timeline') c.timeline = true;
-      if (field === 'depth') c.depth = true;
       if (field === 'team') { c.team = true; c.teamFromPurpose = false; }
       applyScope(d);
       const p = purposeOf(d.purpose);
@@ -2065,7 +2078,7 @@ function createActions(ctx) {
      */
     startQuestions() {
       const r = state.design.route;
-      if (state.gameTypeKey || (r && (r.desc || r.descDone))) {
+      if (state.gameTypeKey || (r && (bothBoxes(r) || r.descDone))) {
         const name = String(state.gameName || '').trim();
         const keep = state.gameId ? `${name ? `"${name}"` : 'The one you saved'} stays in Your games.` : `${name ? `"${name}"` : 'The game you are on'} has not been saved and will be cleared.`;
         if (!window.confirm(`Start a new game?\n\n${keep}\n\nCancel goes back to the game you were on.`)) {
@@ -2094,6 +2107,7 @@ function createActions(ctx) {
     },
 
     startBuilding() {
+      if (!String(state.gameName || '').trim() && state.screen === 'downloads') return actions.askName('build');
       if (!state.gameName || !state.gameName.trim()) {
         state.notice = { tone: 'warn', text: 'Give the game a name first — it is how you will find it again.' };
         renderScreen(ctx);
@@ -2223,7 +2237,6 @@ function settingPicked(ctx) {
   const a = routeAnswers(data, state);
   if (!archOf(data) || !a || !a.v2 || !a.v2.auto) return;
   a.v2.world = { settings: [], themes: [], styles: [], sure: {}, ...(a.v2.world || {}), setting: state.design.worldSetting || null, picked: true };
-  if (routeSteps(data, state).includes('setting')) markAsked(a, 'world-setting');
 }
 
 /** Back on the review screen, or new words: only what the creator picked counts as picked again. */
@@ -2476,7 +2489,7 @@ let drawnAt = null;
 function frontStamp(state, data) {
   const r = recordFromState(state);
   const v2 = r.route && r.route.v2 ? { a: r.route.v2.answers, p: r.route.v2.pack } : null;
-  return stampOf({ desc: r.desc, namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
+  return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
 }
 
 function ensureFront(ctx) {
@@ -2492,7 +2505,7 @@ function ensureFront(ctx) {
   const record = recordFromState(state);
   let answersText = '';
   try { answersText = String(routeSummary(record.route, data).text || '').slice(0, 3500); } catch { answersText = ''; }
-  postJson('/api/gdd-front', { record, desc: record.desc, namedGame: record.namedGame, answersText })
+  postJson('/api/gdd-front', { record, desc: record.desc, playsLike: record.playsLike, namedGame: record.namedGame, answersText })
     .catch(() => null)
     .then((result) => {
       if (ctx.frontPending !== stamp) return;

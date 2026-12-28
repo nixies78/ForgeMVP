@@ -189,6 +189,8 @@ export function referenceHints(context, offered) {
 function publicRecord(record) {
   const out = {};
   for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
+  /* The guide's first box: how it plays, never where it is set or how it looks. */
+  if (record.playsLike) out.playsLikeForHowItPlaysOnly = record.playsLike;
   if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;
 }
@@ -257,9 +259,10 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
     logicBy: (v) => Object.hasOwn(VALUE_LABELS.logicBy, v),
     assetsBy: (v) => Object.hasOwn(VALUE_LABELS.assetsBy, v),
     desc: (v) => v.trim().length > 0,
+    playsLike: (v) => v.trim().length > 0,
     name: (v) => v.trim().length > 0
   };
-  const TEXT_LIMITS = { desc: 1200, name: 60 };
+  const TEXT_LIMITS = { desc: 1200, playsLike: 600, name: 60 };
 
   /* The game type first: its questions decide which answers are valid. */
   const order = ['gameTypeKey', ...Object.keys(checks).filter((k) => k !== 'gameTypeKey')];
@@ -356,7 +359,7 @@ export function applyModelSet(context, record, set, { devMode = false } = {}) {
  * in front of a model or into a document. Used by every AI route.
  */
 export function sanitizeRecord(context, record, { devMode = false } = {}) {
-  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name'];
+  const keys = ['gameTypeKey', 'brandKey', 'setting', 'tone', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'playsLike', 'name'];
   const source = record && typeof record === 'object' ? record : {};
   const checked = applyModelSet(context, emptyRecord(), {
     ...Object.fromEntries(keys.filter((k) => source[k]).map((k) => [k, source[k]])),

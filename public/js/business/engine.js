@@ -73,6 +73,7 @@ export function describeGame(record, dataset, lib) {
   return {
     name: clean(record.name, 60),
     desc: clean(record.desc, 1200),
+    playsLike: clean(record.playsLike, 600),
     typeKey: record.gameTypeKey || '',
     type: type.label || '',
     noun,

@@ -30,9 +30,38 @@ const trim = (prompt) => String(prompt || '').replace(/\?.*$/, '').trim();
 export const shortLabel = (q) => SHORT_LABEL[q.key || q.id] || (trim(q.prompt).length <= 34 ? trim(q.prompt) : `${trim(q.prompt).slice(0, 34).replace(/\s+\S*$/, '')}...`);
 
 /** The tiles, in the order they are shown. */
-export const MAIN = ['pack', 'players', 'sides', 'activity', 'world-setting', 'world-theme', 'view', 'worldShape', 'win', 'failure', 'session'];
-/** Asked on pages of their own after this screen (guide/walk.js, 2026-12-27, Edward: "a choice I want them to consciously make"), so never shown here. */
-export const ON_THE_WALK = new Set(['age', 'tone', 'world-style']);
+export const MAIN = ['pack', 'players', 'sides', 'activity', 'view', 'worldShape', 'worldMaking', 'enemies', 'solo-shooter.fights', 'growth', 'solo-shooter.secrets', 'win', 'failure', 'session'];
+/** Asked on pages of their own after this screen (guide/walk.js, 2026-12-27, Edward: "a choice I want them to consciously make"), so never
+ * shown here: the rating, the feeling, the place, the subject and the look. How it makes money belongs to the business case (screens/business.js). */
+export const ASKED_LATER = new Set(['age', 'tone', 'world-style', 'world-setting', 'world-theme', 'business']);
+
+/** An answer in fewer words, for its tile. Anything not here is short already. */
+export const TILE_TEXT = {
+  activity: { score: 'Score goals or points', build: 'Build', manage: 'Grow and manage', talk: 'Talk and choose', collect: 'Find and collect', sneak: 'Sneak', defend: 'Defend', minigames: 'Silly mini-games' },
+  worldShape: { screen: 'One board or screen', arena: 'One arena per match', levels: 'A chain of levels', branching: 'A branching map', connected: 'One map of linked rooms', hub: 'A hub with missions', lanes: 'Paths enemies follow', tiles: 'Tiles you change', blocks: 'Blocks to dig and build', provinces: 'A map of regions', shared: 'One shared world', scenes: 'A few different places' },
+  worldMaking: { handmade: 'Built by hand', shuffled: 'Hand-built, shuffled', generated: 'New every time', 'generated-once': 'Made once, then explored', daily: 'A new one each day' },
+  enemies: { chase: 'Chase and attack', paths: 'Follow set paths', senses: 'See and hear you', director: 'Sent when it gets quiet', townsfolk: 'Townsfolk', rivals: 'Computer rivals', units: 'Your own units' },
+  growth: { pick: 'Choose a reward', levels: 'Level up', 'unlock-moves': 'Unlock new moves', gear: 'Better gear', deck: 'A changing deck' },
+  'solo-shooter.fights': { arenas: 'Arenas, wave by wave', corridors: 'Corridors and set pieces' },
+  'solo-shooter.secrets': { keys: 'Keys, doors and secrets' },
+  win: { 'last-team': 'Last team standing', timer: 'Most points in time', target: 'First to a target', finish: 'Reach the end', objectives: 'Complete the mission', waves: 'Survive every wave', race: 'First over the line', vote: 'A vote', rule: 'A rule of your own', 'lives-out': 'When your lives run out', 'board-full': 'When the board fills up', none: 'It never ends' },
+  failure: { 'run-over': 'Start the run again', 'room-restart': 'Restart the room', checkpoint: 'Back to the checkpoint', 'drop-currency': 'Drop your money', lives: 'Lose a life', knocked: 'A friend picks you up', respawn: 'Back in after a wait', out: 'Out until the next round', reload: 'Load your last save' },
+  session: { minutes: 'A few minutes', match: '10 to 30 minutes', run: '30 to 60 minutes' }
+};
+/** Computer characters who are nobody's enemy. */
+const PEACEFUL = new Set(['townsfolk', 'units']);
+
+/** A row as its tile, or null when the game does not have it: a "No" is no help on a tile (it stays under "See all answers"). */
+function tileOf(row, rows) {
+  const ids = row.ids || [];
+  if (['enemies', 'growth', 'solo-shooter.secrets'].includes(row.key) && ids.every((id) => id === 'none')) return null;
+  /* A board or one screen is not "made". */
+  if (row.key === 'worldMaking' && ids[0] === 'handmade' && ((rows.find((x) => x.key === 'worldShape') || {}).ids || [])[0] === 'screen') return null;
+  const text = TILE_TEXT[row.key] || {};
+  const parts = String(row.answer).split(', ');
+  const short = ids.length ? ids.map((id, i) => text[id] || (row.labels || parts)[i] || id) : [row.answer];
+  return { ...row, ...(row.key === 'enemies' && ids.every((id) => PEACEFUL.has(id)) ? { label: 'Computer characters' } : {}), full: row.answer, answer: short.slice(0, 3).map((x, i) => (i ? x[0].toLowerCase() + x.slice(1) : x)).join(', ') };
+}
 
 const DERIVED_RULES = new Set(['loop_win', 'win_condition', 'respawns', 'reboot', 'loop_rounds', 'rounds']);
 /** A rules question that only repeats a design answer: never shown, it follows that answer. */
@@ -63,7 +92,8 @@ export function answerRows(arch, a, { world = [] } = {}) {
   for (const x of r.asked) {
     if (GUIDE_SKIP.has(x.key)) continue;
     const q = byKey.get(x.key);
-    add({ key: x.key, step: stepFor(x.key), group: x.stage, label: shortLabel(q), answer: x.chosen.map((id) => (q.answers.find((o) => o.id === id) || {}).label || id).join(', '), id: x.chosen[0], icon: 'v2' });
+    const labels = x.chosen.map((id) => (q.answers.find((o) => o.id === id) || {}).label || id);
+    add({ key: x.key, step: stepFor(x.key), group: x.stage, label: shortLabel(q), answer: labels.join(', '), ids: [...x.chosen], labels, id: x.chosen[0], icon: 'v2' });
   }
   if (E.typeObj(a)) {
     if (a.mode === 'teams') add({ key: 'who', step: 'who', group: 'rules', label: 'Teams', answer: E.teamsText(a), id: 'teams', icon: 'mode', source: v.whoPicked ? 'you' : 'fits', why: '' });
@@ -80,8 +110,8 @@ export function answerRows(arch, a, { world = [] } = {}) {
 
 /** The rows split for the screen: { main: the tiles, groups: [{ id, title, rows }] } (the groups hold every row, the tiles' too). */
 export function reviewAnswers(arch, a, opts = {}) {
-  const rows = answerRows(arch, a, opts).filter((x) => !ON_THE_WALK.has(x.key));
-  const main = MAIN.map((k) => rows.find((x) => x.key === k)).filter(Boolean);
+  const rows = answerRows(arch, a, opts).filter((x) => !ASKED_LATER.has(x.key));
+  const main = MAIN.map((k) => rows.find((x) => x.key === k)).filter(Boolean).map((x) => tileOf(x, rows)).filter(Boolean);
   return { main, groups: GROUPS.map(([id, title]) => ({ id, title, rows: rows.filter((x) => x.group === id) })).filter((g) => g.rows.length) };
 }
 

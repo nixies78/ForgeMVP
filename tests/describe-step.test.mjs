@@ -27,7 +27,7 @@ connectRoute(dataset);
 test('the description is the second question of the route, between what players do and how many', () => {
   const a = newRoute();
   assert.deepEqual(E.stepsFor(a).slice(0, 3), ['verb', 'describe', 'players']);
-  assert.equal(E.STEP_TITLE.describe, 'Describe your game');
+  assert.equal(E.STEP_TITLE.describe, 'How it plays');
   const state = createState(dataset);
   state.screen = 'route';
   state.design.route = Object.assign(newRoute(), { verb: 'fight' });
@@ -67,7 +67,7 @@ test('what the words suggest is only ever a guess: nothing chosen, confirmed, pi
   assert.equal(design.session, null, 'a picked card is left alone');
   assert.equal(design.controls, 'move-and-look');
   assert.equal(design.win, 'last-standing');
-  assert.equal(design.setting, 'haunted-house');
+  assert.equal(design.setting, null, 'where it is set is asked on the design pages');
   assert.equal(design.playerCount, '5-10');
   assert.equal(design.gameTypeKey, undefined, 'the game type is the route\'s to decide');
   assert.equal(design.name, undefined, 'the name is asked later');
@@ -151,7 +151,7 @@ test('the describe screen has no "Tidy it up" step: Next uses the words as typed
   assert.doesNotMatch(screen, /tidy/i, 'the screen offers no tidy step');
   assert.match(screen, /label: 'Next'/);
   assert.match(screen, /footer: \[skipBtn, nextBtn\]/, 'Next and Skip sit in the step footer, not under the box');
-  assert.match(screen, /describeUse\(words, \{ skip: !words, clear: !words \}\)/, 'Next saves the typed words, or skips when the box is empty');
+  assert.match(screen, /const none = !words\.like && !words\.text;[\s\S]*describeUse\(words, \{ skip: none, clear: none \}\)/, 'Next saves the typed words, or skips when both boxes are empty');
   assert.doesNotMatch(app, /describeTidy/, 'the app no longer calls the tidy action');
 });
 

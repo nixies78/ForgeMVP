@@ -22,6 +22,8 @@
 
 import { buildGddDocument } from './gdd-document.js';
 import { describeGame, rulesFill, moneyLine, businessSummary, refByName } from './business/engine.js';
+import { archOf, moneyModel } from './route/v2-route.js';
+import { playsLikeLine } from './two-boxes.js';
 import { rebuildDevices } from './guide/resolve.js';
 import { guideAnswers, isRealBrand, valueLabel } from './design-record.js';
 import { lookPicks, lookPicSrc } from './look-match.js';
@@ -112,6 +114,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
       ...(depth ? [{ label: 'Document depth', value: `${depth.label}: ${depth.short.toLowerCase()}` }] : [])
     ] },
     para('pro_exec_overview', 'What the game is', clip(overview, 620), { ai: aiOn('overview') }),
+    playsLikeLine(record) ? para('pro_exec_like', 'Plays most like (for how it plays, not how it looks)', clip(playsLikeLine(record), 600)) : null,
     String(record.desc || '').trim() ? para('pro_exec_words', 'In the creator\'s own words', clip(String(record.desc).trim(), 1200)) : null,
     { type: 'titled', title: 'At a glance', items: [
       { title: 'The pitch', line: clip(biz.pitch || biz.description || strapline, 230) },
@@ -177,11 +180,13 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   /* ================= 5. Business model ================= */
   const similar = (biz.similar || []).map((n) => { const g = refByName(lib, n); return [n, g ? g.who : 'Named by the creator', g ? `About ${g.ageFrom} to ${g.ageTo} (a guess)` : '-']; });
   const summaryCards = businessSummary(record, biz, lib);
+  const model = moneyModel(archOf(dataset), record.route);
   const risksCard = summaryCards.find((c) => c.card === 'risks');
   section('business', 'Business model', 'Who it is for, what makes it different, and how it could earn. A rough case, not a forecast.', [
     para('pro_biz_audience', 'Audience', clip(`${audLabels.length ? `Main audience: ${audLabels.join(', ').toLowerCase()}.` : ''} ${biz.audienceWhy || ''} ${aiText('audience')}`.trim() || facts.ageLabel || 'Not decided yet.', 700), { ai: aiOn('audience') }),
     { type: 'titled', title: 'What makes it different', items: [{ title: 'Its own twist', line: clip(biz.usp || facts.toneLine || 'Not decided yet.', 400) }, { title: 'The pitch', line: clip(biz.pitch || biz.description || '', 400) }].filter((i) => i.line) },
     similar.length ? { type: 'table', title: 'Similar games', head: ['Game', 'Who plays it', 'Usual age'], rows: similar } : null,
+    model ? { type: 'titled', title: 'How it makes money', items: [{ title: model.label, line: model.guess ? 'Our best guess. Change it in the business case.' : 'The creator\'s choice.' }] } : null,
     para('pro_biz_money', 'How it could earn', clip(`${money.text} ${aiText('monetisation')}`, 700), { ai: aiOn('monetisation') }),
     ...blocksOf('business').filter((b) => b.type === 'titled' && !/business case cards/i.test(b.title || '')).concat(blocksOf('business').filter((b) => b.type === 'para'))
   ], tally([bizOrigin('audience'), bizOrigin('usp'), bizOrigin('pitch'), bizOrigin('similar'), bizOrigin('money'), aiOr('monetisation')]));

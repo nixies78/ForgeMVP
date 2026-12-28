@@ -16,15 +16,14 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
-import { recordFromState, routeSteps, routeStepOf } from '../state.js';
-import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon, worldIcon } from '../choice-icon.js';
-import { RATINGS, CATEGORIES, RATING_GUESS, ratingOf } from '../../age-rating.js';
-import { MAX_WORDS, cleanWords } from '../described.js';
+import { routeSteps, routeStepOf } from '../state.js';
+import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
+import { RATING_GUESS, ratingOf } from '../../age-rating.js';
+import { ageSlider } from '../render/age-slider.js';
+import { MAX_LIKE, MAX_WORDS, bothBoxes, boxesOf, cleanWords } from '../../two-boxes.js';
 import { archOf, settleRoute, isFirm, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
 import { isDerivedRule, isGuess, reviewAnswers } from '../../route/review.js';
-import { MAX_THEMES, settingById, themeById, themeList, worldOf } from '../../world-lists.js';
 import { isRealBrand, valueLabel } from '../../design-record.js';
-import { suggestionsFor } from '../../name-banks.js';
 import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
@@ -47,7 +46,7 @@ export function renderRoute(ctx) {
   const arch = archOf(data);
   const key = keyOf(step);
   const draw = key && arch ? (ctx2) => askV2(ctx2, key) : (arch && ASK[step]) || STEPS[step] || (arch ? STEPS.describe : STEPS.verb);
-  const body = draw({ a, actions, data, state, arch, ctx, lib: ctx.lib, nameBanks: ctx.nameBanks, busy: ctx.busy });
+  const body = draw({ a, actions, data, state, arch, ctx, lib: ctx.lib, busy: ctx.busy });
   const at = steps.indexOf(step);
   const last = at === steps.length - 1;
   const editing = arch && (at < 0 || state.routeEdit) && step !== 'review';
@@ -60,7 +59,7 @@ export function renderRoute(ctx) {
   const depth = depthOf(depthFor(state.design));
 
   return frag(
-    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : step === 'matching' ? 'Matching' : editing ? 'Change an answer' : arch ? (step === 'describe' ? 'Your idea' : `Question ${at}`) : `Question ${at + 1}`}${depth && !arch ? ` · ${depth.label} depth` : ''}`),
+    eyebrow(`Part 1 · How it plays · ${step === 'review' ? 'Your game' : step === 'matching' ? 'Matching' : editing ? 'Change an answer' : arch ? (step === 'describe' ? 'Your game' : `Question ${at}`) : `Question ${at + 1}`}${depth && !arch ? ` · ${depth.label} depth` : ''}`),
     pageTitle(body.title, { className: 'is-oneline' }),
     body.help ? lead(body.help) : null,
     step === 'review' || step === 'matching' ? null : thinkingChip(ctx),
@@ -99,8 +98,8 @@ function thinkingChip(ctx) {
 /** One plain line on every page after the AI was off or did not answer, with a way to ask it again. */
 function aiLine({ a, actions }) {
   const rv = a.v2 && a.v2.review;
-  if (!rv || !rv.ai || !a.desc) return null;
-  return h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, rv.ai === 'off' ? 'The AI is switched off, so Forge had less to go on. ' : 'The AI didn\'t answer, so Forge had less to go on. ', link('Try again', () => actions.describeUse(a.desc, { again: true })));
+  if (!rv || !rv.ai || !bothBoxes(a)) return null;
+  return h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, rv.ai === 'off' ? 'The AI is switched off, so Forge had less to go on. ' : 'The AI didn\'t answer, so Forge had less to go on. ', link('Try again', () => actions.describeUse(boxesOf(a), { again: true })));
 }
 
 /** The spinner with changing words (also shown on the Describe page and the review screen while the AI reads the description). */
@@ -278,7 +277,7 @@ const ASK = {
     const { a, actions, arch, state } = ctx;
     const v = v2Of(a);
     /* Nothing written: there is nothing to guess from, so nothing is highlighted and every kind is on the page. */
-    const blank = !String(a.desc || '').trim() && !isFirm(a, 'pack');
+    const blank = !bothBoxes(a) && !isFirm(a, 'pack');
     const chosen = blank || !v.pack ? null : v.pack === 'none' ? 'none' : (kindOf(a) || {}).id || null;
     const ids = blank ? [] : kindsToOffer(arch, a);
     const pick = (id) => actions.routeAnswer('pack', (r) => chooseKind(r, id));
@@ -303,19 +302,6 @@ const ASK = {
     const setBand = (r, id) => { if (r.band !== id) Object.assign(r, { band: id, showAll: false, phases: null }); };
     const options = D.BANDS.filter((b) => !b.hidden).map((b) => ({ value: b.id, label: b.label, icon: routeIcon('b', b.id), note: b.sub, on: a.band === b.id, guess: guessed && a.band === b.id, onPick: () => actions.routeAnswer('players', (r) => setBand(r, b.id)) }));
     return askPage(ctx, { key: 'players', title: 'How many play at once?', options });
-  },
-
-  /* Where it is set: the AI's few guesses first; every other setting is one click away on the full page. */
-  setting(ctx) {
-    const { a, actions, lib, state } = ctx;
-    const w = worldOf(lib);
-    const got = v2Of(a).world || {};
-    const ids = [...new Set([got.setting, ...(got.settings || [])])].filter((id) => w && w.settings[id]);
-    const guesses = ids.length;
-    if (w && ids.length < 6) for (const id of USUAL_SETTINGS) if (w.settings[id] && ids.length < 6 && !ids.includes(id)) ids.push(id);
-    const options = ids.map((id) => w.settings[id]).map((s) => ({ value: s.id, label: s.label, icon: worldIcon(s.icon), note: s.line, on: s.id === got.setting, guess: !got.picked && s.id === got.setting && guesses > 0, onPick: () => actions.routeSetting(s.id) }));
-    const page = askPage(ctx, { key: 'world-setting', title: 'Where is it set?', options, extra: [h('p', { class: 'g-meta-line' }, link('See every place', () => actions.go({ screen: 'setting' })))] });
-    return { ...page, commit: () => actions.routeSetting(got.setting || null) };
   },
 
   type(ctx) {
@@ -346,9 +332,6 @@ const ASK = {
     return { ...page, title: 'Rules', help: 'Change what is wrong, then press Done.', commit: () => ctx.actions.routeAnswer('rules') };
   }
 };
-/** Places to start from when nothing says where the game is set (world-lists.json ids): one from each group. */
-const USUAL_SETTINGS = ['modern-city', 'medieval-fantasy', 'wilderness', 'spaceship-and-station', 'cartoon-mascot-world', 'gothic-mansion'];
-
 /**
  * The loading screen between Describe and what follows (2026-12-21, Edward: "a loading screen that says we're trying to match up
  * all of the different choices"). app.js describeUse moves on when the AI has answered.
@@ -362,7 +345,7 @@ function matching({ a, actions }) {
       nodes: [],
       footer: [
         button({ label: 'Carry on without it', variant: 'quiet', onClick: () => actions.describeCarryOn() }),
-        button({ label: 'Try again', variant: 'primary', onClick: () => actions.describeUse(a.desc, { again: true }) })
+        button({ label: 'Try again', variant: 'primary', onClick: () => actions.describeUse(boxesOf(a), { again: true }) })
       ]
     };
   }
@@ -405,19 +388,12 @@ function kindBrowser({ a, actions, chosenId, openOn = chosenId, onPick, name = '
 
 /* ------------------------------- "Here's your game" ------------------------------- */
 
-/** The look of the game, and how it is made, as review rows (route/review.js answerRows `world`): from the design itself. */
-function designRows({ state, lib, data }) {
+/** How the game is made, as review rows (route/review.js answerRows `world`): from the design itself. The place, the subject and the look are
+ * asked in the design walk (walk.js), so they are not here (2026-12-28, Edward: "I don't want to worry people about the setting at this point"). */
+function designRows({ state, data }) {
   const d = state.design;
   const c = d.confirmed || {};
-  const v = d.route.v2 || {};
-  const got = v.world || {};
-  /* What the AI was sure of comes from the game they named, or from their words. */
-  const src = (picked, sure) => (picked ? 'you' : sure ? ((v.games || []).length ? 'game' : 'said') : 'likely');
   const rows = [];
-  const s = settingById(lib, d.worldSetting);
-  if (s) rows.push({ key: 'world-setting', step: 'setting', label: 'Where it is set', answer: s.label, pic: () => worldIcon(s.icon), source: src(got.picked || c.setting, (got.sure || {}).setting) });
-  const themes = themeList(d.themes).slice(0, MAX_THEMES).map((id) => themeById(lib, id)).filter(Boolean);
-  if (themes.length) rows.push({ key: 'world-theme', screen: 'theme', label: 'What it is about', answer: themes.map((t) => t.label).join(' and '), pic: () => worldIcon(themes[0].icon), source: src(c.theme, (got.sure || {}).themes) });
   const make = (key, label, answer, picked) => (answer ? rows.push({ group: 'make', key, screen: key, label, answer, source: picked ? 'you' : 'usual' }) : 0);
   const brand = isRealBrand(state.brandKey) ? (data.brands.find((b) => b.id === state.brandKey) || {}).label : 'Original game';
   make('brand', 'Brand', brand, Boolean(state.brandKey));
@@ -430,7 +406,6 @@ function designRows({ state, lib, data }) {
 
 /** The picture of one review row, or null. */
 function rowPicture(row, a) {
-  if (row.pic) return row.pic();
   switch (row.icon) {
     case 'pack': return packIcon(row.id);
     case 'band': return routeIcon('b', row.id);
@@ -451,7 +426,7 @@ const fromAi = (row) => !/^Known from/.test(row.why || '');
 /**
  * "Here's your game" (2026-12-27): the one screen that replaces the pages of guesses to confirm. The main answers are picture tiles; click
  * one to change it. Every other answer is behind "See all answers", each with where it came from. Next leads into the design walk (walk.js):
- * the age rating, the feeling, the look and the character are asked there, never guessed here. The document comes after it.
+ * the age rating, the feeling, the place, the look and the character are asked there, never guessed here. The document comes after it.
  */
 function review(ctx) {
   const { a, actions, state, arch } = ctx;
@@ -461,7 +436,7 @@ function review(ctx) {
   const open = (row) => (row.screen ? actions.go({ screen: row.screen }) : actions.routeEdit(row.step));
   const tile = (row) => h(
     'button',
-    { type: 'button', class: `g-review-tile${isGuess(row) ? ' is-guess' : ''}`, 'data-tile': row.key, 'data-id': row.id || '', 'aria-label': `${row.label}: ${row.answer}. ${sourceText(row, games)}. Change it`, on: { click: () => open(row) } },
+    { type: 'button', class: `g-review-tile${isGuess(row) ? ' is-guess' : ''}`, 'data-tile': row.key, 'data-id': row.id || '', 'aria-label': `${row.label}: ${row.full || row.answer}. ${sourceText(row, games)}. Change it`, on: { click: () => open(row) } },
     h('span', { class: 'g-review-art' }, rowPicture(row, a)),
     h('span', { class: 'g-review-title' }, row.label),
     h('b', { class: 'g-review-answer' }, row.answer),
@@ -485,31 +460,40 @@ function review(ctx) {
   return {
     title: "Here's your game",
     help: guessed ? 'Click anything that is wrong. The ones marked Guess are worth a look.' : 'Click anything that is wrong.',
-    nodes: [ctx.busy ? thinkingChip(ctx) : null, h('div', { class: 'g-review-top' }, describeAgain(ctx), nameBox(ctx)), h('div', { class: 'g-review-tiles' }, ...main.map(tile)), all],
+    nodes: [ctx.busy ? thinkingChip(ctx) : null, h('div', { class: 'g-review-top' }, describeAgain(ctx)), h('div', { class: 'g-review-tiles' }, ...main.map(tile)), all],
     ready: true,
     footer: [button({ label: 'Next', variant: 'primary', iconName: 'arrow', onClick: () => actions.walkStart() })]
+  };
+}
+
+/** The two boxes the guide opens with (two-boxes.js): the games it plays like, and what you do in it. `id` names them on the page. */
+function twoBoxes(a, { id = '', rows = ['2', '5'] } = {}) {
+  const make = (name, value, max, n, placeholder) => {
+    const box = h('textarea', { id: `${id}${name}`, class: 'g-textarea g-describe-box', rows: n, maxlength: String(max), placeholder });
+    box.value = value || '';
+    return box;
+  };
+  const like = make('like-text', a.playsLike, MAX_LIKE, rows[0], 'For example: Doom, but with the wall-running from Titanfall');
+  const desc = make('describe-text', a.desc, MAX_WORDS, rows[1], 'For example: clear each room of enemies, grab better weapons and find the way out');
+  const field = (box, label) => h('div', { class: 'g-twobox-field' }, h('label', { class: 'g-twobox-label', for: box.id }, label), box);
+  return {
+    like,
+    desc,
+    node: h('div', { class: 'g-twobox' }, field(like, 'Which games play most like yours?'), field(desc, 'What do you do in your game?')),
+    read: () => ({ like: cleanWords(like.value, MAX_LIKE), text: cleanWords(desc.value) })
   };
 }
 
 /** The creator's words, with a way to change them: that starts the answers again. */
 function describeAgain({ a, actions, state }) {
   if (!state.reviewDesc) {
-    return h('p', { class: 'g-review-desc' }, a.desc ? h('q', {}, a.desc) : 'No description.', ' ', link(a.desc ? 'Change it' : 'Describe it', () => { state.reviewDesc = true; actions.routeChange(() => {}); }));
+    const any = bothBoxes(a);
+    return h('p', { class: 'g-review-desc' }, a.playsLike ? h('span', { class: 'g-review-like' }, 'Plays like ', h('q', {}, a.playsLike), ' ') : null, a.desc ? h('q', {}, a.desc) : any ? null : 'No description.', ' ', link(any ? 'Change it' : 'Describe it', () => { state.reviewDesc = true; actions.routeChange(() => {}); }));
   }
-  const box = h('textarea', { id: 'review-text', class: 'g-textarea g-describe-box', rows: '3', maxlength: String(MAX_WORDS), 'aria-label': 'Your description' });
-  box.value = a.desc || '';
-  return h('div', { class: 'g-review-desc' }, box, h('div', { class: 'g-review-actions' },
-    button({ label: 'Update my game', variant: 'secondary', onClick: () => { const words = cleanWords(box.value); state.reviewDesc = false; if (words) actions.describeUse(words, { again: true }); } }),
+  const boxes = twoBoxes(a, { id: 'review-', rows: ['2', '3'] });
+  return h('div', { class: 'g-review-desc' }, boxes.node, h('div', { class: 'g-review-actions' },
+    button({ label: 'Update my game', variant: 'secondary', onClick: () => { const words = boxes.read(); state.reviewDesc = false; if (words.like || words.text) actions.describeUse(words, { again: true }); } }),
     button({ label: 'Cancel', variant: 'quiet', onClick: () => { state.reviewDesc = false; actions.routeChange(() => {}); } })));
-}
-
-/** The game's name: optional, with one idea to take. */
-function nameBox({ state, actions, nameBanks }) {
-  const input = h('input', { type: 'text', id: 'review-name', class: 'g-input', maxlength: '60', placeholder: 'Name it (you can do this later)', 'aria-label': 'Name of your game', autocomplete: 'off', on: { input: () => actions.typeName(input.value) } });
-  input.value = state.gameName || '';
-  const ideas = state.gameName || !nameBanks ? [] : suggestionsFor(nameBanks, recordFromState(state), 0);
-  const idea = ideas.find((i) => i.tone === 'epic') || ideas[0];
-  return h('div', { class: 'g-review-name' }, input, idea ? h('span', { class: 'g-meta-line' }, 'Idea: ', link(idea.name, () => { actions.typeName(idea.name); actions.routeChange(() => {}); })) : null);
 }
 
 /* ----------------------------------- the steps ----------------------------------- */
@@ -545,31 +529,27 @@ const STEPS = {
 
   /* Describe your game (2026-12-11, Edward; simplified 2026-12-21, Edward): a text box, optional. The words are used exactly as typed
    * (the "Tidy it up" step confused people and is gone). Next saves them as the game's description and asks the AI once for a best
-   * guess at later questions (never over anything chosen). An empty box on Next, or Skip, moves on and costs nothing. */
+   * guess at later questions (never over anything chosen). An empty page on Next, or Skip, moves on and costs nothing.
+   * Two boxes since 2026-12-28 (Edward: "I don't want to worry people about the setting at this point"): how it plays, and nothing else. */
   review,
   matching,
 
   describe({ a, actions }) {
-    const box = h('textarea', { id: 'describe-text', class: 'g-textarea g-describe-box', rows: '6', maxlength: String(MAX_WORDS), placeholder: 'For example: you run a tiny pizza shop with friends, the oven keeps breaking, and customers get angrier every minute.', 'aria-describedby': 'describe-hint' });
-    box.value = a.desc || '';
+    const boxes = twoBoxes(a);
     const status = h('p', { class: 'g-meta-line', role: 'status', 'aria-live': 'polite' });
     const nextBtn = button({ label: 'Next', variant: 'primary', iconName: 'arrow', onClick: () => next() });
     const skipBtn = button({ label: 'Skip this question', variant: 'quiet', onClick: () => actions.describeUse('', { skip: true }) });
     async function next() {
-      const words = cleanWords(box.value);
-      for (const el of [nextBtn, skipBtn, box]) el.disabled = true;
-      if (words) status.replaceChildren(waitingChip());
-      await actions.describeUse(words, { skip: !words, clear: !words });
+      const words = boxes.read();
+      const none = !words.like && !words.text;
+      for (const el of [nextBtn, skipBtn, boxes.like, boxes.desc]) el.disabled = true;
+      if (!none) status.replaceChildren(waitingChip());
+      await actions.describeUse(words, { skip: none, clear: none });
     }
     return {
-      title: 'Describe your game',
-      help: 'A few lines is plenty: what you do, where, and what makes it fun. It helps with the questions that follow, and nothing you pick later is changed by it.',
-      nodes: [
-        h('label', { class: 'g-sr-only', for: 'describe-text' }, 'Describe your game'),
-        box,
-        h('p', { id: 'describe-hint', class: 'g-meta-line' }, 'Optional. Your words are used just as you write them.'),
-        status
-      ],
+      title: 'How does it play?',
+      help: 'Just the gameplay for now. The setting and the look come later.',
+      nodes: [boxes.node, h('p', { class: 'g-meta-line' }, 'One box is enough. Both is better.'), status],
       /* Next and Skip live in the step's footer (renderRoute), on the right beside Back, not under the box. */
       footer: [skipBtn, nextBtn]
     };
@@ -610,57 +590,7 @@ const STEPS = {
    * kind of content may include, and the share of players too young for it; letting go saves it. Starts on PEGI 12. */
   age({ a, actions }) {
     if (!a.age) a.age = RATING_GUESS;
-    const start = Math.max(0, RATINGS.findIndex((r) => r.id === a.age));
-    const box = h('div', { class: 'g-rating-box' });
-    const tag = h('div', { class: 'g-rating-tag' });
-    const esrb = h('p', { class: 'g-rating-esrb' });
-    const line = h('p', { class: 'g-rating-line' });
-    const lostText = h('p', { class: 'g-rating-lost-text' });
-    const sug = h('span', { class: 'g-option-marker', style: 'margin-left:8px' }, 'Suggested');
-    const lostBar = h('span', { class: 'g-rating-lost-fill' });
-    const cells = Object.fromEntries(CATEGORIES.map(([k]) => [k, h('td')]));
-    const save = (i) => { const id = RATINGS[i].id; if (id !== a.age) actions.routeChange((r) => (r.age = id)); };
-    const slider = h('input', {
-      type: 'range', id: 'g-rating-slider', class: 'g-rating-slider', min: '0', max: String(RATINGS.length - 1), step: '1', value: String(start),
-      'aria-label': 'Age rating',
-      on: { input: (e) => show(Number(e.target.value)), change: (e) => save(Number(e.target.value)) }
-    });
-    function show(i) {
-      const r = RATINGS[i];
-      box.className = `g-rating-box is-${r.colour}`;
-      box.replaceChildren(h('span', { class: 'g-rating-age' }, String(r.age)), h('span', { class: 'g-rating-board' }, 'Age rating'));
-      tag.className = `g-rating-tag${r.esrbShort.length > 2 ? ' is-long' : ''}`;
-      tag.replaceChildren(h('span', { class: 'g-rating-tag-letter' }, r.esrbShort), h('span', { class: 'g-rating-tag-board' }, 'ESRB'));
-      esrb.textContent = `About ESRB ${r.esrb}`;
-      line.textContent = r.line;
-      lostText.textContent = r.lost ? `About ${r.lost}% of players are too young for it (best guess).` : 'Nobody is too young for it.';
-      lostBar.style.width = `${r.lost}%`;
-      for (const [k] of CATEGORIES) cells[k].textContent = r.rules[k];
-      sug.hidden = r.id !== RATING_GUESS;
-      slider.setAttribute('aria-valuetext', `${r.pegi}, about ESRB ${r.esrb}`);
-      ticks.forEach((t, n) => t.classList.toggle('is-on', n === i));
-    }
-    const ticks = RATINGS.map((r, i) =>
-      h('button', { type: 'button', tabindex: '-1', class: 'g-rating-tick', on: { click: () => { slider.value = String(i); show(i); save(i); } } }, String(r.age)));
-    show(start);
-    return {
-      ready: true,
-      title: 'What age rating is it aiming for?',
-      help: 'Drag to the rating you want. It sets how far later pages can go with scares, fighting and flashing lights, and how many players are old enough to play.',
-      nodes: [
-        h('div', { class: 'g-rating' },
-          h('div', { class: 'g-rating-top' },
-            h('div', { class: 'g-rating-badges', 'aria-hidden': 'true' }, box, tag),
-            h('div', { class: 'g-rating-text' }, h('div', {}, esrb, sug), line,
-              h('div', { class: 'g-rating-lost' }, h('span', { class: 'g-rating-lost-track', 'aria-hidden': 'true' }, lostBar), lostText))),
-          h('div', { class: 'g-rating-scale' }, slider, h('div', { class: 'g-rating-ticks', 'aria-hidden': 'true' }, ...ticks)),
-          h('table', { class: 'g-rating-rules' },
-            h('caption', { class: 'g-sr-only' }, 'What the rating allows'),
-            h('tbody', {}, ...CATEGORIES.map(([k, label]) => h('tr', {}, h('th', { scope: 'row' }, label), cells[k])))),
-          h('p', { class: 'g-meta-line' }, 'PEGI and ESRB pairs are close, not exact. This is a target: the real rating comes from the rating questionnaire when the game is published. The share of players is a best guess, not a measurement.')
-        )
-      ]
-    };
+    return { ready: true, ...ageSlider({ value: a.age, suggested: RATING_GUESS, onPick: (id) => actions.routeChange((r) => (r.age = id)) }) };
   },
 
   type: verbSetups,

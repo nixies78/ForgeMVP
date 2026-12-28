@@ -266,12 +266,13 @@ export function applyWorldReview(design, route, lib) {
   const rv = v.review || {};
   const skip = rv.done ? rv.skip || {} : {};
   const c = design.confirmed || {};
-  /* The review screen of 2026-12-27: every guess is used and shown there, marked as one; nothing counts as picked but a pick. */
+  /* Since 2026-12-28 the place and the subject are asked in the design walk, so only what the creator picked there, or their own words
+   * state (describe-world.mjs `said`), goes on the design. The rest waits in worldGuess as suggestions: a game they named is there for how
+   * it plays, never for its world or its look. */
   if (v.auto) {
-    if (!c.setting && got.setting) setWorldSetting(design, lib, got.setting, { guess: !got.picked });
-    if (!c.theme && (got.themes || []).length) design.themes = got.themes.slice(0, MAX_THEMES).join(',');
-    const look = (got.styles || []).find((id) => lib.looks && lib.looks.styles[id]);
-    if (!c.artStyle && !c.lookPick && look) Object.assign(design, { artStyle: look, artFamily: lib.looks.styles[look].family || design.artFamily });
+    const said = got.said || {};
+    if (!c.setting && got.setting && (got.picked || said.setting)) setWorldSetting(design, lib, got.setting, { guess: !got.picked });
+    if (!c.theme && (got.themes || []).length && said.themes) design.themes = got.themes.slice(0, MAX_THEMES).join(',');
     return;
   }
   if (skip['world-setting'] && got.setting && !c.setting) setWorldSetting(design, lib, got.setting);

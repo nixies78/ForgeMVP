@@ -1,9 +1,10 @@
 /**
- * walk.js - the design walk after "Here's your game" (2026-12-27, Edward): the age rating, the feeling, the look and the character, one
+ * walk.js - the design walk after "Here's your game" (2026-12-27, Edward): the age rating, the feeling, the place, the look and the character, one
  * thing to a page. The rating and the feeling are deliberate choices, so they are always asked and never picked for the creator, even
  * when Forge has a good guess. The document comes after the last page.
  *
  * What is kept, on state.design.walk (saved with the game):
+ *   (the place and the subject, 2026-12-28, are the design's own worldSetting / setting and themes)
  *   age, feel      the creator picked it here (the values are the route's own `age` and the design's `tone`)
  *   hints          the feelings Forge suggested when the walk began, so the marks stay put after a pick
  *   match          the pictures on show: { key, ids, ranked, seen, ai }, set once they are found
@@ -18,8 +19,10 @@
 import { archOf, kindOf, v2Resolve } from '../route/v2-route.js';
 import { RATING_GUESS, ratingOf } from '../age-rating.js';
 import { isRealBrand, typeDefaults } from '../design-record.js';
-import { themeById, themeList } from '../world-lists.js';
-import { lookContext, lookPicks, matchLooks, moodClashes, worldMood, THEME_MOOD, TONE_MOOD, lookPicById } from '../look-match.js';
+import { MAX_THEMES, setWorldSetting, suggestedThemes, themeList, worldOf } from '../world-lists.js';
+import { OPEN_SETTING, OWN_SETTING } from '../gdd-library.js';
+import { bothBoxes } from '../two-boxes.js';
+import { lookContext, lookPicks, matchLooks, moodClashes, worldMood, TONE_MOOD, lookPicById } from '../look-match.js';
 
 export const MAX_PICKS = 3;
 /** How many pictures a page of the look step shows. */
@@ -58,7 +61,7 @@ export function hasHero(arch, design) {
     const kind = (kindOf(a) || {}).id;
     if (kind && SEEN_ANYWAY.has(kind)) return true;
     if (control && NO_BODY.has(control)) return false;
-    if (kind && USUALLY_NOBODY.has(kind) && !((a.v2.games || []).length) && !SOMEBODY.test(a.desc || '')) return false;
+    if (kind && USUALLY_NOBODY.has(kind) && !((a.v2.games || []).length) && !SOMEBODY.test(bothBoxes(a))) return false;
     if (view === 'fixed-screen') return false;
     if (view) return true;
   }
@@ -76,8 +79,8 @@ export const heroPicOf = (state) => (((state.design || {}).walk || {}).sketch ||
 export function walkSteps(data, state) {
   const arch = archOf(data);
   const steps = ['age', 'feel'];
-  /* A real brand brings its own look. */
-  if (!isRealBrand(state.brandKey)) steps.push('look', 'match');
+  /* A real brand brings its own world and look. */
+  if (!isRealBrand(state.brandKey)) steps.push('place', 'look', 'match');
   if (hasHero(arch, state.design)) {
     steps.push('hero');
     if (canSketch(state)) steps.push('sketch');
@@ -85,7 +88,7 @@ export function walkSteps(data, state) {
   return steps;
 }
 
-const MUST = { age: (state) => Boolean(walkOf(state).age && ratingOf((state.design.route || {}).age)), feel: (state) => Boolean(walkOf(state).feel && state.design.tone) };
+const MUST = { age: (state) => Boolean(walkOf(state).age && ratingOf((state.design.route || {}).age)), feel: (state) => Boolean(walkOf(state).feel && state.design.tone), place: (state) => Boolean(state.design.worldSetting || (state.design.setting && (state.design.setting !== OWN_SETTING || String(state.design.settingText || '').trim()))) };
 
 /** The page on screen: the one in the address, but never past a choice that has not been made. */
 export function walkStepOf(data, state) {
@@ -99,21 +102,11 @@ export const walkReady = (state, step) => (MUST[step] ? MUST[step](state) : true
 
 /* ------------------------------- suggestions ------------------------------- */
 
-/** The rating Forge would pick, and why in a few words. */
-export function suggestedAge(lib, design) {
-  const a = design.route || {};
-  const v = a.v2 || {};
-  const games = v.games || [];
-  const fact = ratingOf((v.facts || {}).age);
-  const dark = themeList(design.themes).filter((id) => (THEME_MOOD[id] || 0) <= -2).map((id) => (themeById(lib, id) || {}).label).filter(Boolean)[0];
-  const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
-  if (fact) {
-    if (games.length) return { id: fact.id, why: `because you named ${games[0]}` };
-    if (fact.age >= 16 && dark) return { id: fact.id, why: `because it is about ${lower(dark)}` };
-    return { id: fact.id, why: 'from your description' };
-  }
-  if (dark && themeList(design.themes).some((id) => ['zombies-outbreak', 'killers-and-creature-horror', 'demons-and-occult'].includes(id))) return { id: 'pegi16', why: `because it is about ${lower(dark)}` };
-  return { id: RATING_GUESS, why: 'the same as Fortnite itself' };
+/** The rating Forge would pick: marked "Suggested" when the slider stands on it, never chosen for the creator. */
+export function suggestedAge(design) {
+  const fact = ratingOf((((design.route || {}).v2 || {}).facts || {}).age);
+  if (fact) return fact.id;
+  return themeList(design.themes).some((id) => ['zombies-outbreak', 'killers-and-creature-horror', 'demons-and-occult'].includes(id)) ? 'pegi16' : RATING_GUESS;
 }
 
 /** Up to three feelings that suit: what the words said, the usual one for this kind of game, and one that fits the world. */
@@ -134,6 +127,37 @@ export function suggestedTones(lib, state, choices) {
   return out.slice(0, 3);
 }
 
+/* ------------------------------- the place and the subject ------------------------------- */
+
+/** Places to start from when nothing points at one (world-lists.json ids), one from each group. */
+const USUAL_SETTINGS = ['modern-city', 'medieval-fantasy', 'wilderness', 'spaceship-and-station', 'cartoon-mascot-world', 'gothic-mansion'];
+/** How many of each the page shows before "See every place". */
+export const PLACES_SHOWN = 6;
+
+/**
+ * The places and subjects to show first: { places: [ids], themes: [ids], hinted: Set of the ids Forge suggests, said: Set of the ones the
+ * creator's own words state }. A game they named is there for how it plays, so where it is set is a suggestion here and nothing more.
+ */
+export function placeChoices(lib, state, record) {
+  const w = worldOf(lib);
+  if (!w) return { places: [], themes: [], hinted: new Set(), said: new Set() };
+  const got = ((state.design.route || {}).v2 || {}).world || {};
+  const said = new Set();
+  if ((got.said || {}).setting && !got.picked) said.add(got.setting);
+  if ((got.said || {}).themes) for (const id of got.themes || []) said.add(id);
+  const ideas = [...new Set([got.picked ? null : got.setting, ...(got.settings || [])])].filter((id) => w.settings[id]).slice(0, 3);
+  const places = [...ideas];
+  for (const id of USUAL_SETTINGS) if (places.length < PLACES_SHOWN && !places.includes(id)) places.push(id);
+  const mine = state.design.worldSetting;
+  if (mine && !places.includes(mine)) places.push(mine);
+  /* The rating picked two pages back rules out the grown-up ones. */
+  const rec = { ...record, themes: '', ageBand: (state.design.route || {}).age || record.ageBand };
+  const likely = suggestedThemes(lib, rec, got.themes || []);
+  const themes = [...likely];
+  for (const id of themeList(state.design.themes)) if (w.themes[id] && !themes.includes(id)) themes.push(id);
+  return { places, themes, hinted: new Set([...ideas, ...(got.themes || []).filter((id) => likely.includes(id))]), said };
+}
+
 /* ------------------------------- the pictures ------------------------------- */
 
 /** What the pictures were matched to: when none of it changed, coming back shows the same ones and asks nobody again. */
@@ -142,13 +166,16 @@ export function matchKey(record) {
   return JSON.stringify([c.words.trim(), c.desc, c.setting, c.themes, c.tone, c.age]);
 }
 
-/** The pictures to show: the ones already picked, then the best not seen yet. `ranked` is the AI's order, when it gave one. */
+/**
+ * The pictures to show: the ones already picked, then the best not seen yet. `ranked` is the AI's order, when it gave one. With words for
+ * the look, the first page holds only pictures that fit them, so it can be fewer than SHOWN; "Show different ones" (`seen`) goes wider.
+ */
 export function picturesToShow(lib, record, { ranked = [], picks = [], seen = [] } = {}) {
   const ctx = { ...lookContext(record), styles: record.worldStyle ? [record.worldStyle] : [] };
   const keep = picks.filter((id) => lookPicById(lib, id));
-  let next = matchLooks(lib, ctx, { limit: SHOWN - keep.length, skip: [...new Set([...keep, ...seen])], ai: ranked });
+  let next = matchLooks(lib, ctx, { limit: SHOWN - keep.length, skip: [...new Set([...keep, ...seen])], ai: ranked, wider: seen.length > 0 });
   /* All of them seen: round again. */
-  if (next.length < SHOWN - keep.length) next = matchLooks(lib, ctx, { limit: SHOWN - keep.length, skip: keep, ai: ranked });
+  if (seen.length && !next.length) next = matchLooks(lib, ctx, { limit: SHOWN - keep.length, skip: keep, ai: ranked, wider: true });
   return [...keep, ...next.map((x) => x.look.id)];
 }
 
@@ -199,6 +226,15 @@ export function walkActions(ctx, on) {
 
   let drawing = null;
 
+  /** The place is the creator's own now, so nothing Forge reads later moves it. */
+  const placed = ({ draw = true } = {}) => {
+    state.design.confirmed = { ...state.design.confirmed, setting: true };
+    const v = (state.design.route || {}).v2;
+    if (v) v.world = { settings: [], themes: [], styles: [], ...(v.world || {}), setting: state.design.worldSetting || null, picked: true };
+    on.touched();
+    if (draw) redraw();
+  };
+
   const actions = {
     walkStart: () => go(walkSteps(data, state)[0]),
     walkGo: go,
@@ -208,6 +244,8 @@ export function walkActions(ctx, on) {
       const step = walkStepOf(data, state);
       if (!walkReady(state, step)) return;
       const next = steps[steps.indexOf(step) + 1];
+      /* Going on with the place their own words gave, and with the subjects as they stand, is a choice too. */
+      if (step === 'place') { placed({ draw: false }); state.design.confirmed.theme = true; }
       /* The page before says six sketches come next, so the first sheet starts here. Any later one waits to be asked for. */
       if (next === 'sketch' && !walkOf(state).sketch) actions.walkSketch();
       if (next) go(next);
@@ -228,6 +266,40 @@ export function walkActions(ctx, on) {
       d.tone = id;
       d.confirmed = { ...d.confirmed, tone: true };
       if (d.fromDesc) delete d.fromDesc.tone;
+      on.touched();
+      redraw();
+    },
+
+    /** One of the tested places. The subject below may suggest others now. */
+    walkPlace(id) {
+      if (!setWorldSetting(state.design, ctx.lib, id)) return;
+      state.placeOwn = false;
+      placed();
+    },
+
+    /** "Not sure yet", or a place in their own words. */
+    walkPlaceOwn(text) {
+      const own = String(text || '').replace(/\s+/g, ' ').trimStart().slice(0, 80);
+      Object.assign(state.design, { setting: OWN_SETTING, settingText: own, worldSetting: null });
+      placed({ draw: false });
+      on.save();
+    },
+    walkPlaceOpen() {
+      state.placeOwn = false;
+      Object.assign(state.design, { setting: OPEN_SETTING, settingText: '', worldSetting: null });
+      placed();
+    },
+    /** Opens the box for a place of their own, "See every place" or "See every subject", or another group of them. */
+    walkPlaceShow(what) {
+      Object.assign(state, what);
+      redraw();
+    },
+
+    walkTheme(id) {
+      const d = state.design;
+      const now = themeList(d.themes);
+      d.themes = (now.includes(id) ? now.filter((x) => x !== id) : [...now, id].slice(-MAX_THEMES)).join(',');
+      d.confirmed = { ...d.confirmed, theme: true };
       on.touched();
       redraw();
     },

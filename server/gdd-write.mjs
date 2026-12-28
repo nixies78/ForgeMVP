@@ -28,7 +28,7 @@ export function buildPrompt(facts, biz, devices, lib) {
     'Everything you write is a DRAFT the creator will check and edit.',
     '',
     'THE GAME',
-    line('Name', facts.name), line('The creator describes it as', facts.desc), line('Type', `${facts.type}${facts.category ? ` (${facts.category})` : ''}`),
+    line('Name', facts.name), line('What you do in it, in the creator\'s words', facts.desc), line('The games it plays most like (for how it plays only, never its world or look)', facts.playsLike), line('Type', `${facts.type}${facts.category ? ` (${facts.category})` : ''}`),
     line('Players', [facts.playerCount, facts.players].filter(Boolean).join(', ')), line('Session length', facts.session),
     line('Camera and controls', [facts.camera, facts.controls].filter(Boolean).join(', ')),
     line('How it is won', facts.win), line('Core loop', facts.loop), line('Choices on the game type', facts.answers.join(' | ')),

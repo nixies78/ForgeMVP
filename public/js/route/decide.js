@@ -18,7 +18,7 @@
 
 /** How much the design changes with the answer. Anything not named here is 0: it is never asked. */
 export const IMPACT = {
-  pack: 9, players: 8, sides: 7, 'world-setting': 6, activity: 5, worldShape: 4, win: 4, view: 4, control: 4, time: 4, failure: 3,
+  pack: 9, players: 8, sides: 7, activity: 5, worldShape: 4, win: 4, view: 4, control: 4, time: 4, failure: 3,
   session: 2, business: 2, difficulty: 1, save: 1
 };
 /** The first question a kind of game brings ("Who do you play against?") decides what sort of that kind it is. */
@@ -42,6 +42,22 @@ export const isVague = (text, games = 0) => !games && tellingWords(text) < VAGUE
 
 /** The creator's words say how many play, or who with. */
 export const saysPlayers = (text) => /\b(solo|single[- ]?player|multi[- ]?player|co-?op|online|friends?|together|everyone|versus|vs|pvp|team|teams|squads?|alone|by yourself|\d+ ?(v|vs) ?\d+|(\d+|two|three|four|five|six|eight|ten|twelve|sixteen|hundred)[ -](other )?(players?|people|friends))\b/i.test(String(text || ''));
+
+const NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, sixteen: 16, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
+const N = `(\\d{1,3}|${Object.keys(NUMBER).join('|')})`;
+const num = (w) => NUMBER[String(w).toLowerCase()] || Number(w) || 0;
+/** How many play at once, when the words give the number ("eight players", "two teams of five", "4v4", "me and three friends"), or null. */
+export function playerNumber(text) {
+  const t = String(text || '').toLowerCase();
+  let m = t.match(new RegExp(`\\b${N} (?:teams|squads|crews|sides) of ${N}\\b`));
+  if (m) return num(m[1]) * num(m[2]);
+  m = t.match(/\b(\d{1,2}) ?(?:v|vs|versus) ?(\d{1,2})\b/);
+  if (m) return Number(m[1]) + Number(m[2]);
+  m = t.match(new RegExp(`\\b(?:you|me|yourself) and ${N} (?:other )?(?:friends|players|people|mates)\\b`));
+  if (m) return num(m[1]) + 1;
+  m = t.match(new RegExp(`(?<!\\b(?:teams|squads|crews|groups|sides) of )\\b${N} (?:players?|people)\\b(?! (?:per|on each|on a|in each|a) (?:team|side|squad))`));
+  return m && num(m[1]) ? num(m[1]) : null;
+}
 
 /**
  * The questions still open, the most important first: [{ key, why: 'unknown' | 'either', impact }]. `facts` answers, for a key,

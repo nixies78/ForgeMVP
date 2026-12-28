@@ -35,6 +35,7 @@ import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
 import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers } from './design-record.js';
 import { artDirection, lookEntry } from './design-looks.js';
 import { routeSummary } from './route/apply.js';
+import { dropsSection } from './project-scope.js';
 import { worldDocLines } from './world-lists.js';
 import { businessSummary } from './business/engine.js';
 
@@ -193,7 +194,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   /* The gameplay question route's answers (2026-12-07), in words: what players do, who it is for, how it is structured and
    * progresses, how players play together, how long it lasts, the rules and how it is won. Every line comes from an answer. A
    * design that did not come through the route (the randomiser, the chat, an older link) has none, and no section is made. */
-  const gameplay = routeSummary(record.route, dataset);
+  const gameplay = routeSummary(record.route, dataset, { business: dropsSection(record, 'business') });
   if (gameplay.sections.length) {
     add('gameplay', 'How it plays', 'Built only from your answers to the gameplay questions.', gameplay.sections.map((sec) => ({ type: 'list', title: sec.title, items: sec.lines })));
   }

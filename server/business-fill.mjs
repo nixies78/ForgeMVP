@@ -31,7 +31,8 @@ export function buildPrompt(facts, parts, lib) {
   return [
     'You help a hobby game maker plan a Fortnite (UEFN) island. Write plain, short, friendly copy. No hype, no jargon.',
     `The game: ${facts.type || facts.noun}${facts.category ? ` (${facts.category})` : ''}.`,
-    line('The creator describes it as', facts.desc),
+    line('What you do in it, in the creator\'s words', facts.desc),
+    line('The games it plays most like (for how it plays, not its world or look)', facts.playsLike),
     line('Players', facts.playersPhrase), line('Session', facts.session), line('Mood', facts.tone), line('Art style', facts.art),
     line('Camera', facts.camera), line('How it is won', facts.win), line('Age range', facts.ageLabel),
     line('Set in', facts.brand ? `the world of ${facts.brand}` : facts.setting),

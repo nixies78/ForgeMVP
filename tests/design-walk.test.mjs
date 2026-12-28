@@ -20,7 +20,7 @@ const V = await import('../public/js/route/v2-route.js');
 const L = await import('../public/js/look-match.js');
 const W = await import('../public/js/guide/walk.js');
 const { lookGuess } = await import('../public/js/design-looks.js');
-const { createLookMatch, loadLookLists, cleanAsk } = await import('../server/look-match.mjs');
+const { buildLookPrompt, createLookMatch, loadLookLists, cleanAsk } = await import('../server/look-match.mjs');
 
 const arch = { qdata: await readJson('public/data/architecture/questions.json'), core: await readJson('public/data/architecture/core.json'), sheets: await readJson('public/data/architecture/question-answers.json') };
 const dataset = parseData(await readJson('public/data/uefn_device_logic.json'));
@@ -94,10 +94,86 @@ test('every look picture has its file, a real style and only settings and themes
   for (const t of Object.keys(L.TONE_MOOD)) assert.ok(lib.tone[t], t);
 });
 
+/* ------------------------------- the creator's words decide (2026-12-28) ------------------------------- */
+
+const pic = (label) => { const x = lib.lookPictures.looks.find((l) => l.label === label); assert.ok(x, label); return x; };
+const rec = (words, desc, worldSetting, themes, age) => ({ lookText: words, desc, worldSetting, themes, tone: null, route: { age } });
+/** The first page and four pages of "Show different ones", by Forge alone and after an AI that also put forward `ai`. */
+function pagesOf(r, ai) {
+  const ranked = ai.map((l) => pic(l).id);
+  const looks = (ids) => ids.map((id) => L.lookPicById(lib, id));
+  const run = (order) => {
+    const first = W.picturesToShow(lib, r, { ranked: order });
+    const others = [];
+    let seen = first;
+    for (let i = 0; i < 4; i += 1) { const more = W.picturesToShow(lib, r, { ranked: order, seen }); others.push(...more); seen = [...new Set([...seen, ...more])]; }
+    return { first: looks(first), others: looks(others) };
+  };
+  return { alone: run([]), withAi: run(ranked) };
+}
+const CASES = [
+  /* Edward's game, with the AI's real answer of 28 December: five that fit, then horror. */
+  { r: rec('Toy box bold child friendly like toy soldiers', 'Doom but with updated graphics', 'hellscape', ['demons-and-occult'], 'pegi16'), mood: 1, best: 'Toy plastic',
+    ai: ['Toy plastic', 'Bright and chunky 3D', 'Rounded cartoon 3D', 'Tidy toy town', 'Cut paper', 'Cardboard', 'Horror comic', 'Pulp adventure cover', 'Printed comic', 'Military', 'Blood-red gothic'], never: ['Horror comic', 'Blood-red gothic', 'Military'] },
+  { r: rec('Toy box bold child friendly like toy soldiers', 'Doom but with updated graphics', 'hellscape', ['demons-and-occult'], 'pegi18'), mood: 1, best: 'Toy plastic',
+    ai: ['Toy plastic', 'Horror comic', 'Iron and diesel', 'Dark fantasy'], never: ['Horror comic', 'Iron and diesel', 'Dark fantasy', 'Military'] },
+  { r: rec('grim, dark and bloody', 'a gentle farming game with cute animals', 'countryside-village', ['farming-and-gardening', 'pets-and-animal-care'], 'pegi16'), mood: -1, best: 'Dark fantasy',
+    ai: ['Dark fantasy', 'Storybook watercolour', 'Cosy handmade', 'Candy land'], never: ['Storybook watercolour', 'Cosy handmade', 'Candy land', 'Painted anime countryside'] },
+  { r: rec('cute and cuddly', 'a zombie survival shooter', 'post-apocalypse', ['zombies-outbreak'], 'pegi12'), mood: 1, best: 'Sweet pastel',
+    ai: ['Sweet pastel', 'Rust and ruin', 'Low-res horror'], never: ['Rust and ruin', 'Low-res horror'] },
+  { r: rec('dark and grimy, like an old horror film, with bright red lights', 'a party game for kids', 'ugc-hub-and-obby', ['memes-and-absurd'], 'pegi16'), mood: -1, best: 'Light through the dark',
+    ai: ['Light through the dark', 'Bright and chunky 3D', 'Toy plastic'], never: ['Bright and chunky 3D', 'Toy plastic'] }
+];
+
+test('words for the look decide: no picture goes against them, first page or later, from the AI or from Forge', () => {
+  for (const c of CASES) {
+    assert.equal(L.wordsMood(c.r.lookText), c.mood, c.r.lookText);
+    for (const [how, got] of Object.entries(pagesOf(c.r, c.ai))) {
+      const where = `${c.r.lookText} (${how})`;
+      assert.ok(got.first.length >= 3 && got.first.length <= W.SHOWN, `${where}: ${got.first.length}`);
+      assert.ok(got.first.some((x) => x.label === c.best), `${where}: ${got.first.map((x) => x.label)}`);
+      for (const x of [...got.first, ...got.others]) {
+        assert.ok(!c.never.includes(x.label), `${where}: ${x.label}`);
+        assert.ok(x.mood * c.mood > -2, `${where}: ${x.label}`);
+      }
+      assert.ok(got.first.every((x) => x.mood * c.mood >= 0 || how === 'withAi'), `${where}: ${got.first.map((x) => x.label)}`);
+      assert.ok(got.others.length > 0, `${where}: there are different ones to show`);
+    }
+  }
+});
+
+test('a way of drawing keeps to that way, with fewer pictures rather than wrong ones', () => {
+  const bw = pagesOf(rec('black and white film', 'Mario Kart on the moon', 'cartoon-mascot-world', ['mascot-platform-heroes'], 'pegi12'), ['Black and white noir', 'Rounded cartoon 3D']);
+  for (const got of [bw.alone, bw.withAi]) {
+    assert.ok(got.first.length > 0 && got.first.length < W.SHOWN);
+    for (const x of [...got.first, ...got.others]) assert.match(x.words.join(), /black and white|monochrome|ink/, x.label);
+  }
+  const pixels = pagesOf(rec('cute pixel art', 'a zombie survival shooter', 'post-apocalypse', ['zombies-outbreak'], 'pegi12'), ['Pixel art', 'Rust and ruin']);
+  for (const got of [pixels.alone, pixels.withAi]) assert.ok(got.first.length > 0 && got.first.every((x) => /pixel/i.test(x.words.join())), got.first.map((x) => x.label).join());
+});
+
+test('the mood of the words: both at once is neither, "not scary" is not a wish for scares, and the setting is only a tie-break', () => {
+  assert.equal(L.wordsMood('cute but creepy'), null);
+  assert.equal(L.wordsMood('not scary'), 1);
+  assert.equal(L.wordsMood('realistic, like a modern film'), null);
+  assert.equal(L.wordsMood(''), null);
+  const name = (r) => L.matchLooks(lib, L.lookContext(r), { limit: 1 })[0].look.label;
+  assert.equal(name(rec('steampunk', 'Doom', 'hellscape', ['demons-and-occult'], 'pegi18')), 'Steampunk');
+  assert.equal(name(rec('steampunk', 'a farm', 'countryside-village', ['farming-and-gardening'], 'pegi12')), 'Steampunk');
+});
+
+test('the AI is told that every picture must fit the words and that fewer is fine; without words, that it must suit the game', () => {
+  const l = loadLookLists();
+  const ask = (words) => buildLookPrompt(cleanAsk({ words, desc: 'Doom', setting: 'hellscape', themes: [], age: 16 }, l), l.looks);
+  assert.match(ask('toy box'), /EVERY picture you give must fit those words/);
+  assert.match(ask('toy box'), /stop as soon as the next one would not fit/);
+  assert.match(ask(''), /Give 12 different ids/);
+});
+
 /* ------------------------------- the pages ------------------------------- */
 
 test('first person and puzzles have no character page; a character on screen has one', () => {
-  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'look', 'match']);
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'place', 'look', 'match']);
   assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
   assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
@@ -107,7 +183,7 @@ test('first person and puzzles have no character page; a character on screen has
 test('the rating and the feeling wait for a click, however sure Forge is, and no address gets past them', () => {
   const state = described('Doom but with updated graphics');
   state.design.tone = 'tense-then-sudden';
-  assert.ok((state.design.route || {}).age || W.suggestedAge(lib, state.design).id, 'Forge has an idea of the rating');
+  assert.ok((state.design.route || {}).age || W.suggestedAge(state.design), 'Forge has an idea of the rating');
   assert.equal(W.walkReady(state, 'age'), false);
   state.walkStep = 'match';
   assert.equal(W.walkStepOf(dataset, state), 'age');
@@ -117,13 +193,15 @@ test('the rating and the feeling wait for a click, however sure Forge is, and no
   assert.equal(W.walkStepOf(dataset, state), 'feel');
   assert.equal(W.walkReady(state, 'feel'), false);
   W.walkOf(state).feel = true;
+  assert.equal(W.walkStepOf(dataset, state), 'place');
+  assert.equal(W.walkReady(state, 'place'), false, 'where the named game is set is not where theirs is');
+  state.design.worldSetting = 'hellscape';
   assert.equal(W.walkStepOf(dataset, state), 'match');
 });
 
-test('Doom is suggested as 18, with the reason', () => {
-  const s = W.suggestedAge(lib, described('Doom but with updated graphics').design);
-  assert.equal(s.id, 'pegi18');
-  assert.match(s.why, /Doom/);
+test('the rating marked "Suggested" is the game\'s own: 18 for Doom, 12 when nothing says', () => {
+  assert.equal(W.suggestedAge(described('Doom but with updated graphics').design), 'pegi18');
+  assert.equal(W.suggestedAge({ route: {}, themes: [] }), 'pegi12');
 });
 
 test('going back asks nobody again; new words do; "Try again" always does', async () => {
@@ -198,6 +276,7 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   Object.assign(state.design.walk = {}, { age: true, feel: true });
   state.design.route.age = 'pegi12';
   state.design.tone = 'full-of-wonder';
+  state.design.worldSetting = 'spaceship-and-station';
   let calls = 0;
   let reply = { ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6] };
   let made = 0;

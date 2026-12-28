@@ -12,10 +12,10 @@
  * Pure module: no DOM, no fetch, so it is unit-testable in plain node.
  */
 
-/** The design fields a description may inform. The game type is the route's to decide; looks, name and team are asked later. */
-export const DESCRIBED_FIELDS = ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'setting', 'tone'];
+/** The design fields a description may inform. The game type is the route's to decide; the place, looks, name and team are asked later. */
+export const DESCRIBED_FIELDS = ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'tone'];
 
-export const MAX_WORDS = 1200;
+export { MAX_LIKE, MAX_WORDS, cleanWords } from '../two-boxes.js';
 
 /** The player-count band (route/route-data.js BANDS) a design record's player count falls in. */
 export function bandFromCount(playerCount) {
@@ -27,11 +27,6 @@ export function bandFromCount(playerCount) {
     case '20-50': return 'big';
     default: return null;
   }
-}
-
-/** The text as stored: one tidy block, trimmed, within the limit. */
-export function cleanWords(text) {
-  return String(text == null ? '' : text).replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_WORDS);
 }
 
 /** True when the creator chose, confirmed or marked sure this field. */

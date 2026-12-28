@@ -32,6 +32,7 @@ import { RouteEngine } from '../public/js/route/apply.js';
 import { KIND_BY_ID, FAMILIES } from '../public/js/route/kinds.js';
 import { answerRows } from '../public/js/route/review.js';
 import { worldTiles } from '../public/js/world-lists.js';
+import { boxesOf } from '../public/js/two-boxes.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const RUNS_DIR = path.join(root, '.local', 'test-runs');
@@ -97,18 +98,22 @@ export function stratified(games, n, groupOf) {
  * game they name, the kind of game for the rest (route/v2-route.js settleDescribed), then the review screen's rows and the questions
  * still asked (route/decide.js).
  */
-export async function reviewFor(text, { arch, answer, world, lib, depth = 'full' }) {
+export async function reviewFor(input, { arch, answer, world, lib, depth = 'full' }) {
   const a = RouteEngine.newState();
+  /* Both boxes (public/js/two-boxes.js); a plain string goes in the first, "Which games play most like yours?", as these games do. */
+  const { like, text } = typeof input === 'string' ? { like: input, text: '' } : boxesOf(input);
+  a.playsLike = like;
   a.desc = text;
   V.v2Of(a);
   const t0 = Date.now();
-  const [fromAi, got] = await Promise.all([answer({ text }), world ? world({ text }) : null]);
+  const [fromAi, got] = await Promise.all([answer({ like, text }), world ? world({ like, text }) : null]);
   const ms = Date.now() - t0;
-  V.settleDescribed(arch, a, { text, read: fromAi && fromAi.ok && !fromAi.reason ? fromAi : null });
+  V.settleDescribed(arch, a, { read: fromAi && fromAi.ok && !fromAi.reason ? fromAi : null });
   if (got && got.ok && !got.reason) a.v2.world = got;
-  const asked = world ? V.askList(arch, a, { depth }) : V.askList(arch, a, { depth }).filter((k) => k !== 'world-setting');
+  const asked = V.askList(arch, a, { depth });
   const rows = answerRows(arch, a);
-  const wTiles = got && got.ok ? worldTiles(lib, got) : [];
+  /* Asked on the design walk now, with these as the suggestions: every one is scored, sure or not. */
+  const wTiles = got && got.ok ? worldTiles(lib, { ...got, sure: { setting: true, themes: true, style: true } }) : [];
   return { a, v: a.v2, rows, wTiles, world: got, ai: fromAi, ms, asked: asked.length, askedKeys: asked, kind: (V.kindOf(a) || {}).id || null, aiFailed: !(fromAi && fromAi.ok && !fromAi.reason) };
 }
 

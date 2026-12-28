@@ -181,11 +181,20 @@ export function packIcon(id, className) {
 /**
  * The answers to the design questions v2 (screens/route.js askV2, 2026-12-16): u-<question id>-<answer id> in
  * choice-icons/route/, one for every answer of the core questions in architecture/questions.json. The pack questions
- * (keyed <pack>.<question>) have no pictures yet: their key has a dot, so no path is built and no box shows.
+ * (keyed <pack>.<question>) have no pictures of their own: the few shown as tiles on "Here's your game" borrow one that fits, for
+ * the others no path is built and no box shows.
  */
+const BORROWED = {
+  'solo-shooter.fights-arenas': ['u', 'arrivals-waves'],
+  'solo-shooter.fights-corridors': ['q', 'dungeon-crawler'],
+  'solo-shooter.secrets-keys': ['k', 'puzzles'],
+  'solo-shooter.secrets-none': ['u', 'worldShape-levels']
+};
 export const v2AnswerIconPath = (qKey, answerId) => routeIconPath('u', `${qKey}-${answerId}`);
 
 export function v2AnswerIcon(qKey, answerId, className) {
+  const other = BORROWED[`${qKey}-${answerId}`];
+  if (other) return routeIcon(other[0], other[1], className);
   return qKey && SAFE.test(qKey) && SAFE.test(String(answerId ?? '')) ? routeIcon('u', `${qKey}-${answerId}`, className) : null;
 }
 

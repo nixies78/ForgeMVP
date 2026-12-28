@@ -27,7 +27,7 @@ function settled(text, read = null) {
   V.settleDescribed(arch, a, { text, read });
   return a;
 }
-const asks = (a) => V.askList(arch, a, { depth: 'full' }).filter((k) => k !== 'world-setting'); // where it is set is the other AI call's
+const asks = (a) => V.askList(arch, a, { depth: 'full' });
 const reading = (over = {}) => ({ ok: true, answers: {}, conf: {}, alt: {}, why: {}, facts: {}, games: [], kind: null, pack: null, kindConf: 'likely', otherKinds: [], ...over });
 /** The creator's own pick on a page or a tile, as the guide saves it. */
 function picks(a, key, set) {
@@ -122,7 +122,7 @@ test('the review shows every answer once, says where each came from, and marks t
   const { main, groups } = reviewAnswers(arch, a);
   const rows = groups.flatMap((g) => g.rows);
   assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, 'one fact, one row');
-  for (const m of main) assert.ok(rows.includes(m), `${m.key} is under See all answers too`);
+  for (const m of main) assert.ok(rows.some((r) => r.key === m.key), `${m.key} is under See all answers too`);
   for (const r of rows) assert.ok(r.answer && r.source, `${r.key} has an answer and a source`);
   assert.ok(!isGuess(rows.find((r) => r.key === 'players')), 'their own words are not a guess');
   assert.ok(rows.filter(isGuess).length > 10, 'what was filled in says so');

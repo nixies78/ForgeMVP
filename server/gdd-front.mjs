@@ -13,7 +13,7 @@ import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 
 export const GDD_FRONT_PATH = '/api/gdd-front';
 
-export function buildFrontPrompt(facts, { desc = '', namedGame = '', answersText = '' } = {}) {
+export function buildFrontPrompt(facts, { desc = '', playsLike = '', namedGame = '', answersText = '' } = {}) {
   const line = (label, value) => (value ? `- ${label}: ${value}` : '');
   return [
     'You write the first page of a game design document for a Fortnite (UEFN) island a hobby creator is planning. Plain, concrete words; no hype.',
@@ -21,7 +21,8 @@ export function buildFrontPrompt(facts, { desc = '', namedGame = '', answersText
     'Do not contradict the answers below (players, camera, how it ends). Do not invent features the answers rule out. Everything you write is a draft the creator will check.',
     '',
     'THE GAME',
-    line('In the creator\'s own words', desc),
+    line('What you do in it, in the creator\'s own words (this wins over the games named)', desc),
+    line('The games it plays most like, for how it plays only (never take their world, story or look)', playsLike),
     line('The game they named', namedGame),
     line('Closest Fortnite setup (only a starting point, not the game itself)', facts.type),
     line('Players', [facts.playerCount, facts.players].filter(Boolean).join(', ')),
@@ -62,7 +63,7 @@ export function createGddFront({ env = process.env, fetchImpl = fetch, contextPr
     const record = sanitizeRecord(context, body && body.record);
     if (!record.gameTypeKey) return { ok: false, error: 'No game type yet.' };
     const facts = describeGame(record, context.dataset, context.lib);
-    const extra = { desc: cleanStr(body.desc || record.desc, 600), namedGame: cleanStr(body.namedGame, 60), answersText: cleanStr(body.answersText, 3500) };
+    const extra = { desc: cleanStr(body.desc || record.desc, 600), playsLike: cleanStr(body.playsLike || record.playsLike, 600), namedGame: cleanStr(body.namedGame, 60), answersText: cleanStr(body.answersText, 3500) };
     const prompt = buildFrontPrompt(facts, extra);
     const key = hashKey([cfg.model, prompt]);
     const hit = cache.get(key);

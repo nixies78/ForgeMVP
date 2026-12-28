@@ -21,7 +21,7 @@ function kitButton(actions) {
 export function renderDownloads(ctx) {
   const { state, actions } = ctx;
   const d = state.design;
-  const name = state.gameName && state.gameName.trim() ? state.gameName.trim() : 'your game';
+  const name = state.gameName && state.gameName.trim() ? state.gameName.trim() : 'Your game';
   const row = (title, text, btn) => h('li', { class: 'gdd-dl-row' }, h('div', {}, h('strong', {}, title), h('p', { class: 'g-meta-line' }, text)), btn);
   return frag(
     eyebrow('Downloads'),
