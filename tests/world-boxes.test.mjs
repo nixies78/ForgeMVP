@@ -94,7 +94,8 @@ test('one call fills the page: their own words are "You said", the rest are gues
   assert.match(tile(g, 'cast').answer, /You: A beetle\. Toys that have come alive/);
   assert.deepEqual([tile(g, 'artStyle').answer, tile(g, 'artStyle').source], ['Clay', 'said']);
   assert.equal(g.d.light, 'moonlit-night');
-  assert.equal(tile(g, 'palette').source, 'guess');
+  assert.equal(tile(g, 'palette'), undefined, 'the colours have a page of their own');
+  assert.equal(g.d.palette, 'dark-one-glow', 'the suggestion there');
   assert.equal(tile(g, 'refs').answer, 'Toy Story');
   assert.equal(g.answers().askPlace, false);
   assert.equal(g.d.walk.hero, 'A beetle', 'waiting on the character page');

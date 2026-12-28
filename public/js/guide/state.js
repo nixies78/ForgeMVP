@@ -193,6 +193,7 @@ export function createDesign() {
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, r[f]])),
     paletteOwn: r.paletteOwn || null,
     paletteMade: r.paletteMade || null,
+    lettering: r.lettering || null,
     setting: r.setting,
     settingText: r.settingText,
     worldSetting: r.worldSetting,
@@ -284,8 +285,10 @@ export function recordFromState(state) {
     /* The design walk (walk.js): the pictures picked, and the character in the creator's words. */
     ...(d.walk && d.walk.picks ? { lookPicks: d.walk.picks } : {}),
     ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
+    ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim() } : {}),
     paletteOwn: d.paletteOwn || null,
     paletteMade: d.paletteMade || null,
+    lettering: isRealBrand(state.brandKey) ? null : d.lettering || null,
     setting: isRealBrand(state.brandKey) ? null : d.setting,
     settingText: isRealBrand(state.brandKey) ? '' : d.settingText || '',
     worldSetting: isRealBrand(state.brandKey) ? null : d.worldSetting || null,
@@ -352,7 +355,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'worldText', 'castText', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'worldText', 'castText', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -688,7 +691,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', hero: 'Character', sketch: 'Sketches' };
+const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', colour: 'Colours', hero: 'Character', sketch: 'Sketches', foe: 'Enemy', 'foe-sketch': 'Enemy sketches' };
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {

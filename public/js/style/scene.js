@@ -38,7 +38,8 @@ const varsOf = (roles) => Object.entries(roles).map(([k, v]) => `--sp-${k}:${v}`
 
 /**
  * Mount a scene panel in `host`. Returns { update(lib, record, over), setView(view), el }.
- * `over` replaces parts of the record's own picture for a moment: { roles, kit, minimap, view } (a hovered palette, a hovered kit).
+ * `over` replaces parts of the record's own picture for a moment: { roles, kit, minimap, view } (a hovered palette, a hovered kit). The Colours page
+ * also passes { els, chips: [[label, value]], figure: false, model } (mock-screens.js), where model goes straight to the kit code.
  */
 export function createScene(host, { tabs = true, label = true, rich = false } = {}) {
   const canvas = h('canvas', { class: 'sp-bg', width: 960, height: 540, 'aria-hidden': 'true' });
@@ -68,7 +69,11 @@ export function createScene(host, { tabs = true, label = true, rich = false } = 
     if (!drawn) return;
     const { kit, model, stats, lib, KitView } = drawn;
     kv.set(kit, { ...model, toast: model.view === 'play' ? toast : null });
-    if (model.view === 'play' && stats.length) kv.layer.querySelector('.kv').append(statChips(lib, kit, model, stats, KitView));
+    if (model.view === 'play' && stats.length) {
+      const chips = statChips(lib, kit, model, stats, KitView);
+      kv.layer.querySelector('.kv').append(chips);
+      if (model.lettering) clearOf(chips, kv.layer);
+    }
   }
   /* A toast every few seconds on the gameplay view, so the accent, success and warning colours are seen in use. */
   if (rich) {
@@ -127,7 +132,7 @@ export function createScene(host, { tabs = true, label = true, rich = false } = 
     wash.classList.toggle('is-vignette', Boolean(m.light.vignette));
     tint.style.background = `linear-gradient(180deg, ${roles.main}, ${roles.background} 70%)`;
     /* 2. the character overlay for the camera */
-    if (m.figure && (over.view || view) === 'play') {
+    if (m.figure && over.figure !== false && (over.view || view) === 'play') {
       fig.hidden = false;
       fig.className = `sp-fig ${FIG_CLASS[m.figureCam] || ''}`;
       const img = fig.querySelector('img');
@@ -140,8 +145,9 @@ export function createScene(host, { tabs = true, label = true, rich = false } = 
     if (!kv) kv = KitView.mount(kitHost);
     const quest = QUEST[QUEST_BY_FAMILY[toneFamilyId(lib, record.tone)] || 'warm'];
     const els = rich ? ['health', 'objective', 'abilities', 'prompts', 'timer'] : m.els;
-    const model = { colors: roles, shape: 'between', els, mm: minimap === 'none' && rich ? 'circle' : minimap, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: over.view || view, questText: quest, gameName: record.name || 'Your Game' };
-    drawn = { kit, model, stats: rich ? [] : m.stats, lib, KitView };
+    const model = { colors: roles, shape: 'between', els, mm: minimap === 'none' && rich ? 'circle' : minimap, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: over.view || view, questText: quest, gameName: record.name || 'Your Game', ...(over.model || {}) };
+    if (over.els) model.els = over.els;
+    drawn = { kit, model, stats: rich ? [] : over.chips || m.stats, lib, KitView };
     drawKit();
     stage.dataset.look = m.look;
     stage.dataset.kit = kit.id;
@@ -160,9 +166,24 @@ const toneFamilyId = (lib, tone) => {
   return f ? f.id : null;
 };
 
+/** Moves the counters to the first free strip of the screen: top middle, top right, top left, bottom middle, under the top edge. */
+function clearOf(chips, layer) {
+  const taken = [...layer.querySelectorAll('.kv-el')].map((e) => [e.offsetLeft, e.offsetTop, e.offsetLeft + e.offsetWidth, e.offsetTop + e.offsetHeight]).filter((r) => r[2] > r[0]);
+  const w = chips.offsetWidth;
+  const tall = chips.offsetHeight;
+  if (!w) return;
+  const mid = (1280 - w) / 2;
+  const spots = [[mid, 16], [1254 - w, 16], [26, 16], [mid, 700 - tall], [26, 700 - tall], [1254 - w, 700 - tall], [mid, 96]];
+  const free = spots.find(([x, y]) => !taken.some((r) => x < r[2] + 10 && x + w > r[0] - 10 && y < r[3] + 6 && y + tall > r[1] - 6));
+  if (free) chips.style.transform = `translate(${Math.round(free[0] - chips.offsetLeft)}px, ${free[1] - chips.offsetTop}px)`;
+}
+
 /** The score, round, money and other counters the kit code does not draw: one chip each, on the kit's own strip part. */
 function statChips(lib, kit, model, ids, KitView) {
   const shown = ids.slice(0, 4);
+  if (Array.isArray(shown[0])) {
+    return h('div', { class: 'sp-count' }, ...shown.map(([label, value]) => h('div', { style: `color:${((kit.ink && model.paperInks) || model.inks || {}).text || ''};background-image:${KitView.part(kit, 'strip', 168, 74, model)}` }, h('small', {}, label), h('b', {}, value))));
+  }
   return h('div', { class: 'sp-chips' }, ...shown.map((id, i) => {
     const [label, value] = lib.style.statChips[id];
     return h('div', { class: 'sp-chip', style: `left:${640 - shown.length * 110 + i * 220}px;background-image:${KitView.part(kit, 'strip', 210, 52, model)}` }, h('small', {}, label), h('b', {}, value));

@@ -14,6 +14,9 @@
 
 import { sceneModel } from './style/style.js';
 import { loadKits, loadManifest } from './style/kit-loader.js';
+import { letteringById, letteringCss, letteringStyle } from './lettering.js';
+import { inksOf, paperInksOf } from './mock-screens.js';
+import { placedRecord } from './style/style.js';
 import { mockSpec, MOCK_W, MOCK_H } from './gdd-mockups.js';
 
 const FIG = {
@@ -46,6 +49,27 @@ const loadImage = (src) => {
 };
 let kitCss = null;
 const loadKitCss = () => kitCss || (kitCss = fetch('/css/style-kit.css').then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+
+/**
+ * The chosen lettering as font rules with the font files inside them, since a picture may not fetch anything: only the plain Latin part, a
+ * few tens of kilobytes. '' when Google Fonts cannot be reached: the mock-ups then keep the kit's own lettering.
+ */
+const faces = new Map();
+function letteringFaces(pair) {
+  if (!faces.has(pair.id)) faces.set(pair.id, (async () => {
+    const quick = { signal: AbortSignal.timeout(6000) };
+    const css = await (await fetch(letteringCss([pair]), quick)).text();
+    const latin = css.split('/* ').filter((x) => x.startsWith('latin */')).map((x) => x.slice('latin */'.length).split('/*')[0].trim());
+    return (await Promise.all(latin.map(async (rule) => {
+      const src = (rule.match(/url\(([^)]+)\)/) || [])[1];
+      const bytes = new Uint8Array(await (await fetch(src, quick)).arrayBuffer());
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return rule.replace(src, `data:font/woff2;base64,${btoa(text)}`);
+    }))).join('\n');
+  })().catch(() => { faces.delete(pair.id); return ''; }));
+  return faces.get(pair.id);
+}
 
 const toneFamilyId = (lib, tone) => {
   const f = (lib.toneFamilies || []).find((x) => (x.tones || []).includes(tone));
@@ -169,7 +193,9 @@ function chipsHtml(lib, kit, model, ids, KitView) {
  */
 export async function renderMock({ lib, record, name = 'Your Game', id, scale = 1, callouts = [] }) {
   const [{ KitView, KitLib }, manifest, css] = await Promise.all([loadKits(), loadManifest(), loadKitCss()]);
-  const m = sceneModel(lib, record, manifest);
+  const m = sceneModel(lib, placedRecord(lib, record), manifest);
+  const pair = letteringById(record.lettering);
+  const fontCss = pair ? await letteringFaces(pair) : '';
   if (!m || !KitView || !KitLib) return null;
   const kit = KitLib.kits[m.kit] || KitLib.kits.clean;
   const canvas = document.createElement('canvas');
@@ -183,7 +209,7 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   const quest = QUEST[QUEST_BY_FAMILY[toneFamilyId(lib, record.tone)] || 'warm'];
   const els = baseEls(m.els);
   const mm = m.minimap === 'none' ? 'none' : m.minimap;
-  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, questText: quest, gameName: name };
+  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, questText: quest, gameName: name, ...(pair && fontCss ? { lettering: letteringStyle(pair), inks: inksOf(m.roles), paperInks: paperInksOf(m.roles) } : {}) };
   let layerHtml = KitView.html(kit, model);
   const extra = [];
   if (id === 'hud' && m.stats.length) extra.push(chipsHtml(lib, kit, model, m.stats, KitView));
@@ -200,6 +226,7 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   probe.style.cssText = 'position:fixed;left:-20000px;top:0;width:1280px;height:720px;pointer-events:none;visibility:hidden';
   probe.innerHTML = `<div class="kv-layer" style="position:absolute;left:0;top:0;width:1280px;height:720px">${layerHtml}</div>`;
   document.body.append(probe);
+  if (fontCss) { const own = document.createElement('style'); own.textContent = fontCss; probe.prepend(own); if (document.fonts) await Promise.race([document.fonts.load(`40px ${letteringStyle(pair).title}`), new Promise((r) => setTimeout(r, 1500))]).catch(() => {}); }
   const base = probe.getBoundingClientRect();
   const marks = [];
   const sel = SELECTORS[id] || {};
@@ -211,7 +238,7 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   }
   probe.remove();
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${MOCK_W}" height="${MOCK_H}"><foreignObject width="${MOCK_W}" height="${MOCK_H}"><div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:${MOCK_W}px;height:${MOCK_H}px;overflow:hidden"><style>${css.replace(/</g, '')}</style><div style="position:absolute;left:0;top:0;width:${MOCK_W}px;height:${MOCK_H}px">${serialise(layerHtml)}</div></div></foreignObject></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${MOCK_W}" height="${MOCK_H}"><foreignObject width="${MOCK_W}" height="${MOCK_H}"><div xmlns="http://www.w3.org/1999/xhtml" style="position:relative;width:${MOCK_W}px;height:${MOCK_H}px;overflow:hidden"><style>${fontCss}${css.replace(/</g, '')}</style><div style="position:absolute;left:0;top:0;width:${MOCK_W}px;height:${MOCK_H}px">${serialise(layerHtml)}</div></div></foreignObject></svg>`;
   const overlay = await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => resolve(img);

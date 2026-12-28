@@ -7,6 +7,10 @@
  * The world (2026-12-28, Edward: "have AI fill this out ... without asking them a whole bunch of questions") is two boxes, then one page of what
  * the AI made of them, each answer a click away from its own page (EDITS), with pictures of the style. See world-words.js.
  *
+ * The colours are the creator's own choice, on a page after that: Forge's suggestion leads the list, never picked, with the lettering beside it
+ * and four mock-ups that follow (mock-screens.js). Then the character, and the main enemy when the game has one. A first-person player never
+ * sees their own character, so there the enemy, or whoever they meet, takes that page. Both have four ideas to click and six sketches.
+ *
  * What is kept, on state.design.walk (saved with the game):
  *   age, feel      the creator picked it here (the values are the route's own `age` and the design's `tone`)
  *   hints          the feelings Forge suggested when the walk began, so the marks stay put after a pick
@@ -16,8 +20,11 @@
  *   took           answers accepted by going on, not picked: { setting, theme }
  *   match          the pictures on show: { key, ids, ranked, seen }
  *   picks          the pictures they said yes to: "030,018"
- *   hero           the character in their words (heroFrom: what the reading put there)
- *   sketch         { words, pics: [small JPEGs], pick, original }: one sheet cut up, and the one they chose
+ *   colours        the palettes on show: { key, ids }, so the list stays put after a pick
+ *   hero, foe      the character and the enemy in their words (heroFrom, foeFrom: what the reading put there)
+ *   passed         { hero, foe }: that page was left with no words, so nothing is drawn; foeSkip: "Skip" was pressed
+ *   ideas, foeIdeas    the four boxes: { key, list, seen, own, why }; own is what they had written before they clicked one
+ *   sketch, foeSketch  { words, pics: [small JPEGs], names, pick, original }: one sheet cut up, and the one they chose
  * On state.sketches (not saved): { on, count }, whether this copy of Forge can draw the character (server/character-sketch.mjs).
  *
  * Pure but for the actions, which take what they need from app.js.
@@ -31,6 +38,10 @@ import { MAX_CAST, MAX_WHERE, applyWorld, readWorldWords, releaseWorld } from '.
 import { familyOfStyle, lookEntry } from '../design-looks.js';
 import { OPEN_SETTING, OWN_SETTING } from '../gdd-library.js';
 import { bothBoxes } from '../two-boxes.js';
+import { letteringById, rankLettering } from '../lettering.js';
+import { mockGame } from '../mock-screens.js';
+import { paletteGuess, rankPalettes, toneFamilyOf } from '../style/palette-logic.js';
+import { kitIdOf, placedRecord, uiKitGuess } from '../style/style.js';
 import { lookContext, lookPicks, matchLooks, moodClashes, wordsMood, worldMood, TONE_MOOD, lookPicById } from '../look-match.js';
 
 export const MAX_PICKS = 3;
@@ -77,36 +88,87 @@ export function hasHero(arch, design) {
   return camera !== 'first-person' && camera !== 'no-character';
 }
 
+/** Computer characters who are against the player. The rest (townsfolk, units of your own) are nobody's enemy. */
+const HOSTILE = new Set(['chase', 'paths', 'senses', 'director', 'rivals']);
+const HOSTILE_WORDS = /\b(enem(y|ies)|villains?|evil|rivals?|monsters?|hunt(s|ed|ing|ers?)?|chas(e|es|ing)|attack(s|ed|ing)?|invaders?|bandits?|zombies?|demons?|ghosts?|boss(es)?|guards?|killers?|thie(f|ves))\b/i;
+const FRIENDLY_WORDS = /\b(friends?|friendly|famil(y|ies)|couple|villagers?|neighbou?rs?|shop ?keepers?|customers?|guests?|helpers?|pets?|mother|father|mum|dad|grand\w+|team ?mates?|kind|gentle)\b/i;
+
+/** What they wrote about others being against them: not "no enemies", and not who the player is ("you are a ghost"). */
+const against = (text) => HOSTILE_WORDS.test(String(text || '')
+  .replace(/\b(no|without|not any|never any|zero)\s+(\w+\s+){0,2}?(?=enem|villain|rival|monster|zombie|boss|ghost|demon|bandit|guard)\w+/gi, ' ')
+  .replace(/\b(you are|you're|you play( as)?|play as|playing as|i am|i'm)\s+(an?|the|one of the)?\s*[^.,;!?]*/gi, (m) => m.replace(/^(\S+\s+){1,3}?(an?|the)\s+(\S+\s*){1,3}/i, ' ')));
+
+/**
+ * Who else gets a page of their own: { role: 'enemy' | 'rival' | 'other', instead } or null. `instead` is a game seen through the character's own
+ * eyes: there the page stands in for the player's character. Without an enemy such a game has whoever they meet; a plain puzzle has nobody.
+ */
+export function foeOf(arch, design) {
+  const a = design && design.route;
+  const cast = String((design || {}).castText || '').trim();
+  let ids = [];
+  let own = (design && design.camera) === 'first-person';
+  if (arch && a && a.v2) {
+    const r = v2Resolve(arch, a);
+    const of = (key) => { const q = r.asked.find((x) => x.key === key); return (q && q.chosen) || []; };
+    ids = of('enemies');
+    const view = of('view')[0];
+    if (view) own = view === 'first-person' || view === 'vr';
+  }
+  const hostile = ids.filter((id) => HOSTILE.has(id));
+  if (hostile.length) return { role: hostile.every((id) => id === 'rivals') ? 'rival' : 'enemy', instead: own };
+  if (HOSTILE_WORDS.test(cast) && !FRIENDLY_WORDS.test(cast)) return { role: 'enemy', instead: own };
+  if (against((design || {}).worldText) || against((design || {}).desc)) return { role: 'enemy', instead: own };
+  const others = cast || ids.includes('townsfolk') || (a && a.band && a.band !== 'solo');
+  return own && others ? { role: 'other', instead: true } : null;
+}
+
 export const MIN_HERO = 3;
-const heroWords = (state) => String((state.design.walk || {}).hero || '').trim();
+/** The two characters a page can be about, and where each keeps its things on state.design.walk. */
+export const CAST = {
+  hero: { words: 'hero', from: 'heroFrom', ideas: 'ideas', sketch: 'sketch', page: 'hero', draw: 'sketch' },
+  foe: { words: 'foe', from: 'foeFrom', ideas: 'foeIdeas', sketch: 'foeSketch', page: 'foe', draw: 'foe-sketch' }
+};
+const wordsOf = (state, who = 'hero') => String((state.design.walk || {})[CAST[who].words] || '').trim();
 /** Is there somebody to draw, and may this copy of Forge draw? A sheet already drawn is always shown. */
-export const canSketch = (state) => heroWords(state).length >= MIN_HERO && Boolean((state.sketches && state.sketches.on) || (state.design.walk.sketch || {}).pics);
+export const canSketch = (state, who = 'hero') => wordsOf(state, who).length >= MIN_HERO && Boolean((state.sketches && state.sketches.on) || (state.design.walk[CAST[who].sketch] || {}).pics);
+/** The page count is honest from the start: the drawing page counts while the page before it can still be filled in. */
+const drawsNext = (state, who) => {
+  const w = state.design.walk || {};
+  if (who === 'foe' && w.foeSkip) return false;
+  return canSketch(state, who) || Boolean(state.sketches && state.sketches.on && !(w.passed || {})[who]);
+};
 /** The sketch they picked, for the document. */
 export const heroPicOf = (state) => (((state.design || {}).walk || {}).sketch || {}).pick || null;
+export const foePicOf = (state) => { const w = (state.design || {}).walk || {}; return w.foeSkip ? null : (w.foeSketch || {}).pick || null; };
 
 /** The walk's pages for this design, in order. */
 export function walkSteps(data, state) {
   const arch = archOf(data);
   const steps = ['age', 'feel'];
   /* A real brand brings its own world and look. */
-  if (!isRealBrand(state.brandKey)) steps.push('world', 'found');
+  if (!isRealBrand(state.brandKey)) steps.push('world', 'found', 'colour');
   if (hasHero(arch, state.design)) {
     steps.push('hero');
-    if (canSketch(state)) steps.push('sketch');
+    if (drawsNext(state, 'hero')) steps.push('sketch');
+  }
+  if (foeOf(arch, state.design)) {
+    steps.push('foe');
+    if (drawsNext(state, 'foe')) steps.push('foe-sketch');
   }
   return steps;
 }
 
 /** One answer of "Here's your world", opened on a page of its own. It counts as that page: Back and Done both go there. */
-export const EDITS = ['edit-setting', 'edit-subject', 'edit-cast', 'edit-artStyle', 'edit-light', 'edit-palette', 'edit-fog', 'edit-finish', 'edit-characters'];
+export const EDITS = ['edit-setting', 'edit-subject', 'edit-cast', 'edit-artStyle', 'edit-light', 'edit-fog', 'edit-finish', 'edit-characters'];
 export const walkMain = (step) => (String(step).startsWith('edit-') ? 'found' : step);
 /** Games saved before 28 December stand on one of these. */
-const OLD_STEPS = { place: 'world', look: 'world', match: 'found' };
+const OLD_STEPS = { place: 'world', look: 'world', match: 'found', 'edit-palette': 'colour' };
 
 const MUST = {
   age: (state) => Boolean(walkOf(state).age && ratingOf((state.design.route || {}).age)),
   feel: (state) => Boolean(walkOf(state).feel && state.design.tone),
-  world: (state) => Boolean(walkOf(state).world || (state.design.confirmed || {}).setting)
+  world: (state) => Boolean(walkOf(state).world || (state.design.confirmed || {}).setting),
+  colour: (state) => Boolean(state.design.palette && (state.design.confirmed || {}).palette)
 };
 
 /** The page on screen: the one in the address, but never past a choice that has not been made. */
@@ -119,6 +181,47 @@ export function walkStepOf(data, state) {
 }
 
 export const walkReady = (state, step) => (MUST[step] ? MUST[step](state) : true);
+
+/* ------------------------------- the colours and the lettering ------------------------------- */
+
+export const COLOURS_SHOWN = 8;
+
+/**
+ * What the Colours page shows: { first: Forge's suggestion, ids: the palettes to start with, every: all of them, kit, pairs: the lettering best
+ * first, record: with a place the pictures know, game: the HUD and results of this kind of game }.
+ */
+export function colourChoices(lib, state, record) {
+  const w = walkOf(state);
+  const d = state.design;
+  const placed = placedRecord(lib, record);
+  const all = lib.looks.palettes;
+  const real = (id) => Boolean(id && all[id] && all[id].colors);
+  const kit = kitIdOf(lib, placed.menus) || uiKitGuess(lib, placed);
+  const key = JSON.stringify([placed.tone, placed.setting, placed.artStyle, String(placed.lookText || '').trim(), (w.read || {}).key || null]);
+  if (!w.colours || w.colours.key !== key) {
+    const rank = rankPalettes(lib, placed);
+    const hint = (d.lookHints || {}).palette;
+    const first = real(hint) ? hint : real(paletteGuess(lib, placed)) ? paletteGuess(lib, placed) : rank.best;
+    w.colours = { key, first, ids: [...new Set([first, ...rank.suggested, ...rank.themed.map((x) => x.id)])].slice(0, COLOURS_SHOWN) };
+  }
+  const { first } = w.colours;
+  const mine = (d.confirmed || {}).palette && real(d.palette) ? d.palette : null;
+  const ids = mine && !w.colours.ids.includes(mine) ? [first, mine, ...w.colours.ids.filter((id) => id !== first)].slice(0, COLOURS_SHOWN) : w.colours.ids;
+  const pack = (kindOf((d.route || {}).v2 ? d.route : null) || {}).pack || ((d.route || {}).v2 || {}).pack || null;
+  const age = ratingOf((d.route || {}).age);
+  const pairs = rankLettering({ kit, artStyle: placed.artStyle, family: toneFamilyOf(lib, placed.tone), setting: d.worldSetting || null, pack, age: age ? age.age : null });
+  return { first, ids, every: Object.values(all).filter((p) => p.colors).map((p) => p.id), kit, pairs, record: placed, game: mockGame(pack) };
+}
+
+/* ------------------------------- the four ideas ------------------------------- */
+
+const SMALL_WORDS = new Set('a an and the of in on at to with for from his her its their he she it they is are was be has have wears wearing carries carrying very who that this as by or but my your i you like some one two'.split(' '));
+export const contentWords = (text) => [...new Set((String(text || '').toLowerCase().match(/[\p{L}\p{N}']+/gu) || []).filter((x) => x.length > 1 && !SMALL_WORDS.has(x)))];
+/** Is this text one of the ideas, or one with a few words changed? Then the boxes stay as they are. */
+export function fromIdea(text, ideas) {
+  const now = new Set(contentWords(text));
+  return ((ideas || {}).list || []).find((x) => { const w = contentWords(x.text); return w.length && w.filter((y) => now.has(y)).length / w.length >= 0.6; }) || null;
+}
 
 /* ------------------------------- suggestions ------------------------------- */
 
@@ -191,7 +294,8 @@ export function placeChoices(lib, state, record) {
 export const readKey = (design) => JSON.stringify([design.worldText, design.lookText, design.desc].map((x) => String(x || '').trim()));
 export const needsReading = (state) => (walkOf(state).read || {}).key !== readKey(state.design);
 
-const LOOK_ANSWERS = [['light', 'Light and mood'], ['palette', 'Colours'], ['fog', 'Fog'], ['finish', 'Finish'], ['characters', 'Kind of characters']];
+/* The colours have a page of their own, after this one. */
+const LOOK_ANSWERS = [['light', 'Light and mood'], ['fog', 'Fog'], ['finish', 'Finish'], ['characters', 'Kind of characters']];
 
 /**
  * The answers on "Here's your world": { main: tiles, more: the rest }. Each is { key, label, answer, note, source: 'you' | 'said' | 'guess', edit,
@@ -227,7 +331,7 @@ export function worldAnswers(lib, state, record) {
   };
   const style = look('artStyle', 'Art style');
   if (style) main.push(style);
-  for (const [field, label] of LOOK_ANSWERS) { const x = look(field, label); if (x) (field === 'light' || field === 'palette' ? main : more).push(x); }
+  for (const [field, label] of LOOK_ANSWERS) { const x = look(field, label); if (x) (field === 'light' ? main : more).push(x); }
   const refs = (Array.isArray(d.refs) ? d.refs : []).filter((r) => r.from === 'world' && r.name).map((r) => r.name);
   if (refs.length) more.push({ key: 'refs', label: 'Looks like', answer: refs.join(', '), source: 'said', edit: 'world' });
   return { main, more, askPlace: !s && !d.setting };
@@ -313,7 +417,10 @@ export function walkActions(ctx, on) {
   const picked = () => { if (EDITS.includes(state.walkStep)) go('found'); else redraw(); };
   const theirs = (field) => { const w = walkOf(state); if (w.took) delete w.took[field]; };
 
-  let drawing = null;
+  /** Sheets being drawn and ideas being thought of now, for the character and for the enemy. */
+  const drawing = { hero: null, foe: null };
+  const thinking = { hero: null, foe: null };
+  let pause = null;
 
   /** The place is the creator's own now, so nothing Forge reads later moves it. */
   const placed = ({ draw = true } = {}) => {
@@ -326,7 +433,7 @@ export function walkActions(ctx, on) {
   };
 
   const actions = {
-    walkStart: () => go(walkSteps(data, state)[0]),
+    walkStart: () => { actions.walkSketchStatus(); go(walkSteps(data, state)[0]); },
     walkGo: go,
 
     walkNext() {
@@ -338,7 +445,15 @@ export function walkActions(ctx, on) {
       /* Both boxes are optional: going on is enough. */
       if (step === 'world') walkOf(state).world = true;
       if (!walkReady(state, step)) return;
-      const next = steps[steps.indexOf(step) + 1];
+      const who = step === 'hero' || step === 'foe' ? step : null;
+      if (who) {
+        const w = walkOf(state);
+        if (who === 'foe') w.foeSkip = false;
+        w.passed = { ...(w.passed || {}), [who]: wordsOf(state, who).length < MIN_HERO };
+        on.save();
+      }
+      const now = who ? walkSteps(data, state) : steps;
+      const next = now[now.indexOf(step) + 1];
       /* Going on with what the page says settles it, though nothing there was picked; a place nobody knows stays open. */
       if (step === 'found') {
         const d = state.design;
@@ -349,6 +464,7 @@ export function walkActions(ctx, on) {
       }
       /* The page before says six sketches come next, so the first sheet starts here. Any later one waits to be asked for. */
       if (next === 'sketch' && !walkOf(state).sketch) actions.walkSketch();
+      if (next === 'foe-sketch' && !walkOf(state).foeSketch) actions.walkSketch({ who: 'foe' });
       if (next) go(next);
       else on.finish();
     },
@@ -406,10 +522,127 @@ export function walkActions(ctx, on) {
       redraw();
     },
 
-    walkHero(text) {
-      walkOf(state).hero = String(text || '').slice(0, MAX_HERO);
+    walkHero: (text) => actions.walkPerson('hero', text),
+    /** The character's words, or the enemy's. */
+    walkPerson(who, text) {
+      const w = walkOf(state);
+      w[CAST[who].words] = String(text || '').slice(0, MAX_HERO);
+      if (who === 'foe') w.foeSkip = false;
       on.touched();
       on.save();
+    },
+
+    /** No enemy page for this game: nothing about one goes in the document. */
+    walkFoeSkip() {
+      walkOf(state).foeSkip = true;
+      on.touched();
+      on.save();
+      on.finish();
+    },
+
+    /** The page starts from what the creator already wrote about who else is in it. */
+    walkFoeStart() {
+      const w = walkOf(state);
+      const cast = String(state.design.castText || '').trim();
+      const foe = foeOf(archOf(data), state.design);
+      const own = String(w.foe || '').trim();
+      if (!foe || (own && w.foe !== w.foeFrom) || (w.foeFrom || '') === cast) return;
+      /* "Rivals" on its own says nothing of what they look like. */
+      const says = contentWords(cast).some((x) => !/^(rivals?|enem(y|ies)|monsters?|villains?|boss(es)?|other|players?|racers?|bad|guys|computer|many|lots)$/.test(x));
+      const fits = cast && says && (foe.role === 'other' || !FRIENDLY_WORDS.test(cast));
+      w.foe = fits ? cast.slice(0, MAX_HERO) : '';
+      w.foeFrom = fits ? w.foe : '';
+    },
+
+    /* --- the four ideas --- */
+
+    walkThinking: (who) => Boolean(thinking[who]),
+
+    /** What the ideas are made from: the creator's own words, never an idea they clicked. */
+    walkIdeaBase(who) {
+      const w = walkOf(state);
+      const text = String(w[CAST[who].words] || '').trim();
+      const ideas = w[CAST[who].ideas];
+      return ideas && fromIdea(text, ideas) ? String(ideas.own || '').trim() : text;
+    },
+    walkIdeaKey(who) {
+      const c = lookContext(on.record());
+      const w = walkOf(state);
+      return JSON.stringify([contentWords(actions.walkIdeaBase(who)).sort(), c.setting, c.themes, c.tone, c.age, state.design.artStyle || null, who === 'foe' ? contentWords(w.hero).sort() : 0, contentWords(state.design.castText).sort()]);
+    },
+
+    /** Asks for ideas when the words changed in a way that matters. Called when the page opens and once the typing stops. */
+    walkIdeasCheck(who) {
+      const ideas = walkOf(state)[CAST[who].ideas];
+      if (!ideas || ideas.key !== actions.walkIdeaKey(who)) actions.walkIdeas(who);
+    },
+    walkIdeasSoon(who, ms = 1500) {
+      clearTimeout(pause);
+      pause = setTimeout(() => { if (state.screen === 'design' && walkStepOf(data, state) === CAST[who].page) actions.walkIdeasCheck(who); }, ms);
+    },
+
+    /** One small text call for four boxes. `more` asks for four others. */
+    async walkIdeas(who, { more = false } = {}) {
+      const at = CAST[who];
+      const w = walkOf(state);
+      const design = state.design;
+      const key = actions.walkIdeaKey(who);
+      if (thinking[who] && thinking[who].key === key) return;
+      const old = w[at.ideas] || {};
+      const run = { key };
+      thinking[who] = run;
+      const show = () => { if (state.screen === 'design' && walkStepOf(data, state) === at.page && ctx.onIdeas) ctx.onIdeas(who); };
+      show();
+      const c = lookContext(on.record());
+      const foe = who === 'foe' ? foeOf(archOf(data), design) : null;
+      const base = actions.walkIdeaBase(who);
+      const seen = more ? [...new Set([...(old.seen || []), ...(old.list || []).map((x) => x.title)])].slice(-12) : [];
+      const got = await within(26000, on.postJson('/api/character-ideas', {
+        hero: base, who: foe ? (foe.role === 'other' ? 'other' : 'enemy') : 'hero', player: who === 'foe' ? wordsOf(state, 'hero') : '', cast: design.castText || '',
+        desc: design.desc || '', words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
+      }).catch(() => null));
+      if (thinking[who] !== run) return;
+      thinking[who] = null;
+      if (state.design !== design) return;
+      const text = String(w[at.words] || '');
+      const own = old.own !== undefined && fromIdea(text, old) ? old.own : null;
+      if (got && got.ok) w[at.ideas] = { key, list: got.ideas, seen, original: Boolean(got.original), why: null, ...(own !== null ? { own } : {}) };
+      else w[at.ideas] = { ...old, key, why: (got && got.reason) || 'failed' };
+      on.save();
+      show();
+    },
+
+    /** Clicking an idea puts its words in the box. What was there before is kept, one click away. */
+    walkIdeaPick(who, i) {
+      const w = walkOf(state);
+      const at = CAST[who];
+      const ideas = w[at.ideas];
+      const idea = ideas && ideas.list && ideas.list[i];
+      if (!idea) return;
+      const text = String(w[at.words] || '');
+      if (!ideas.list.some((x) => x.text === text)) ideas.own = text;
+      actions.walkPerson(who, idea.text);
+    },
+    walkIdeaBack(who) {
+      const ideas = walkOf(state)[CAST[who].ideas] || {};
+      actions.walkPerson(who, ideas.own || '');
+    },
+
+    /* --- the colours --- */
+
+    walkColour(id) {
+      const p = ctx.lib.looks.palettes[id];
+      if (!p || !p.colors) return;
+      Object.assign(state.design, { palette: id, paletteOwn: null, paletteMade: null });
+      state.design.confirmed = { ...state.design.confirmed, palette: true };
+      on.touched();
+      redraw();
+    },
+    walkLettering(id) {
+      if (!letteringById(id)) return;
+      state.design.lettering = id;
+      on.touched();
+      redraw();
     },
 
     /** The first box: where it is set and who is in it. The second, the look, is the design's own lookText. */
@@ -449,9 +682,9 @@ export function walkActions(ctx, on) {
       picked();
     },
 
-    walkSketching: () => Boolean(drawing),
+    walkSketching: (who = 'hero') => Boolean(drawing[who]),
 
-    /** Can this copy draw? Asked once a visit. */
+    /** Can this copy draw? Asked once a visit, as the walk begins, so the page count is right from the first page. */
     async walkSketchStatus() {
       if (state.sketches) return;
       state.sketches = { on: false, count: 6 };
@@ -462,31 +695,32 @@ export function walkActions(ctx, on) {
     },
 
     /** One sheet of sketches. Costs money each time, so only ever from a button. The one picked stays until another is. */
-    async walkSketch({ more = false } = {}) {
-      if (drawing) return;
+    async walkSketch({ more = false, who = 'hero' } = {}) {
+      if (drawing[who]) return;
+      const at = CAST[who];
       const w = walkOf(state);
       const design = state.design;
       const record = on.record();
       const c = lookContext(record);
-      const words = heroWords(state);
-      const token = {};
-      drawing = token;
-      if (state.walkStep === 'sketch') on.render();
+      const words = wordsOf(state, who);
+      drawing[who] = {};
+      if (state.walkStep === at.draw) on.render();
+      const foe = who === 'foe' ? foeOf(archOf(data), design) : null;
       const got = await within(200000,
-        on.postJson('/api/character-sketch', { hero: words, desc: c.desc, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
+        on.postJson('/api/character-sketch', { hero: words, who: foe && foe.role !== 'other' ? 'enemy' : 'hero', desc: c.desc, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
       let pics = null;
       if (got && got.ok) pics = await on.cutSheet(got.image, got.boxes).catch(() => null);
-      drawing = null;
+      drawing[who] = null;
       if (state.design !== design) return;
-      const old = w.sketch || {};
-      if (pics && pics.length) w.sketch = { words, pics, pick: old.pick || null, original: Boolean(got.original), why: null };
-      else w.sketch = { ...old, why: (got && !got.ok && got.reason) || 'failed' };
+      const old = w[at.sketch] || {};
+      if (pics && pics.length) w[at.sketch] = { words, pics, names: got.names || [], pick: old.pick || null, original: Boolean(got.original), why: null };
+      else w[at.sketch] = { ...old, why: (got && !got.ok && got.reason) || 'failed' };
       on.save();
-      if (state.screen === 'design' && walkStepOf(data, state) === 'sketch') on.render();
+      if (state.screen === 'design' && walkStepOf(data, state) === at.draw) on.render();
     },
 
-    walkSketchPick(i) {
-      const s = walkOf(state).sketch;
+    walkSketchPick(i, who = 'hero') {
+      const s = walkOf(state)[CAST[who].sketch];
       const src = s && s.pics && s.pics[i];
       if (!src) return;
       s.pick = s.pick === src ? null : src;

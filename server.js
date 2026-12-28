@@ -31,6 +31,7 @@ import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
 import { CHARACTER_SKETCH_PATH, createCharacterSketchHandler } from './server/character-sketch.mjs';
 import { WORLD_READ_PATH, createWorldReadHandler } from './server/world-read.mjs';
+import { CHARACTER_IDEAS_PATH, createCharacterIdeasHandler } from './server/character-ideas.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
@@ -47,6 +48,7 @@ let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeAnswersHandler = null;
 let worldReadHandler = null;
+let characterIdeasHandler = null;
 let characterSketchHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
@@ -375,6 +377,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === WORLD_READ_PATH) {
       worldReadHandler = worldReadHandler || createWorldReadHandler();
       worldReadHandler(req, res);
+      return;
+    }
+    /* Four ideas for a character or an enemy, to click (server/character-ideas.mjs). Text only. */
+    if (pathname === CHARACTER_IDEAS_PATH) {
+      characterIdeasHandler = characterIdeasHandler || createCharacterIdeasHandler();
+      characterIdeasHandler(req, res);
       return;
     }
     /* Six quick sketches of the creator's character (server/character-sketch.mjs). It costs money: off unless FORGE_SKETCHES=on, or --live. */

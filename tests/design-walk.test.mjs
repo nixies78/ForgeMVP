@@ -181,7 +181,7 @@ test('a change they ask for wins over what it starts from: "Toy Story, but darke
 /* ------------------------------- the pages ------------------------------- */
 
 test('first person and puzzles have no character page; a character on screen has one', () => {
-  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found']);
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found', 'colour', 'foe'], 'first person: whoever they are up against takes the place of the character');
   assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
   assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
@@ -313,6 +313,7 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   state.design.route.age = 'pegi12';
   state.design.tone = 'full-of-wonder';
   state.design.worldSetting = 'spaceship-and-station';
+  Object.assign(state.design, { palette: 'dark-one-glow', confirmed: { ...state.design.confirmed, palette: true } });
   let calls = 0;
   let reply = { ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6] };
   let made = 0;
@@ -325,9 +326,12 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   actions.walkHero('a tiny robot with a lantern');
   assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'off: the character page is the last');
   await actions.walkSketchStatus();
-  assert.equal(W.walkSteps(dataset, state).at(-1), 'sketch');
+  assert.deepEqual(W.walkSteps(dataset, state).slice(-4), ['hero', 'sketch', 'foe', 'foe-sketch'], 'counted from the start');
   actions.walkHero('');
-  assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'nobody described, nobody to draw');
+  actions.walkNext();
+  assert.equal(state.walkStep, 'foe', 'nobody described, nobody to draw');
+  assert.ok(!W.walkSteps(dataset, state).includes('sketch'));
+  state.walkStep = 'hero';
   actions.walkHero('a tiny robot with a lantern');
   actions.walkNext();
   await settle();
@@ -348,5 +352,17 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   assert.equal(state.design.walk.sketch.why, 'daily');
   assert.equal(state.design.walk.sketch.pics.length, 6, 'a failure keeps the last sheet');
   actions.walkNext();
+  assert.equal(state.walkStep, 'foe');
+  reply = { ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6], names: ['A', 'B', 'C', 'D', 'E', 'F'] };
+  actions.walkPerson('foe', 'a rusty crane that hunts robots');
+  actions.walkNext();
+  await settle();
+  assert.equal(calls, 4);
+  actions.walkSketchPick(0, 'foe');
+  assert.equal(W.foePicOf(state), 'pic4-1');
+  assert.equal(W.heroPicOf(state), 'pic1-3', 'the two are kept apart');
+  actions.walkNext();
   assert.equal(made, 1);
+  actions.walkFoeSkip();
+  assert.equal(W.foePicOf(state), null, 'skipped: not in the document');
 });

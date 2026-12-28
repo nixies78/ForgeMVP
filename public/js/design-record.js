@@ -14,6 +14,7 @@ import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
 import { PURPOSES, TIMELINES, DEPTHS, skipsScreen, timelineOf } from './project-scope.js';
 import { BASE_IDS, SOURCE_IDS } from './assets-plan.js';
 import { parseOwn, parseMade } from './style/palette-logic.js';
+import { letteringById } from './lettering.js';
 import { worldOf, settingById, themeById, themeList, swapList } from './world-lists.js';
 import { applyLookDefaults, badLookValues, familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS, hudList } from './design-looks.js';
 
@@ -84,6 +85,8 @@ export function emptyRecord() {
     minimap: null,
     paletteOwn: null,
     paletteMade: null,
+    /** The lettering picked on the Colours page (lettering.js), 2026-12-28. */
+    lettering: null,
     finish: null,
     /** The creator's own direction for the look (look-direction.js, 2026-12-14, the design council): the feeling in their
      *  words, references (anything, each with what to borrow and what to leave), what makes it theirs, their own look in
@@ -628,7 +631,7 @@ export function readyToSign(record, dataset, lib = null) {
 /* Handing a record from one tool to another                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'playsLike', 'worldText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
+const SIMPLE = ['gameTypeKey', 'brandKey', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', 'desc', 'playsLike', 'worldText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'lettering', 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'name', 'reelType', 'source'];
 
 /**
  * The record as URL query parameters, so the randomiser and chat pages can hand over to the guide with a
@@ -686,6 +689,7 @@ export function recordFromQuery(search, { dataset, lib }) {
     assetSources: (v) => v.split(',').every((id) => SOURCE_IDS.includes(id)),
     paletteOwn: (v) => Boolean(parseOwn(v)),
     paletteMade: (v) => Boolean(parseMade(v)),
+    lettering: (v) => Boolean(letteringById(v)),
     desc: (v) => v.length <= 1500,
     playsLike: (v) => v.length <= 600,
     worldText: (v) => v.length <= 600,

@@ -14,6 +14,7 @@
  *   const problems = checkLibrary(lib);              // [] when every entry is well formed
  */
 
+import { letteringById, letteringFonts } from './lettering.js';
 import { article, endSentence } from '../concepts/randomiser-1-slots/randomiser.js';
 import { mergeStyle } from './style/style.js';
 
@@ -237,7 +238,7 @@ export function assembleGdd(lib, record) {
     put('typeAndColour', {
       palette: place.parts.palette,
       colourRule: fill(type.parts.colourRule),
-      fonts: place.parts.fonts.map((f) => ({ ...f, family: (fonts.get(f.font) || {}).family || f.font, licence: (fonts.get(f.font) || {}).licence || '' }))
+      fonts: letteringById(record.lettering) ? letteringFonts(letteringById(record.lettering)) : place.parts.fonts.map((f) => ({ ...f, family: (fonts.get(f.font) || {}).family || f.font, licence: (fonts.get(f.font) || {}).licence || '' }))
     }, [ref(placeKind, place, 'palette'), ref('gameType', type, 'colourRule'), ref(placeKind, place, 'fonts')]);
   }
   if (world && type && tone && place) {

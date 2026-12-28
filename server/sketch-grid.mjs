@@ -64,7 +64,7 @@ export function readPng(buf) {
 export const gridFor = (count) => (count <= 3 ? { rows: 1, cols: count } : { rows: 2, cols: Math.ceil(count / 2) });
 
 /**
- * The figures on a sheet: { ok: true, boxes: [{ x, y, w, h }] in pixels, left to right then down } or { ok: false, why }.
+ * The figures on a sheet: { ok: true, boxes: [{ x, y, w, h, hide? }] in pixels, left to right then down } or { ok: false, why }.
  * Works on a small copy: a square is ink when anything in it is darker than near-white.
  */
 export function findFigures(img, count) {
@@ -80,6 +80,7 @@ export function findFigures(img, count) {
     for (let j = 0; j < step; j += 1) for (let i = 0; i < step; i += 1) if (light[(y * step + j) * width + x * step + i] < 222) dark += 1;
     if (dark * 6 >= step * step) { ink[y * W + x] = 1; total += 1; }
   }
+  if (total === W * H && !light.some((v) => v > 60)) return { ok: false, black: true, why: 'a black picture' };
   if (total > W * H * 0.7) return { ok: false, why: 'the background is not white' };
   /* Joined-up ink is one part; small gaps (a held stick, an open line) are bridged by looking two squares away. */
   const part = new Int32Array(W * H).fill(-1);
@@ -106,7 +107,8 @@ export function findFigures(img, count) {
     }
   }
   const cellH = H / rows, cellW = W / cols;
-  const tall = parts.filter((p) => p.y1 - p.y0 > cellH * 0.45 && p.n > cellH * cellW * 0.03);
+  /* A beetle on six legs is a figure too, so low ones count; a hat or a drone is lighter than this. */
+  const tall = parts.filter((p) => p.y1 - p.y0 > cellH * 0.22 && p.n > cellH * cellW * 0.03);
   if (tall.length !== count) return { ok: false, why: `${tall.length} separate figures, not ${count}` };
   const cells = new Array(count).fill(null);
   /* An odd number leaves the last row short, so its cells are read in order, not by place. */
@@ -115,7 +117,7 @@ export function findFigures(img, count) {
     if (Math.floor((p.y0 + p.y1) / 2 / cellH) !== Math.floor(i / cols)) return { ok: false, why: 'the figures are not in rows' };
     if (p.x1 - p.x0 > cellW * 1.25 || p.y1 - p.y0 > cellH * 1.02) return { ok: false, why: 'a figure is too big for its place' };
     if (p.x0 <= 0 || p.y0 <= 0 || p.x1 >= W - 1 || p.y1 >= H - 1) return { ok: false, why: 'a figure runs off the edge' };
-    cells[i] = { ...p };
+    cells[i] = { ...p, ids: [parts.indexOf(p)] };
   }
   /* A loose piece (a floating hat, a drone) goes with the figure it is nearest to, when it is close. */
   for (const p of parts) {
@@ -124,11 +126,38 @@ export function findFigures(img, count) {
     const near = cells.reduce((a, b) => (gap(b) < gap(a) ? b : a));
     if (gap(near) > cellW * 0.12) continue;
     const grown = { x0: Math.min(near.x0, p.x0), y0: Math.min(near.y0, p.y0), x1: Math.max(near.x1, p.x1), y1: Math.max(near.y1, p.y1) };
-    if (!cells.some((c) => c !== near && meets(c, grown))) Object.assign(near, grown);
+    if (!cells.some((c) => c !== near && meets(c, grown))) { Object.assign(near, grown); near.ids.push(parts.indexOf(p)); }
   }
-  for (let i = 0; i < count; i += 1) for (let j = i + 1; j < count; j += 1) if (meets(cells[i], cells[j])) return { ok: false, why: 'a cut would go through a figure' };
+  /* A sword that reaches over the next one's tail: the boxes overlap though the figures do not touch. A little of that is painted out of
+     each cut (hide); a lot of it is not a clean sheet. */
+  const size = (c) => (c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1);
+  for (let i = 0; i < count; i += 1) for (let j = i + 1; j < count; j += 1) {
+    const [c, d] = [cells[i], cells[j]];
+    if (!meets(c, d)) continue;
+    const both = (Math.min(c.x1, d.x1) - Math.max(c.x0, d.x0) + 1) * (Math.min(c.y1, d.y1) - Math.max(c.y0, d.y0) + 1);
+    if (both > Math.min(size(c), size(d)) * 0.3) return { ok: false, why: 'a cut would go through a figure' };
+  }
   /* A little white round each, never reaching into the next one's box. */
   const pad = Math.round(W * 0.012);
+  /** The squares of other figures inside this box, with their soft edges, as strips to paint white. Never this figure's own ink. */
+  const hidden = (c, b) => {
+    const others = new Set(cells.filter((o) => o !== c && meets(o, b)).flatMap((o) => o.ids));
+    if (!others.size) return {};
+    const hide = [];
+    for (let y = b.y0; y <= b.y1; y += 1) {
+      let from = -1;
+      for (let x = b.x0; x <= b.x1 + 1; x += 1) {
+        let theirs = false;
+        if (x <= b.x1 && !(ink[y * W + x] && c.ids.includes(part[y * W + x]))) for (let j = -2; j <= 2 && !theirs; j += 1) for (let i = -2; i <= 2 && !theirs; i += 1) {
+          const nx = x + i, ny = y + j;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && ink[ny * W + nx] && others.has(part[ny * W + nx])) theirs = true;
+        }
+        if (theirs && from < 0) from = x;
+        if (!theirs && from >= 0) { hide.push([(from - b.x0) * step, (y - b.y0) * step, (x - from) * step, step]); from = -1; }
+      }
+    }
+    return hide.length ? { hide } : {};
+  };
   const boxes = cells.map((c) => {
     const room = (p) => !cells.some((o) => o !== c && meets(o, p));
     let b = { x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1 };
@@ -136,7 +165,7 @@ export function findFigures(img, count) {
       const next = { ...b, [side]: b[side] + d };
       if (next.x0 >= 0 && next.y0 >= 0 && next.x1 < W && next.y1 < H && room(next)) b = next;
     }
-    return { x: b.x0 * step, y: b.y0 * step, w: (b.x1 - b.x0 + 1) * step, h: (b.y1 - b.y0 + 1) * step };
+    return { x: b.x0 * step, y: b.y0 * step, w: (b.x1 - b.x0 + 1) * step, h: (b.y1 - b.y0 + 1) * step, ...hidden(c, b) };
   });
   return { ok: true, boxes };
 }

@@ -27,6 +27,7 @@ export const RATING_LABELS = { ready: 'Ready in UEFN', custom: 'Needs custom wor
 
 import { paletteGuess, rolesFor, sixFromRoles, parseOwn, ownToRoles, ROLES8, ROLE_INFO, DEFAULT_LIFE } from './style/palette-logic.js';
 import { uiKitGuess, minimapGuess, kitIdOf } from './style/style.js';
+import { letteringById, letteringLine } from './lettering.js';
 import { lookHints, styleGuide } from './look-direction.js';
 
 const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
@@ -325,6 +326,8 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}` });
   else rows.push({ title: 'Art style', line: `Set by ${brandLabel}: the game follows its look.` });
   rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
+  const letters = brand ? null : letteringById(record.lettering);
+  if (letters) rows.push({ title: 'Lettering', line: letteringLine(letters) });
   if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
   if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}` });
   const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}` : ''].filter(Boolean).join(' ');

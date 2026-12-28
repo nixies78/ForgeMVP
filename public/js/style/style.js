@@ -40,6 +40,29 @@ export function kitIdOf(lib, menus) {
   return e.kit ? e.id : e.kitId || null;
 }
 
+/* ---------- the place, when it was picked from the 50 tested settings ---------- */
+
+/** Tested settings with no place of their own in the guide's library, or where the first one is a poor picture: the nearest place. */
+const NEAR_PLACE = {
+  'cartoon-mascot-world': 'sky-islands', 'early-1900s-city': 'victorian-streets', 'retro-small-town': 'suburbs', 'military-warzone': 'scrapyard', 'lost-ruins': 'greece-and-rome',
+  'campaign-map': 'medieval-fantasy', 'creature-region': 'countryside-farm', 'moba-lane-arena': 'dark-forest', 'near-future-battlefield': 'scrapyard'
+};
+/** These say more in the creator's words than in the list: a bedroom full of toys, a track through a neon city. */
+const BY_WORDS = {
+  'home-and-interiors': (words) => (PLAYROOM.test(words) ? 'toy-box' : 'suburbs'),
+  'racetrack-and-road': (words) => (/\b(neon|cyber\w*|futur\w*)\b/i.test(words) ? 'neon-city' : /\b(desert|canyon|dunes?)\b/i.test(words) ? 'desert' : /\b(beach|island|jungle)\b/i.test(words) ? 'tropical-island' : 'city-centre')
+};
+const PLAYROOM = /\b(toys?|dolls?|bed ?rooms?|nursery|play ?rooms?|child|kids?)\b/i;
+
+/** The record with a library place on it, so its pictures and its colours suit a tested setting that has none ("your own"). */
+export function placedRecord(lib, record) {
+  const w = lib && lib.worldLists && lib.worldLists.settings ? lib.worldLists.settings[record.worldSetting] : null;
+  if (w && BY_WORDS[w.id]) return { ...record, setting: BY_WORDS[w.id](`${record.worldText || ''} ${record.castText || ''}`) };
+  if (!w || (record.setting && !['your-own', 'not-sure-yet'].includes(record.setting))) return record;
+  const id = NEAR_PLACE[w.id] || w.place || (w.places || [])[0];
+  return id ? { ...record, setting: id } : record;
+}
+
 /* ---------- the UI kit that fits ---------- */
 
 const KIT_BY_STYLE = {

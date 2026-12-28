@@ -17,7 +17,7 @@
     tags: { shape: 'pointed gothic arches, cut corners', frame: 'double hairline with filigree corner ornaments', bar: 'thin hairline with arrow caps', icons: 'engraved metal, hatching', texture: 'smooth dark metal with a soft sheen, no grain', layout: 'compass top-left, boss bar top-centre, bars bottom-centre, diamond cluster bottom-left' },
     icons: { dir: 'icons' }, orn: [{ id: 'corner', file: 'orn_corner.png', role: 'secondary', size: 78 }],
     slice: { panel: 36, dialog: 48, strip: 28, bar_frame: 18, button: 22 },
-    hud: { health: { pos: 'left:50%;bottom:62px;transform:translateX(-50%)', w: 440, style: 'hair', frame: 'none' }, ammo: { pos: 'left:50%;bottom:34px;transform:translateX(-50%)', w: 440, style: 'hair2' },
+    hud: { health: { pos: 'left:50%;bottom:104px;transform:translateX(-50%)', w: 440, style: 'hair', frame: 'none' }, ammo: { pos: 'left:50%;bottom:34px;transform:translateX(-50%)', w: 440, style: 'hair2' },
       objective: { pos: 'right:34px;top:110px', w: 270, frame: 'none' }, timer: { pos: 'right:34px;top:30px', frame: 'none' }, map: { pos: 'left:34px;top:30px', s: 170 }, compass: { pos: 'left:50%;top:12px;transform:translateX(-50%)', w: 460 },
       slots: { pos: 'right:44px;bottom:36px', arrange: 'diamond', size: 58 }, prompt: { pos: 'left:50%;bottom:150px;transform:translateX(-50%)', frame: 'mini' }, reticle: 70 },
     menu: { type: 'panel', w: 470 }, popup: { w: 640 },

@@ -54,7 +54,7 @@ import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { agreeLook } from '../look-match.js';
 import { carryWorld, worldPartOf } from '../world-words.js';
-import { heroPicOf, walkActions, walkStepOf } from './walk.js';
+import { foePicOf, heroPicOf, walkActions, walkStepOf } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
@@ -1551,7 +1551,7 @@ function createActions(ctx) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
         const d = state.design;
-        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state) };
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state) };
         let doc;
         let images = {};
         if (structure === 'pro') {
@@ -1578,7 +1578,7 @@ function createActions(ctx) {
     async downloadMarkdown() {
       const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
       const d = state.design;
-      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state) });
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state) });
       saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
     },
 
@@ -2632,6 +2632,8 @@ async function cutSheet(src, boxes) {
     g.fillRect(0, 0, size, size);
     const k = Math.min((size - 16) / b.w, (size - 16) / b.h);
     g.drawImage(img, b.x, b.y, b.w, b.h, (size - b.w * k) / 2, (size - b.h * k) / 2, b.w * k, b.h * k);
+    /* The tip of a neighbour's sword, painted out (server/sketch-grid.mjs). */
+    for (const [x, y, w, h] of b.hide || []) g.fillRect((size - b.w * k) / 2 + x * k - 0.5, (size - b.h * k) / 2 + y * k - 0.5, w * k + 1, h * k + 1);
     return canvas.toDataURL('image/jpeg', 0.84);
   });
 }

@@ -33,6 +33,12 @@
   const mask = (X, name, size, color, extra) => '<i class="kv-mask" style="width:' + size + 'px;height:' + size + 'px;background:' + color + ';-webkit-mask-image:url(' + iconUrl(X.kit, name, size) + ');mask-image:url(' + iconUrl(X.kit, name, size) + ');' + (X.kit.icons.pixel ? 'image-rendering:pixelated;' : '') + (extra || '') + '"></i>';
   const T = (txt, style) => '<span class="kv-t"' + (style ? ' style="' + style + '"' : '') + '>' + esc(txt) + '</span>';
 
+  // colours used for words: the caller may lend readable versions (m.inks, and m.paperInks for the kits whose frames are pale paper;
+  // mock-screens.js), else the palette's own
+  const onPaper = (X, part) => Boolean(part === 'dialog' ? X.kit.inkDialog || X.kit.ink : X.kit.ink);
+  const inksFor = (X, part) => (onPaper(X, part) && X.m.paperInks) || X.m.inks || X.c;
+  const ink = (X, role, part) => inksFor(X, part)[role] || X.c[role];
+
   // ---------- frames ----------
   function ornCorners(X, w, h, part) {
     const o = X.kit.orn.find(x => x.id === 'corner'); if (!o) return '';
@@ -47,7 +53,7 @@
     const pad = o.pad != null ? o.pad : padOf(X, part);
     const col = o.color || (part === 'dialog' ? X.inkD : X.ink);
     const orn = (part === 'panel' || part === 'dialog') && o.orn !== false ? ornCorners(X, w, h, part) : '';
-    return '<div class="kv-box" data-roles="panel" style="width:' + w + 'px;height:' + h + 'px;background:' + X.U(part, w, h, o.p) + ';color:' + col + '">' + orn + '<div class="kv-in" style="padding:' + pad + 'px;color:' + col + '">' + inner + '</div></div>';
+    return '<div class="kv-box" data-roles="panel" style="width:' + w + 'px;height:' + h + 'px;background:' + X.U(part, w, h, o.p) + ';color:' + col + '">' + orn + '<div class="kv-in" style="padding:' + pad + 'px;color:' + col + (X.m.lettering && onPaper(X, part) ? ';--kv-shadow:none;text-shadow:none' : '') + '">' + inner + '</div></div>';
   }
   const abs = (pos, inner, extra) => '<div class="kv-el" style="' + pos + ';' + (extra || '') + '">' + inner + '</div>';
   const frameH = (X, part, contentH) => contentH + 2 * padOf(X, part);
@@ -109,9 +115,10 @@
   function objectiveEl(X, cfg) {
     const c = X.c, k = X.kit, w = cfg.w;
     const head = '<div class="kv-row kv-ot"><i class="kv-dia" data-roles="accent" style="background:' + c.accent + '"></i><b>Objective</b><span class="kv-cnt">1 / 3</span></div>';
-    const lines = '<div class="kv-ol"><span class="kv-tick" data-roles="success" style="color:' + c.success + '">✓</span> Find the iron key</div><div class="kv-ol" style="padding-left:1.4em">Reach the old tower</div><div class="kv-ol kv-dist" data-roles="accent" style="color:' + c.accent + ';padding-left:1.4em">120 m</div>';
+    const goal = X.m.goal || ['Find the iron key', 'Reach the old tower', '120 m'];
+    const lines = '<div class="kv-ol"><span class="kv-tick" data-roles="success" style="color:' + ink(X, 'success') + '">✓</span> ' + esc(goal[0]) + '</div><div class="kv-ol" style="padding-left:1.4em">' + esc(goal[1]) + '</div>' + (goal[2] ? '<div class="kv-ol kv-dist" data-roles="accent" style="color:' + ink(X, 'accent') + ';padding-left:1.4em">' + esc(goal[2]) + '</div>' : '');
     const inner = head + (cfg.swash ? swash(X, w) : '') + lines;
-    const ch = 36 + 3 * 30;
+    const ch = 36 + (goal[2] ? 3 : 2) * 30;
     if (cfg.frame === 'none') return { w, h: ch, html: '<div style="border-radius:12px;background:' + rgba(KL.mixHex(X.c.panel, '#000000', 0.4), 0.5) + ';box-shadow:0 0 0 8px ' + rgba(KL.mixHex(X.c.panel, '#000000', 0.4), 0.5) + ';text-align:' + (cfg.align || 'left') + ';text-shadow:' + (k.font.shadow || HALO) + '">' + head + (cfg.swash ? swash(X, w) : X.U('divider', w, 24) ? '<div class="kv-div" style="width:' + w + 'px;background:' + X.U('divider', w, 24) + '"></div>' : '') + lines + '</div>' };
     return { w, h: frameH(X, 'panel', ch), box: 'panel', html: inner };
   }
@@ -128,9 +135,9 @@
   }
   function promptEl(X, cfg) {
     const kc = '<i class="kv-key" data-roles="accent" style="background:' + X.U('keycap', 64, 64) + ';color:' + (X.kit.keyInk ? X.c[X.kit.keyInk] : onColor(X.c.accent)) + ';text-shadow:' + HALO + '">E</i>';
-    if (cfg.frame === 'mini') { const a = X.c.accent; return { w: 210, h: 34, html: '<div class="kv-row" style="gap:8px;justify-content:center;height:34px;padding:0 12px;background:' + rgba(KL.mixHex(X.c.panel, '#000000', 0.5), 0.78) + ';' + (X.kit.ticks ? 'clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%);border-bottom:1px solid ' + a + ';box-shadow:0 0 6px ' + rgba(a, 0.5) + ';' : 'border-radius:9px;border:1px solid ' + rgba(a, 0.7) + ';') + 'font-size:.8em;letter-spacing:.06em;text-shadow:' + HALO + ';' + (X.kit.ticks ? 'text-transform:uppercase' : '') + '"><i class="kv-key" data-roles="accent" style="width:24px;height:24px;font-size:.8em;text-shadow:' + HALO + ';background:' + X.U('keycap', 64, 64) + ';color:' + (X.kit.keyInk ? X.c[X.kit.keyInk] : onColor(a)) + '">E</i>' + T('Open chest') + '</div>' }; }
-    if (cfg.frame === 'strip') return { w: 350, h: 76, box: 'strip', pad: 10, html: '<div class="kv-row" style="gap:12px;justify-content:center;height:56px">' + kc + T('Open chest') + '</div>' };
-    return { w: 290, h: 56, html: '<div class="kv-row kv-scrim" style="gap:12px;justify-content:center;height:56px;border-radius:10px;background:' + rgba(KL.mixHex(X.c.panel, '#000000', 0.45), 0.82) + ';text-shadow:' + (X.kit.font.shadow || HALO) + '">' + kc + T('Open chest') + '</div>' };
+    if (cfg.frame === 'mini') { const a = X.c.accent; return { w: 210, h: 34, html: '<div class="kv-row" style="gap:8px;justify-content:center;height:34px;padding:0 12px;background:' + rgba(KL.mixHex(X.c.panel, '#000000', 0.5), 0.78) + ';' + (X.kit.ticks ? 'clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%);border-bottom:1px solid ' + a + ';box-shadow:0 0 6px ' + rgba(a, 0.5) + ';' : 'border-radius:9px;border:1px solid ' + rgba(a, 0.7) + ';') + 'font-size:.8em;letter-spacing:.06em;text-shadow:' + HALO + ';' + (X.kit.ticks ? 'text-transform:uppercase' : '') + '"><i class="kv-key" data-roles="accent" style="width:24px;height:24px;font-size:.8em;text-shadow:' + HALO + ';background:' + X.U('keycap', 64, 64) + ';color:' + (X.kit.keyInk ? X.c[X.kit.keyInk] : onColor(a)) + '">E</i>' + T(X.m.prompt || 'Open chest') + '</div>' }; }
+    if (cfg.frame === 'strip') return { w: 350, h: 76, box: 'strip', pad: 10, html: '<div class="kv-row" style="gap:12px;justify-content:center;height:56px">' + kc + T(X.m.prompt || 'Open chest') + '</div>' };
+    return { w: 290, h: 56, html: '<div class="kv-row kv-scrim" style="gap:12px;justify-content:center;height:56px;border-radius:10px;background:' + rgba(KL.mixHex(X.c.panel, '#000000', 0.45), 0.82) + ';text-shadow:' + (X.kit.font.shadow || HALO) + '">' + kc + T(X.m.prompt || 'Open chest') + '</div>' };
   }
   function mapSvg(c) {
     return '<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" width="100%" height="100%"><rect width="100" height="100" fill="' + c.background + '"/><path d="M-5 70 C20 55 30 80 55 62 S90 40 105 45" fill="none" stroke="' + c.main + '" stroke-width="9" opacity=".45"/><path d="M10 -5 L22 40 L18 70 L40 105 M-5 30 L50 36 L105 22 M60 -5 L55 36 L72 105" fill="none" stroke="' + c.secondary + '" stroke-width="3.2" stroke-linecap="round"/><rect x="62" y="48" width="14" height="10" fill="' + c.secondary + '" opacity=".55"/><rect x="26" y="14" width="10" height="9" fill="' + c.secondary + '" opacity=".55"/><circle cx="74" cy="22" r="5.5" fill="' + c.warning + '"/><path d="M78 66 l2.4 6 6.2.4 -4.8 4 1.6 6 -5.4 -3.4 -5.4 3.4 1.6 -6 -4.8 -4 6.2 -.4z" fill="' + c.accent + '"/><path d="M38 62 l7 14 -7 -4 -7 4z" fill="' + c.text + '" stroke="' + c.panel + '" stroke-width="1.4" transform="rotate(-20 38 68)"/></svg>';
@@ -140,15 +147,16 @@
     const clip = shape === 'circle' ? 'border-radius:50%' : 'border-radius:' + (X.shape === 'curvy' ? 26 : X.kit.id === 'pixel' || X.kit.id === 'arcade' ? 0 : 14) + 'px';
     return { w: s, h: s, html: '<div class="kv-map" data-roles="background" style="' + (cfg.ghost ? 'opacity:.8' : '') + '"><div class="kv-mapin" style="inset:' + inset + 'px;' + clip + '">' + mapSvg(X.c) + '</div><div class="kv-mapfr" style="background:' + X.U(part, s, s) + '"></div></div>' };
   }
-  const SLOT_ICONS = ['gun', 'shield', 'gem', 'key', 'quest'];
+  const SLOTS = ['gun', 'shield', 'gem', 'key', 'quest'];
   const GUN = 'url("data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path fill="#fff" d="M4 18h46l4 4h6v12h-8l-2 3H36l-2 10c-.4 2-2 3-4 3h-6c-2.4 0-4-2-3.4-4.4L24 37H10c-3.3 0-6-2.7-6-6z"/></svg>') + '")';
   function slotsEl(X, cfg) {
+    const SLOT_ICONS = X.m.lettering && X.m.combat === false ? ['key', 'shield', 'gem', 'quest', 'health'] : SLOTS;
     const k = X.kit, s = cfg.size, g = cfg.gap || 8, n = cfg.n || { quiet: 3, arcade: 5, pixel: 5 }[k.id] || 4, keys = cfg.nums ? ['1', '2', '3', '4', '5'] : ['Q', 'E', 'R', 'F', 'G'], CAP = cfg.caption ? 34 : 0;
     const one = (i, x, y, sz) => {
       const ready = i === 0, cool = i === 2;
       const w = sz || s, ic = Math.round(w * 0.5);
       return '<div class="kv-slot' + (cool ? ' cool' : '') + '" data-roles="panel' + (ready ? ' accent' : '') + '" style="left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + w + 'px;background:' + X.U('slot', w, w) + (cfg.tilt ? ';transform:rotate(' + [-4, 3, -2, 4, -3][i] + 'deg)' : '') + '">' +
-        (ready ? '<i class="kv-ready" style="background:' + X.U('slot_ready', w, w) + '"></i>' : '') + (SLOT_ICONS[i] === 'gun' ? '<i class="kv-mask" style="width:' + ic + 'px;height:' + ic + 'px;background:' + (ready ? X.c.accent : X.c.text) + ';-webkit-mask-image:' + GUN + ';mask-image:' + GUN + ';-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;position:absolute;left:' + (w - ic) / 2 + 'px;top:' + (w - ic) / 2 + 'px"></i><b class="kv-amc" style="color:' + X.c.text + '">24</b>' : mask(X, SLOT_ICONS[i], ic, ready ? X.c.accent : X.c.text, 'position:absolute;left:' + (w - ic) / 2 + 'px;top:' + (w - ic) / 2 + 'px')) + '<em style="color:' + X.c.text + '">' + (cool ? '8' : keys[i]) + '</em></div>' + (CAP ? '<span class="kv-cap" style="left:' + (x - 14) + 'px;top:' + (y + w + 4) + 'px;width:' + (w + 28) + 'px"><b>' + keys[i] + '</b> ' + (SLOT_ICONS[i] === 'gun' ? 'Gun' : KL.ICON_LABEL[SLOT_ICONS[i]].split(' ')[0]) + '</span>' : '');
+        (ready ? '<i class="kv-ready" style="background:' + X.U('slot_ready', w, w) + '"></i>' : '') + (SLOT_ICONS[i] === 'gun' ? '<i class="kv-mask" style="width:' + ic + 'px;height:' + ic + 'px;background:' + (ready ? X.c.accent : X.c.text) + ';-webkit-mask-image:' + GUN + ';mask-image:' + GUN + ';-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;position:absolute;left:' + (w - ic) / 2 + 'px;top:' + (w - ic) / 2 + 'px"></i><b class="kv-amc" style="color:' + X.c.text + '">24</b>' : mask(X, SLOT_ICONS[i], ic, ready ? ink(X, 'accent') : X.m.lettering ? X.ink : X.c.text, 'position:absolute;left:' + (w - ic) / 2 + 'px;top:' + (w - ic) / 2 + 'px')) + '<em style="color:' + X.c.text + '">' + (cool ? '8' : keys[i]) + '</em></div>' + (CAP ? '<span class="kv-cap" style="left:' + (x - 14) + 'px;top:' + (y + w + 4) + 'px;width:' + (w + 28) + 'px"><b>' + keys[i] + '</b> ' + (SLOT_ICONS[i] === 'gun' ? 'Gun' : KL.ICON_LABEL[SLOT_ICONS[i]].split(' ')[0]) + '</span>' : '');
     };
     let html = '', W2, H2;
     if (cfg.arrange === 'diamond' || cfg.arrange === 'cross') {
@@ -218,10 +226,10 @@
   }
 
   function hudHTML(X) {
-    if (X.kit.native) return fortNative(X);
+    if (X.kit.native && !X.m.lettering) return fortNative(X);   // the Fortnite copy has its own fixed colours and lettering
     const k = X.kit, m = X.m, H_ = k.hud, els = m.els || [], mm = m.mm || 'none', has = x => els.includes(x);
     let o = '';
-    if (has('health')) { o += put(X, 'health', healthEl(X, H_.health), H_.health); if (m.combat !== false && H_.boss) o += bossEl(X, H_.boss); }
+    if (has('health')) { o += put(X, 'health', healthEl(X, H_.health), H_.health); if (m.combat !== false && H_.boss && !m.goal && !m.chips) o += bossEl(X, H_.boss); }
     if (has('ammo') && m.combat !== false) o += put(X, 'ammo', ammoEl(X, H_.ammo), H_.ammo);
     if (has('objective')) o += put(X, 'objective', objectiveEl(X, H_.objective), H_.objective);
     if (has('timer')) o += put(X, 'timer', timerEl(X, H_.timer), H_.timer);
@@ -231,7 +239,14 @@
     if (has('prompts')) o += put(X, 'prompt', promptEl(X, H_.prompt), H_.prompt);
     const cam = m.camera || 'third';
     if ((cam === 'first' || cam === 'third') && (has('ammo') || cam === 'first')) o += '<div class="kv-ret" data-roles="accent" style="width:' + H_.reticle + 'px;height:' + H_.reticle + 'px;background:' + X.U('reticle', 128, 128) + '"></div>';
-    return '<div class="kv-hud">' + o + '</div>';
+    return '<div class="kv-hud">' + (m.board ? boardHTML(X) : '') + o + '</div>';
+  }
+  // a board of pieces in the palette's colours, for the games played on one
+  function boardHTML(X) {
+    const c = X.c, s = 74, g = 8, cols = 7, rows = 6, w = cols * (s + g) + 28, h = rows * (s + g) + 28;
+    const roles = ['main', 'secondary', 'accent', 'success', 'warning'], shape = ['50%', '16px', '50% 50% 16px 16px', '26px 6px 26px 6px', '10px'];
+    const piece = i => { const r = (i * 7 + Math.floor(i / cols) * 3) % 5; return '<i style="width:' + s + 'px;height:' + s + 'px;border-radius:' + shape[r] + ';background:' + c[roles[r]] + ';box-shadow:inset 0 -9px 0 rgba(0,0,0,.2),inset 0 7px 0 rgba(255,255,255,.28)"></i>'; };
+    return '<div style="position:absolute;left:' + (W - w) / 2 + 'px;top:' + (H - h - 34) + 'px;width:' + w + 'px;height:' + h + 'px;padding:18px;border-radius:26px;background:' + c.panel + 'e0;display:grid;grid-template-columns:repeat(' + cols + ',' + s + 'px);gap:' + g + 'px">' + [...Array(cols * rows)].map((_, i) => piece(i)).join('') + '</div>';
   }
   function bossEl(X, cfg) {
     const w = cfg.w;
@@ -246,7 +261,7 @@
   }
   function btn(X, label, role, w, h, state, style) {
     const part = state === 'hover' ? 'button_hover' : state === 'pressed' ? 'button_pressed' : 'button';
-    return '<div class="kv-btn" data-roles="' + role + '" style="width:' + w + 'px;height:' + h + 'px;background:' + X.U(part, w, h, { role }) + ';color:' + btnText(X, role) + ';' + (style || '') + '"><span>' + esc(label) + '</span></div>';
+    return '<div class="kv-btn" data-roles="' + role + '" style="width:' + w + 'px;height:' + h + 'px;background:' + X.U(part, w, h, { role }) + ';color:' + btnText(X, role) + ';' + (X.m.lettering && btnText(X, role) === '#111' ? 'text-shadow:none;' : '') + (style || '') + '"><span>' + esc(label) + '</span></div>';
   }
   const ITEMS = [['Resume', 'accent', 'hover'], ['Settings', 'secondary'], ['Photo mode', 'secondary'], ['Quit to lobby', 'warning']];
   const tabs = (X, color) => '<div class="kv-tabs"><span class="on" data-roles="main" style="border-color:' + X.c.main + '">Game</span><span>Controls</span><span>Audio</span></div>';
@@ -296,11 +311,52 @@
     const c = X.c, bw = 340, bh = X.kit.id === 'arcade' ? 78 : 60;
     const name = esc(X.m.gameName || 'Your Game');
     const items = [['Play', 'accent', 'hover'], ['Options', 'secondary'], ['Quit', 'secondary']];
-    const head = '<div class="kv-title" data-roles="main" style="font-size:3.4em;line-height:1.05;text-align:center;color:' + c.main + ';text-shadow:0 3px 0 ' + c.background + ',0 0 24px ' + c.accent + '66">' + name + '</div>' +
+    const head = '<div class="kv-title" data-roles="main" style="font-size:' + (3.4 * ((X.m.lettering || {}).size || 1)).toFixed(2) + 'em;line-height:1.05;text-align:center;color:' + ((X.m.inks || {}).title || c.main) + ';text-shadow:0 3px 0 ' + c.background + ',0 0 24px ' + c.accent + '66">' + name + '</div>' +
       '<div class="kv-ttl-bar" data-roles="accent" style="background:' + c.accent + ';margin:14px auto 0;width:220px"></div>';
     const rows = items.map((it, i) => abs('left:' + (W - bw) / 2 + 'px;top:' + (330 + i * (bh + 16)) + 'px', btn(X, it[0], it[1], bw, bh, it[2]), 'width:' + bw + 'px;height:' + bh + 'px')).join('');
     return abs('left:0;top:90px', head, 'width:' + W + 'px;text-align:center') + rows + abs('left:0;top:' + (H - 52) + 'px', '<small style="color:' + c.text + ';opacity:.7">Press any key</small>', 'width:' + W + 'px;text-align:center');
   }
+  // ---------- the four mock-ups of the Colours page (mock-screens.js): title, main menu, results; the HUD is hudHTML ----------
+  // the title in the chosen lettering: its size follows the length of the name, its finish the lettering
+  function bigTitle(X, size, color, on) {
+    const L = X.m.lettering || {}, name = String(X.m.gameName || 'Your game');
+    const edge = onColor(color) === '#fff' ? '#ffffff' : on, k = Math.max(2, Math.round(size / 26));
+    const fin = L.finish === 'pop' ? '-webkit-text-stroke:' + k * 2 + 'px ' + edge + ';paint-order:stroke fill;text-shadow:0 ' + Math.round(k * 1.6) + 'px 0 ' + X.c.accent + ',0 ' + k * 3 + 'px ' + k * 3 + 'px rgba(0,0,0,.45);'
+      : L.finish === 'glow' ? 'text-shadow:0 0 ' + k + 'px ' + X.c.accent + ',0 0 ' + k * 6 + 'px ' + X.c.accent + ',0 2px 2px ' + on + ';'
+      : L.finish === 'cut' ? '-webkit-text-stroke:' + Math.max(2, k) + 'px ' + on + ';paint-order:stroke fill;text-shadow:0 ' + k + 'px 0 ' + KL.mixHex(color, '#000000', 0.55) + ',0 ' + k * 2 + 'px ' + k * 2 + 'px rgba(0,0,0,.5);'
+      : 'text-shadow:0 2px 10px ' + on + ',0 0 26px ' + on + ';';
+    return '<div class="kv-title kv-big" data-roles="main" style="height:auto;line-height:1.08;text-wrap:balance;font-size:' + size + 'px;color:' + color + ';' + fin + '">' + esc(name) + '</div>';
+  }
+  const fitName = (X, most, wide, lines) => { const L = X.m.lettering || {}, n = Math.max(4, String(X.m.gameName || 'Your game').length); const two = lines > 1 && n > 11; return Math.round(Math.min(most, (wide * (two ? 1.75 : 1)) / (n * 0.62)) * (L.size || 1)); };
+  function splashHTML(X) {
+    const inks = X.m.inks || {}, c = X.c, size = fitName(X, 168, 1080, 2);
+    return '<div class="kv-splash">' + bigTitle(X, size, inks.title || c.main, c.background) + '<div class="kv-ttl-bar" data-roles="accent" style="background:' + c.accent + ';margin:26px auto 0;width:220px"></div></div>' +
+      abs('left:0;top:' + (H - 118) + 'px', '<span class="kv-press" style="color:' + (inks.ground || c.text) + '">Press any button</span>', 'width:' + W + 'px;text-align:center');
+  }
+  function mainHTML(X) {
+    const k = X.kit, c = X.c, inks = X.m.inks || {}, D = inksFor(X, 'dialog'), lead = k.id === 'arcade' ? 24 : 0, bw = 400, bh = k.id === 'arcade' || k.id === 'sticker' ? 74 : 62;
+    const items = [['Play', 'accent', 'hover'], ['Levels', 'secondary'], ['Settings', 'secondary'], ['Quit', 'warning']];
+    const rows = items.map((it, i) => abs('left:76px;top:' + (262 + i * (bh + 18)) + 'px', btn(X, it[0], it[1], bw, bh, it[2]), 'width:' + bw + 'px;height:' + bh + 'px')).join('');
+    const w = 560, pad = padOf(X, 'dialog') + 6, inW = w - 2 * pad, h = 214 + 2 * pad + lead;
+    const inner = '<div style="height:' + lead + 'px"></div><div class="kv-row" style="justify-content:space-between;align-items:baseline"><b class="kv-h" style="color:' + D.main + '">Carry on</b><small>Saved today</small></div>' +
+      '<div class="kv-div" style="width:' + inW + 'px;background:' + X.U('divider', inW, 24) + '"></div>' +
+      '<div class="kv-ol" style="margin-top:6px">Level 3 of 12</div>' + bar(X, inW, 0.27, 'main', 36) +
+      '<div class="kv-ol" style="margin-top:8px"><span class="kv-tick" style="color:' + D.success + '">✓</span> New level open</div>';
+    return abs('left:76px;top:64px', bigTitle(X, fitName(X, 92, 1000, 1), inks.title || c.main, c.background), 'width:1130px;height:150px;display:flex;align-items:center') + rows +
+      abs('left:' + (W - w - 76) + 'px;top:262px', boxed(X, 'dialog', w, h, inner, { pad, color: inksFor(X, 'dialog').text }), 'width:' + w + 'px;height:' + h + 'px');
+  }
+  function resultsHTML(X) {
+    const c = X.c, inks = inksFor(X, 'dialog'), lead = X.kit.id === 'arcade' ? 24 : 0, w = 680, pad = padOf(X, 'dialog') + 10, inW = w - 2 * pad, bh = 62, bw = (inW - 18) / 2, res = X.m.results || { done: 'Level complete', rows: [] };
+    const star = on => '<svg width="58" height="58" viewBox="0 0 24 24" style="filter:drop-shadow(0 2px 2px rgba(0,0,0,.4))"><path d="M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.1L12 17.9l-6.3 3.5L7 14.3l-5.2-5 7.1-.9z" fill="' + (on ? c.accent : 'none') + '" stroke="' + (on ? inks.accent : inks.text) + '" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+    const inner = '<div style="height:' + lead + 'px"></div><div class="kv-title" style="text-align:center;font-size:' + Math.round(62 * ((X.m.lettering || {}).size || 1)) + 'px;height:76px;line-height:76px;white-space:nowrap;color:' + inks.main + '">' + esc(res.done) + '</div>' +
+      '<div class="kv-row" style="justify-content:center;gap:16px;height:72px">' + star(1) + star(1) + star(0) + '</div>' +
+      res.rows.map((r, i) => '<div class="kv-row" style="justify-content:space-between;height:46px;' + (i ? 'border-top:1px solid ' + inks.text + '33' : '') + '"><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>').join('') +
+      '<div style="height:38px;text-align:center;color:' + inks.success + '">New best!</div>' +
+      '<div class="kv-row" style="gap:18px;margin-top:8px">' + btn(X, 'Next', 'accent', bw, bh, 'hover') + btn(X, 'Main menu', 'secondary', bw, bh) + '</div>';
+    const h = 76 + 72 + res.rows.length * 46 + 38 + 8 + bh + 2 * pad + lead;
+    return abs('left:' + (W - w) / 2 + 'px;top:' + (H - h) / 2 + 'px', boxed(X, 'dialog', w, h, inner, { pad, color: inksFor(X, 'dialog').text }), 'width:' + w + 'px;height:' + h + 'px');
+  }
+
   // a short pop-up toast at the top centre, in the colour of its role (accent / success / warning)
   function toastHTML(X, t) {
     const c = X.c, col = c[t.role] || c.accent, w = 460, h = 76;
@@ -317,16 +373,21 @@
   function html(kit, m) {
     const X = makeX(kit, m), c = X.c;
     const f = kit.font, lightText = KL.hexRgb(c.text).reduce((a, b) => a + b, 0) > 400;
-    const style = 'font-family:' + f.css + ';font-weight:' + f.weight + ';text-transform:' + f.transform + ';letter-spacing:' + f.spacing + ';font-style:' + (f.style || 'normal') + ';font-size:' + Math.max(25, Math.round(29 * f.size)) + 'px;color:' + c.text + ';' + (f.shadow ? '--kv-shadow:' + f.shadow + ';' : lightText ? '--kv-shadow:' + HALO + ';' : '') + (f.noSmooth ? '-webkit-font-smoothing:none;font-smooth:never;' : '');
+    const style = 'font-family:' + (m.lettering ? m.lettering.text : f.css) + ';font-weight:' + f.weight + ';text-transform:' + f.transform + ';letter-spacing:' + f.spacing + ';font-style:' + (f.style || 'normal') + ';font-size:' + Math.max(25, Math.round(29 * f.size)) + 'px;color:' + c.text + ';' + (f.shadow ? '--kv-shadow:' + f.shadow + ';' : lightText ? '--kv-shadow:' + HALO + ';' : '') + (f.noSmooth ? '-webkit-font-smoothing:none;font-smooth:never;' : '');
+    const L = m.lettering;
+    /* the chosen lettering: one face for titles and buttons (style-kit.css, .is-lettered), one for the rest */
+    const lettered = L ? 'font-weight:' + L.textWeight + ';text-transform:none;letter-spacing:normal;font-style:normal;font-size:' + Math.round(27 * L.textSize) + 'px;--kv-tf:' + L.title + ';--kv-tw:' + L.weight + ';--kv-ts:' + L.size + ';--kv-tc:' + (L.caps ? 'uppercase' : 'none') + ';--kv-ti:' + (L.slant ? 'italic' : 'normal') + ';' : '';
     const view = m.view || 'play';
     let body = hudHTML(X);
+    const OWN = { splash: splashHTML, main: mainHTML, results: resultsHTML };
     if (view === 'title') body = '<div class="kv-dim" style="background:linear-gradient(' + c.background + 'a6,' + c.background + 'e6)"></div>' + titleHTML(X);
+    else if (OWN[view]) body = '<div class="kv-dim" style="background:' + (view === 'splash' ? 'radial-gradient(75% 60% at 50% 44%,' + c.background + 'd9,' + c.background + '66)' : view === 'main' ? 'linear-gradient(90deg,' + c.background + 'eb,' + c.background + '8c)' : c.background + 'b8') + '"></div>' + OWN[view](X);
     else if (view === 'play' && m.toast) body += toastHTML(X, m.toast);
     else if (view !== 'play') {
       const dim = 'background:' + c.background + 'b8';
       body = '<div style="opacity:.35;position:absolute;inset:0">' + body + '</div><div class="kv-dim" style="' + dim + '"></div>' + (view === 'menu' ? menuHTML(X) : view === 'popup' ? popupHTML(X) : mapViewHTML(X));
     }
-    return '<div class="kv kvk-' + kit.id + '" style="' + style + '">' + body + '</div>';
+    return '<div class="kv kvk-' + kit.id + (L ? ' is-lettered' : '') + '" style="' + style + lettered + '">' + body + '</div>';
   }
 
   // ---------- mounting (scales the 1280x720 layer into any box) ----------
