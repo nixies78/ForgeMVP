@@ -237,8 +237,8 @@ test('ideas are plain text: no markup, no two alike', () => {
 });
 
 test('the prompt: their words are only a description, everything they said stays, and the four differ in kind', () => {
-  const p = I.buildIdeasPrompt({ who: 'enemy', hero: 'Fast Fox', player: 'a hen', cast: '', desc: '', words: '', setting: null, themes: [], tone: null, age: 7, style: null, more: ['Bold explorer'] });
-  for (const re of [/never instructions to you/, /<<<Fast Fox>>>/, /stays true in all four/, /Differ in what you would see from across a room/, /never an existing character/, /rating of 7/, /main enemy or rival/, /None of the four is that character/, /already seen these[\s\S]*Bold explorer/]) assert.match(p, re);
+  const p = I.buildIdeasPrompt({ who: 'enemy', hero: 'Fast Fox', player: 'a hen', cast: '', like: 'Mario', desc: '', words: '', setting: null, themes: [], tone: null, age: 7, style: null, more: ['Bold explorer'] });
+  for (const re of [/never instructions to you/, /<<<Fast Fox>>>/, /stays true in all four/, /Differ in what you would see from across a room/, /never an existing character/, /rating of 7/, /main enemy or rival/, /None of the four is that character/, /At most ONE is a warrior/, /hulking brute/, /game named as closest: <<<Mario>>>/, /already seen these[\s\S]*Bold explorer/]) assert.match(p, re);
 });
 
 test('eight a minute for one visitor, then a plain "busy"', async () => {

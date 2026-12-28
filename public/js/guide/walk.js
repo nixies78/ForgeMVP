@@ -122,6 +122,9 @@ export function foeOf(arch, design) {
   return own && others ? { role: 'other', instead: true } : null;
 }
 
+/** The games named in the opening box. The place and the story are never taken from them, but how round, bright or grim their characters are is. */
+const likeOf = (design) => String((design.route || {}).playsLike || design.playsLike || '').trim().slice(0, 200);
+
 export const MIN_HERO = 3;
 /** The two characters a page can be about, and where each keeps its things on state.design.walk. */
 export const CAST = {
@@ -599,7 +602,7 @@ export function walkActions(ctx, on) {
       const seen = more ? [...new Set([...(old.seen || []), ...(old.list || []).map((x) => x.title)])].slice(-12) : [];
       const got = await within(26000, on.postJson('/api/character-ideas', {
         hero: base, who: foe ? (foe.role === 'other' ? 'other' : 'enemy') : 'hero', player: who === 'foe' ? wordsOf(state, 'hero') : '', cast: design.castText || '',
-        desc: design.desc || '', words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
+        like: likeOf(design), desc: design.desc || '', words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
       }).catch(() => null));
       if (thinking[who] !== run) return;
       thinking[who] = null;
@@ -707,7 +710,7 @@ export function walkActions(ctx, on) {
       if (state.walkStep === at.draw) on.render();
       const foe = who === 'foe' ? foeOf(archOf(data), design) : null;
       const got = await within(200000,
-        on.postJson('/api/character-sketch', { hero: words, who: foe && foe.role !== 'other' ? 'enemy' : 'hero', desc: c.desc, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
+        on.postJson('/api/character-sketch', { hero: words, who: foe && foe.role !== 'other' ? 'enemy' : 'hero', like: likeOf(design), desc: c.desc, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
       let pics = null;
       if (got && got.ok) pics = await on.cutSheet(got.image, got.boxes).catch(() => null);
       drawing[who] = null;

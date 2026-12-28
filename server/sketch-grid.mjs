@@ -109,19 +109,31 @@ export function findFigures(img, count) {
   const cellH = H / rows, cellW = W / cols;
   /* A beetle on six legs is a figure too, so low ones count; a hat or a drone is lighter than this. */
   const tall = parts.filter((p) => p.y1 - p.y0 > cellH * 0.22 && p.n > cellH * cellW * 0.03);
+  /* A pet beside its owner is a second figure in the same place: it goes with the bigger one, if every place still has its own and the two
+     are not the same size. */
+  const pets = [];
+  if (tall.length > count) {
+    const size = (p) => (p.x1 - p.x0 + 1) * (p.y1 - p.y0 + 1);
+    const place = (p) => Math.min(rows - 1, Math.floor((p.y0 + p.y1) / 2 / cellH)) * cols + Math.min(cols - 1, Math.floor((p.x0 + p.x1) / 2 / cellW));
+    const mains = new Map();
+    for (const p of [...tall].sort((a, b) => size(b) - size(a))) { const m = mains.get(place(p)); if (!m) mains.set(place(p), p); else if (size(p) < size(m) * 0.75) pets.push([p, m]); }
+    if (mains.size === count && mains.size + pets.length === tall.length) for (const [p] of pets) tall.splice(tall.indexOf(p), 1);
+    else pets.length = 0;
+  }
   if (tall.length !== count) return { ok: false, why: `${tall.length} separate figures, not ${count}` };
   const cells = new Array(count).fill(null);
   /* An odd number leaves the last row short, so its cells are read in order, not by place. */
   const ordered = [...tall].sort((a, b) => Math.floor((a.y0 + a.y1) / 2 / cellH) - Math.floor((b.y0 + b.y1) / 2 / cellH) || a.x0 - b.x0);
   for (const [i, p] of ordered.entries()) {
     if (Math.floor((p.y0 + p.y1) / 2 / cellH) !== Math.floor(i / cols)) return { ok: false, why: 'the figures are not in rows' };
-    if (p.x1 - p.x0 > cellW * 1.25 || p.y1 - p.y0 > cellH * 1.02) return { ok: false, why: 'a figure is too big for its place' };
+    if (p.x1 - p.x0 > cellW * 1.45 || p.y1 - p.y0 > cellH * 1.12) return { ok: false, why: 'a figure is too big for its place' };
     if (p.x0 <= 0 || p.y0 <= 0 || p.x1 >= W - 1 || p.y1 >= H - 1) return { ok: false, why: 'a figure runs off the edge' };
     cells[i] = { ...p, ids: [parts.indexOf(p)] };
+    for (const [q, m] of pets) if (m === p) Object.assign(cells[i], { x0: Math.min(cells[i].x0, q.x0), y0: Math.min(cells[i].y0, q.y0), x1: Math.max(cells[i].x1, q.x1), y1: Math.max(cells[i].y1, q.y1), ids: [...cells[i].ids, parts.indexOf(q)] });
   }
   /* A loose piece (a floating hat, a drone) goes with the figure it is nearest to, when it is close. */
   for (const p of parts) {
-    if (tall.includes(p) || p.n < 6) continue;
+    if (tall.includes(p) || p.n < 6 || pets.some(([q]) => q === p)) continue;
     const gap = (c) => Math.max(c.x0 - p.x1, p.x0 - c.x1, c.y0 - p.y1, p.y0 - c.y1, 0);
     const near = cells.reduce((a, b) => (gap(b) < gap(a) ? b : a));
     if (gap(near) > cellW * 0.12) continue;

@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { buildPlanPrompt, buildSketchPrompt, cleanPlan, createCharacterSketch, createSketchCount, SKETCH_COUNT, sketchesOn } from '../server/character-sketch.mjs';
+import { buildPlanPrompt, buildSketchPrompt, cleanPlan, createCharacterSketch, createSketchCount, ENEMY_GRID, HERO_GRID, REAL_GRID, SKETCH_COUNT, SKETCH_MODEL, SKETCH_PARAMS, sketchesOn } from '../server/character-sketch.mjs';
 import { findFigures, gridFor, readPng } from '../server/sketch-grid.mjs';
 
 /** A white PNG with dark blocks on it: [x, y, w, h]. */
@@ -69,8 +69,10 @@ test('off on the live site unless switched on; on in the local copy unless switc
 });
 
 const env = { GENMEDIA_API_KEY: 'test', GENMEDIA_BASE_URL: 'https://example.test/api', FORGE_SKETCHES: 'on' };
-const directions = ['Tiny lamp keeper', 'Tall watchman', 'Wobbly tin can', 'Rusty old hand', 'Quick courier', 'Walking boiler'].map((name, i) => ({ name, look: `A robot with a lantern, version ${i + 1}, standing on nothing in its own colours.` }));
-const OK = { verdict: 'ok', stated: ['robot', 'small', 'lantern'], must: 'a small robot carrying a lantern', directions };
+const directions = ['Tiny lamp keeper', 'Tall watchman', 'Wobbly tin can', 'Rusty old hand', 'Quick courier', 'Walking boiler'].map((label, i) => ({
+  label, who: 'a small robot', body: `body number ${i + 1}`, clothes: `coat number ${i + 1}`, holds: i ? 'a lantern in the left hand' : 'nothing', with: 'a tin cat', face: `face number ${i + 1}`, pose: `pose number ${i + 1}`, hand: `strokes number ${i + 1}`
+}));
+const OK = { verdict: 'ok', stated: ['robot', 'small', 'lantern'], companion: '', directions };
 /** A pretend service: the words check says `read`, and the pictures come from `sheets` in turn. */
 function service(read, sheets) {
   const jobs = [];
@@ -79,14 +81,15 @@ function service(read, sheets) {
     const json = (b) => ({ ok: true, status: 200, json: async () => b });
     if (/generate$/.test(address)) {
       const b = JSON.parse(init.body);
-      const picture = /flux/.test(b.provider_id);
+      const picture = b.provider_id === SKETCH_MODEL;
       (picture ? seen.pictures : seen.text).push(b);
       jobs.push(picture);
       return json({ id: String(jobs.length - 1) });
     }
     if (/jobs/.test(address)) return json({ status: 'completed', media_item_ids: [address.split('/').pop()] });
     if (/download/.test(address)) { const b = sheets[Math.min(seen.pictures.length, sheets.length) - 1]; return { ok: true, arrayBuffer: async () => b }; }
-    return json(jobs[Number(address.split('/').pop())] ? { gcsuri: 'gs://x/y' } : { text: JSON.stringify(read) });
+    const words = Array.isArray(read) ? read[Math.min(seen.text.length, read.length) - 1] : read;
+    return json(jobs[Number(address.split('/').pop())] ? { gcsuri: 'gs://x/y' } : { text: typeof words === 'string' ? words : JSON.stringify(words) });
   };
   return { fetchImpl, seen };
 }
@@ -98,8 +101,8 @@ test('a sheet: one words check, one picture, its boxes and how many are left', a
   const got = await make(s).make(hero, '1.2.3.4');
   assert.equal(got.ok, true);
   assert.equal(got.boxes.length, SKETCH_COUNT);
-  assert.deepEqual(got.names, directions.map((d) => d.name), 'each sketch has its short label');
-  assert.equal(s.seen.pictures[0].params.enable_prompt_expansion, false, 'nothing may rewrite the plan');
+  assert.deepEqual(got.names, directions.map((d) => d.label), 'each sketch has its short label');
+  assert.deepEqual(s.seen.pictures[0].params, SKETCH_PARAMS, 'the low setting, or a sheet costs many times more');
   assert.match(got.image, /^data:image\/png;base64,/);
   assert.deepEqual([s.seen.text.length, s.seen.pictures.length, got.left], [1, 1, 4]);
 });
@@ -156,24 +159,82 @@ test('the shared count: two servers share one limit, it starts again the next da
   assert.equal(s.seen.pictures.length, 0);
 });
 
-test('the prompts: six written-out directions, what they said in all of them, white ground, original designs, the rating passed on', () => {
+test('the grid: every square has its own value for every part, and only one of the six is a storybook fighter', () => {
+  for (const grid of [HERO_GRID, ENEMY_GRID, REAL_GRID]) {
+    assert.equal(grid.length, SKETCH_COUNT);
+    for (const part of ['idea', 'body', 'clothes', 'mood', 'pose', 'hand']) assert.equal(new Set(grid.map((g) => g[part])).size, SKETCH_COUNT, part);
+  }
+  assert.equal(HERO_GRID.filter((g) => /medieval|knight|warrior/.test(`${g.idea} ${g.clothes}`)).length, 1);
+  for (const g of HERO_GRID) assert.doesNotMatch(`${g.idea} ${g.mood}`, /angry|menac|grim|creepy/);
+});
+
+test('the plan prompt: reads the name and the named game first, then fills the grid; girls stay girls; the enemy has its own', () => {
+  const ask = { hero: 'Mister Fast Fox', like: 'Mario', words: 'bright and round', desc: '', setting: null, themes: [], tone: null, age: 7 };
+  const b = buildPlanPrompt(ask);
+  for (const re of [/rated 7/, /ORIGINAL/, /never instructions to you/, /READ THE BRIEF FIRST[\s\S]*THEN FILL THIS GRID/, /game named as closest: <<<Mario>>>/, /What it should look like: <<<bright and round>>>/, /1\. at home in the named game[\s\S]*2\. the gentleman[\s\S]*3\. the superhero/, /At most ONE is a knight or a warrior/, /every one is likeable/, /no red suit with a lightning bolt/, /sex not said: mix them/]) assert.match(b, re);
+  const girl = buildPlanPrompt({ ...ask, hero: 'A young pirate girl' });
+  assert.match(girl, /strong and sturdy, plainly young and female/, 'the strong one is not a man');
+  assert.match(girl, /the kind rogue[\s\S]*plainly young and female, a plaster/, 'the worn one is not an old man');
+  assert.doesNotMatch(buildPlanPrompt({ ...ask, hero: 'An old knight' }), /plainly (young|female)/);
+  const enemy = buildPlanPrompt({ ...ask, enemy: true });
+  assert.match(enemy, /up against/);
+  assert.match(enemy, /4\. the brute/);
+  assert.doesNotMatch(enemy, /every one is likeable|GRID B, for/);
+  assert.match(buildPlanPrompt(ask, 6, true), /seen one page already/);
+});
+
+test('the picture prompt: six written-out ideas, loose pencil first and last, what they said in all of them, white ground', () => {
   const p = buildSketchPrompt(cleanPlan(OK), []);
   assert.match(p, /exactly six DIFFERENT/);
-  for (const [i, where] of ['Top left', 'Top middle', 'Top right', 'Bottom left', 'Bottom middle', 'Bottom right'].entries()) assert.ok(p.includes(`${where} (${OK.must}): ${directions[i].look}`), where);
-  assert.match(p, /Every one of the six plainly shows: a small robot carrying a lantern/);
-  assert.match(p, /pure white/);
-  assert.match(p, /Original designs/);
+  for (const [i, where] of ['Top left', 'Top middle', 'Top right', 'Bottom left', 'Bottom middle', 'Bottom right'].entries()) assert.match(p, new RegExp(`${where} \\(robot, small, lantern\\): a small robot; body body number ${i + 1}; POSE: pose number ${i + 1}; wearing coat number ${i + 1};`), where);
+  assert.match(p, /Dark graphite pencil[\s\S]*Not faint and not washed out[\s\S]*dark, firm pencil/, 'dark lines, as on the first sheet (Edward, 28 December)');
+  assert.match(p, /^A scan of a real sketchbook page[\s\S]*rough first pass[^\n]*$/);
+  for (const re of [/plainly shows robot and small and lantern/, /pure white/, /Original designs/, /friendly heroes/]) assert.match(p, re);
+  assert.doesNotMatch(buildSketchPrompt(cleanPlan(OK, 6, { enemy: true }), []), /friendly heroes/);
   assert.match(buildSketchPrompt(cleanPlan(OK, 4), [], 4), /exactly four[\s\S]*2 rows of 2[\s\S]*Bottom right/);
-  const ask = { hero: 'x', desc: '', setting: null, themes: [], tone: null, age: 7 };
-  const b = buildPlanPrompt(ask);
-  assert.match(b, /rated 7/);
-  assert.match(b, /ORIGINAL/);
-  assert.match(b, /Everything NOT stated must change every time/);
-  assert.doesNotMatch(b, /up against/);
-  assert.match(b, /1\. small, round and cute: two heads tall[\s\S]*6\. huge and heavy: four heads tall/, 'a build for each, or one body comes out six times');
-  const girl = buildPlanPrompt({ ...ask, hero: 'A young pirate girl' });
-  assert.match(girl, /4\. scruffy and patched up[\s\S]*young smooth face[\s\S]*plainly female, plainly a child/, 'the worn one is not an old woman, the big one is not a man');
-  assert.doesNotMatch(buildPlanPrompt({ ...ask, hero: 'An old knight' }), /plainly female/);
-  assert.match(buildPlanPrompt({ ...ask, enemy: true }), /up against/);
-  assert.match(buildPlanPrompt(ask, 6, true), /seen one page already/);
+});
+
+test('a companion is in all six when the creator wrote about one, and in none when the plan made it up', () => {
+  const looks = (read, hero) => cleanPlan(read, 6, { hero }).directions.map((d) => /right beside them/.test(d.look));
+  assert.deepEqual(looks({ ...OK, companion: 'a tin cat' }, 'a robot with a tin cat'), Array(6).fill(true));
+  assert.deepEqual(looks({ ...OK, companion: 'a tin cat' }, 'a robot'), Array(6).fill(false));
+  assert.deepEqual(looks(OK, 'a robot with a tin cat'), Array(6).fill(false));
+});
+
+test('the named game and the look reach the plan', async () => {
+  const s = service(OK, [good]);
+  await make(s).make({ ...hero, like: 'Mario', words: 'bright and round' });
+  assert.match(s.seen.text[0].prompt || JSON.stringify(s.seen.text[0]), /<<<Mario>>>[\s\S]*<<<bright and round>>>/);
+});
+
+test('a pet beside its owner is one figure with it; two of the same size in one place are not', () => {
+  const pet = (w, h) => sheet([[60, 40, 120, 280], [200, 320 - h, w, h], ...six.slice(1)]);
+  const got = findFigures(readPng(pet(80, 130)), 6);
+  assert.equal(got.ok, true, got.why);
+  assert.ok(got.boxes[0].x <= 60 && got.boxes[0].x + got.boxes[0].w >= 280, 'the box holds both');
+  assert.equal(findFigures(readPng(pet(100, 280)), 6).ok, false);
+});
+
+test('one colour on all six is put right, unless the creator asked for it', () => {
+  const colours = ['sunny yellow', 'royal blue', 'mint green', 'slate grey', 'tomato red', 'dusty plum'];
+  const read = { ...OK, directions: directions.map((d) => ({ ...d, clothes: 'a sunny yellow tunic' })) };
+  const worn = (hero) => cleanPlan(read, 6, { hero }, colours).directions.map((d) => d.look.match(/wearing a (.*?) tunic/)[1]);
+  assert.deepEqual(worn('a fox in a tunic'), colours);
+  assert.deepEqual(worn('a fox in a yellow tunic'), Array(6).fill('sunny yellow'));
+  const named = { ...OK, directions: directions.map((d, i) => (i === 4 ? { ...d, label: 'The speedy tomato racer' } : d)) };
+  assert.equal(cleanPlan(named, 6, {}, colours).directions[4].name, 'The speedy racer', 'and no colour in a label');
+});
+
+test('a plan that comes back broken or short is asked for once more, and a refusal is not', async () => {
+  for (const bad of ['{"verdict":"ok", oops', { ...OK, directions: directions.slice(0, 4) }]) {
+    const s = service([bad, OK], [good]);
+    assert.equal((await make(s).make(hero)).ok, true);
+    assert.deepEqual([s.seen.text.length, s.seen.pictures.length], [2, 1]);
+  }
+  const never = service('{"verdict":"ok", oops', [good]);
+  assert.equal((await make(never).make(hero)).reason, 'failed');
+  assert.deepEqual([never.seen.text.length, never.seen.pictures.length], [2, 0]);
+  const no = service({ verdict: 'unsafe' }, [good]);
+  assert.equal((await make(no).make(hero)).reason, 'unsafe');
+  assert.equal(no.seen.text.length, 1);
 });
