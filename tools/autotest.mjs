@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Browser, playGame } from './autotest-bot.mjs';
-import { callGenMedia, parseJsonReply } from '../server/genmedia.mjs';
+import { READ_MODEL, callGenMedia, parseJsonReply } from '../server/genmedia.mjs';
 import { publishRuns } from '../server/test-runs.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,16 +23,14 @@ export const RUNS_DIR = path.join(root, '.local', 'test-runs');
 export const JUDGE_MODEL = process.env.AUTOTEST_JUDGE_MODEL || 'claude-opus-4-8';
 export const MAX_CALLS = Number(process.env.AUTOTEST_MAX_CALLS || 200);
 /** Assumed price in dollars per million tokens (in, out). GenMedia does not report a price per call, so the cost shown is an estimate. */
-export const PRICES = { 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], 'claude-haiku-4-5': [1, 5], default: [3, 15] };
+export const PRICES = { 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], 'claude-haiku-4-5': [1, 5], [READ_MODEL]: [0.25, 1.5], default: [3, 15] };
 const price = (m) => PRICES[m] || PRICES.default;
 /** Rough tokens per call (in, out): the match call, the look call, the judge call. */
-/* facts: the second call for a named game the first reading answered thinly (server/describe-answers.mjs); counted for every game. */
-/* world: where it is set, what it is about and how it looks (server/describe-world.mjs, 2026-12-21). */
-const TOKENS = { match: [3800, 700], facts: [3600, 900], front: [2500, 450], look: [6000, 1200], world: [4200, 150], judge: [4500, 900] };
+/* match and world: the two readings (server/describe-answers.mjs, server/world-read.mjs), always by the reading model visitors get. */
+const TOKENS = { match: [13000, 1100], world: [9400, 350], front: [2500, 450], look: [6000, 1200], judge: [4500, 900] };
 export function estimateCost(model, judgeModel, games, judged = true) {
-  const [mi, mo] = price(model);
-  const [ji, jo] = price(judgeModel);
-  const per = ((TOKENS.match[0] + TOKENS.facts[0] + TOKENS.front[0] + TOKENS.look[0] + TOKENS.world[0]) * mi) / 1e6 + ((TOKENS.match[1] + TOKENS.facts[1] + TOKENS.front[1] + TOKENS.look[1] + TOKENS.world[1]) * mo) / 1e6 + (judged ? (TOKENS.judge[0] * ji) / 1e6 + (TOKENS.judge[1] * jo) / 1e6 : 0);
+  const call = (name, m) => { const [i, o] = price(m); return (TOKENS[name][0] * i + TOKENS[name][1] * o) / 1e6; };
+  const per = call('match', READ_MODEL) + call('world', READ_MODEL) + call('front', model) + call('look', model) + (judged ? call('judge', judgeModel) : 0);
   return Math.round(per * games * 100) / 100;
 }
 
@@ -42,7 +40,7 @@ const arg = (name) => {
 };
 
 function startServer(port, model) {
-  const env = { ...process.env, PORT: String(port), SITE_PIN: 'off', FORGE_AI_MODEL: model, FORGE_AI_CHAT_MODEL: model };
+  const env = { ...process.env, PORT: String(port), SITE_PIN: 'off', FORGE_AI_MODEL: model, FORGE_AI_CHAT_MODEL: model, FORGE_AI_READ_MODEL: process.env.FORGE_AI_READ_MODEL || READ_MODEL };
   delete env.FORGE_AI_PROVIDER;
   delete env.OPENROUTER_API_KEY;
   delete env.CLAUDE_PROJECT_DIR;

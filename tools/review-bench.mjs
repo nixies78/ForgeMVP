@@ -3,7 +3,7 @@
  * big load of games to see how accurately it can nail it ... some kind of reporting on this").
  *
  * For each game it types the creator's words, makes the same AI calls the "Describe your game" page makes (server/describe-answers.mjs
- * and server/describe-world.mjs), works out the same answers the page does (route/v2-route.js, route/review.js), counts the questions
+ * alone since 2026-12-28: the world has its own bench, tools/world-bench.mjs), works out the same answers the page does (route/v2-route.js, route/review.js), counts the questions
  * still asked, and scores every answer against the game's answer key: the kind of game, how many play, every pre-answered question, where it is set,
  * what it is about and how it looks. No browser and no walk-through, so it is cheap. The Fortnite setup has no key and is not scored.
  *
@@ -24,7 +24,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDescribeAnswers, loadQuestions } from '../server/describe-answers.mjs';
-import { createDescribeWorld, loadWorldLists } from '../server/describe-world.mjs';
 import { OPENROUTER_MODEL, READ_MODEL } from '../server/genmedia.mjs';
 import { publishRuns } from '../server/test-runs.mjs';
 import * as V from '../public/js/route/v2-route.js';
@@ -40,7 +39,7 @@ export const DEFAULT_MODEL = READ_MODEL;
 /** Dollars per million tokens (in, out): an estimate; GenMedia does not report a price per call. OpenRouter reports its own cost. */
 export const PRICES = { 'gemini-3.1-flash-lite': [0.25, 1.5], 'gemini-2.5-flash-lite': [0.1, 0.4], 'gemini-2.5-flash': [0.3, 2.5], 'claude-haiku-4-5': [1, 5], 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-8': [5, 25], deepseek: [0.3, 1.2], default: [3, 15] };
 /** Rough tokens a game (in, out): the one reading, and the world. */
-const TOKENS = { answers: [13000, 1100], world: [5100, 250] };
+const TOKENS = { answers: [13000, 1100], world: [0, 0] };
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -215,7 +214,7 @@ async function main() {
   const arch = { qdata: loadQuestions(), core: readJson('public/data/architecture/core.json'), sheets: readJson('public/data/architecture/question-answers.json') };
   const lib = { worldLists: readJson('public/data/library/world-lists.json'), looks: readJson('public/data/library/looks.json') };
   const answer = createDescribeAnswers({ env });
-  const world = set === 'kinds629' ? null : createDescribeWorld({ env, lists: loadWorldLists() });
+  const world = null;
   const runId = `bench-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
   const file = path.join(RUNS_DIR, `${runId}.json`);
   const run = { id: runId, kind: 'review-bench', status: 'running', startedAt: new Date().toISOString(), set, model: model === 'deepseek' ? `deepseek (${env.FORGE_AI_OPENROUTER_MODEL || OPENROUTER_MODEL})` : model, provider: model === 'deepseek' ? 'openrouter' : 'genmedia', source: 'local', gameCount: games.length, estimatedCostUsd: est, costNote: 'Estimate from assumed token counts and prices.', games: [] };

@@ -19,7 +19,7 @@ export const genmediaBase = (env = process.env) => String((env && env.GENMEDIA_B
 /** Fast and cheap: the business case and the chat turns. */
 export const FAST_MODEL = 'gemini-2.5-flash-lite';
 /**
- * Reading a description (describe-answers.mjs, describe-world.mjs): as quick as FAST_MODEL and right more often. For 100 well-known games
+ * Reading a description (describe-answers.mjs, world-read.mjs): as quick as FAST_MODEL and right more often. For 100 well-known games
  * (2026-12-27) it answered 78% as their keys do, where FAST_MODEL answered about 71%.
  */
 export const READ_MODEL = 'gemini-3.1-flash-lite';

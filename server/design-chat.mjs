@@ -191,6 +191,8 @@ function publicRecord(record) {
   for (const key of ['gameTypeKey', 'brandKey', 'setting', 'tone', 'answers', 'players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'experienceLevel', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'ageBand', 'scare', 'violence', 'flashing', 'progress', 'desc', 'name']) out[key] = record[key] ?? null;
   /* The guide's first box: how it plays, never where it is set or how it looks. */
   if (record.playsLike) out.playsLikeForHowItPlaysOnly = record.playsLike;
+  if (record.worldText) out.worldInTheirWords = record.worldText;
+  if (record.castText) out.otherCharacters = record.castText;
   if (record.business) out.business = Object.fromEntries(['audience', 'usp', 'description', 'pitch', 'similar', 'money', 'risks', 'names'].filter((k) => record.business[k] && record.business[k].length).map((k) => [k, record.business[k]]));
   return out;
 }

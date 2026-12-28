@@ -31,6 +31,7 @@ export function buildFrontPrompt(facts, { desc = '', playsLike = '', namedGame =
     line('How it is won (the creator\'s pick)', facts.win),
     line('Tone', facts.tone),
     line('Set in', facts.brand ? `the world of ${facts.brand}` : facts.setting),
+    line('The world, in the creator\'s words', facts.world), line('The player\'s character', facts.hero), line('Others in it', facts.cast),
     answersText ? `\nTHE CREATOR'S ANSWERS\n${answersText}` : '',
     '',
     'Reply with ONE JSON object only, no markdown, with exactly these keys:',

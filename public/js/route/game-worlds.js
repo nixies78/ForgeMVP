@@ -71,7 +71,7 @@ const LINES = {
 /** Words that put the game somewhere else, or make it about something else: then the real game's setting is only a guess. */
 const ELSEWHERE = /\b(in|on|under|inside|set|at|with|about|instead)\b/i;
 
-/** The world of a game laid out by hand, in the shape the AI's reading has (server/describe-world.mjs), or null. */
+/** The world of a game laid out by hand, in the shape applyWorldReview takes (world-lists.js), or null. */
 export function gameWorld(id, text = '') {
   const line = LINES[id];
   if (!line) return null;

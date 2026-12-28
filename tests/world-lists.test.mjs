@@ -21,7 +21,6 @@ import {
   MAX_SWAPS, worldOf, settingOfPlace, placeForSetting, worldSettingOf, suggestedThemes, themeSuits, themeGroupsFor, styleBaseOf, kitOf,
   starterPack, nextSwap, addSwap, swapList, setWorldSetting, worldTiles, applyWorldReview, worldDocLines
 } from '../public/js/world-lists.js';
-import { acceptWorld, buildWorldPrompt } from '../server/describe-world.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
@@ -199,20 +198,8 @@ test('the review screen: the AI\'s sure guesses are tiles; ticked ones are the c
   assert.ok(!order.includes('setting') && !order.includes('lookpick') && order.includes('theme'), order.join(' '));
 });
 
-test('the server\'s world guess keeps only real ids, and is sure of a style only from a named game', () => {
-  const lists = { world: readJson('public/data/library/world-lists.json'), styles: lib.looks.styles };
-  const prompt = buildWorldPrompt('a Doom clone', lists);
-  assert.match(prompt, /hellscape = Hellscape/);
-  assert.match(prompt, /demons-and-occult = /);
-  assert.match(prompt, /nineties-3d = /);
-  const ok = acceptWorld({ setting: ['hellscape', 'atlantis', 'spaceship-and-station'], themes: ['demons-and-occult', 'nope'], styles: ['nineties-3d', 'x'], game: 'Doom', conf: { setting: 'sure', themes: 'likely', style: 'sure' } }, lists, 'I want to make a Doom clone');
-  assert.deepEqual(ok.settings, ['hellscape', 'spaceship-and-station']);
-  assert.deepEqual(ok.themes, ['demons-and-occult']);
-  assert.deepEqual(ok.styles, ['nineties-3d']);
-  assert.equal(ok.game, 'Doom');
-  assert.deepEqual(ok.sure, { setting: true, themes: false, style: true });
-  const noGame = acceptWorld({ setting: 'hellscape', styles: ['nineties-3d'], game: 'Doom', conf: { style: 'sure' } }, lists, 'a shooter in hell');
-  assert.equal(noGame.game, null, 'a game the words do not name does not count');
-  assert.equal(noGame.sure.style, false);
-  assert.deepEqual(acceptWorld('nonsense', lists).settings, []);
+test('a place shows a picture of itself', () => {
+  const s = readJson('public/data/library/world-lists.json').settings;
+  assert.equal(s['micro-animal-kingdom'].icon, 'choice-icons/settings/bug-size-garden');
+  for (const [id, wrong] of [['micro-animal-kingdom', /kitchen/], ['home-and-interiors', /mall/], ['racetrack-and-road', /scrapyard/], ['modern-city', /suburbs/], ['post-apocalypse', /zombies/]]) assert.doesNotMatch(s[id].icon, wrong, id);
 });

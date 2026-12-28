@@ -78,7 +78,7 @@ export function normaliseRecord(raw) {
     const value = raw[key];
     if (value === undefined) continue;
     if (key === 'brandRulesAccepted') record[key] = value === true;
-    else if (['name', 'settingText', 'themes', 'starterSwaps', 'desc', 'playsLike', 'feelText', 'signature', 'lookText', 'keep', 'never'].includes(key)) record[key] = typeof value === 'string' ? value : '';
+    else if (['name', 'settingText', 'themes', 'starterSwaps', 'desc', 'playsLike', 'worldText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never'].includes(key)) record[key] = typeof value === 'string' ? value : '';
     else if (key === 'refs') record[key] = tidyRefs(value);
     else if (key === 'fromDesc' || key === 'lookHints') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'string')) : {};
     else if (key === 'sure') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => v === true)) : {};

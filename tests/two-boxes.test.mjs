@@ -22,7 +22,6 @@ const W = await import('../public/js/guide/walk.js');
 const { applyWorldReview } = await import('../public/js/world-lists.js');
 const { buildReadPrompt, acceptRead } = await import('../server/describe-read.mjs');
 const { createDescribeAnswers, loadQuestions } = await import('../server/describe-answers.mjs');
-const { acceptWorld, buildWorldPrompt, createDescribeWorld, loadWorldLists } = await import('../server/describe-world.mjs');
 const { buildFrontPrompt } = await import('../server/gdd-front.mjs');
 
 const arch = { qdata: await readJson('public/data/architecture/questions.json'), core: await readJson('public/data/architecture/core.json'), sheets: await readJson('public/data/architecture/question-answers.json') };
@@ -30,7 +29,6 @@ const dataset = parseData(await readJson('public/data/uefn_device_logic.json'));
 dataset.arch = arch;
 connectRoute(dataset);
 const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
-const lists = loadWorldLists();
 
 function settled(like, desc = '', read = null) {
   const a = RouteEngine.newState();
@@ -93,16 +91,6 @@ test('a list of changes as long as the form is not a list of changes: the named 
   assert.equal([].concat(V.v2Resolve(arch, a).effective.view)[0], 'first-person');
 });
 
-test('where it is set counts as theirs only when their own box says so', () => {
-  const reply = { setting: 'hellscape', themes: ['demons-and-occult'], styles: [], game: 'Doom', conf: { setting: 'sure', themes: 'sure' }, said: { setting: 'Doom', themes: 'Doom' } };
-  assert.equal(acceptWorld(reply, lists, { like: 'Doom', text: 'Clear each room' }).said.setting, false);
-  assert.equal(acceptWorld(reply, lists, { like: '', text: 'Doom but faster' }).said.setting, false, 'the name of a game is not a place');
-  const own = acceptWorld({ ...reply, setting: 'spaceship-and-station', said: { setting: 'on a space station' } }, lists, { like: 'Doom', text: 'You clear rooms on a space station' });
-  assert.equal(own.said.setting, true);
-  assert.equal(acceptWorld({ ...reply, setting: 'spaceship-and-station', said: { setting: 'on a space station' } }, lists, { like: 'Doom on a space station', text: 'You clear rooms' }).said.setting, false, 'the first box is for how it plays');
-  assert.match(buildWorldPrompt({ like: 'Doom', text: 'x' }, lists), /BOX 1/);
-});
-
 test('the setting and subject reach the design only when they said them or picked them; otherwise they are suggestions', () => {
   const world = { setting: 'spaceship-and-station', settings: ['spaceship-and-station'], themes: ['demons-and-occult'], styles: [], sure: { setting: true, themes: true, style: true } };
   for (const [said, want] of [[{ setting: false, themes: false }, null], [{ setting: true, themes: false }, 'spaceship-and-station']]) {
@@ -111,31 +99,6 @@ test('the setting and subject reach the design only when they said them or picke
     assert.equal(design.worldSetting || null, want);
     assert.deepEqual(design.worldGuess.settings, ['spaceship-and-station'], 'kept as a suggestion');
   }
-});
-
-test('the design walk asks the place after the feeling and before the look, and marks what is only a suggestion', () => {
-  const state = createState(dataset);
-  const { a } = settled('Doom', '');
-  a.v2.world = { setting: 'hellscape', settings: ['hellscape'], themes: ['demons-and-occult'], styles: [], said: { setting: false, themes: false } };
-  state.design.route = a;
-  state.screen = 'design';
-  const steps = W.walkSteps(dataset, state);
-  assert.deepEqual(steps.slice(0, 4), ['age', 'feel', 'place', 'look']);
-  assert.equal(W.walkReady(state, 'place'), false);
-  const shown = W.placeChoices(lib, state, {});
-  assert.equal(shown.places[0], 'hellscape');
-  assert.ok(shown.hinted.has('hellscape') && !shown.said.has('hellscape'));
-  const on = { navigate() {}, render() {}, save() {}, touched() {}, finish() {}, record: () => ({}) };
-  const actions = W.walkActions({ state, data: dataset, lib }, on);
-  actions.walkPlace('spaceship-and-station');
-  assert.equal(state.design.worldSetting, 'spaceship-and-station');
-  assert.equal(W.walkReady(state, 'place'), true);
-  actions.walkPlaceOwn('inside a giant clock');
-  assert.deepEqual([state.design.setting, state.design.settingText, state.design.worldSetting], ['your-own', 'inside a giant clock', null]);
-  actions.walkPlaceOwn('');
-  assert.equal(W.walkReady(state, 'place'), false, 'an empty place of their own is no answer');
-  actions.walkPlaceOpen();
-  assert.equal(W.walkReady(state, 'place'), true, '"Not sure yet" is an answer');
 });
 
 test('the review has the gameplay tiles, none that says "No", and nothing about the setting, the subject or the money it makes', () => {
@@ -217,8 +180,7 @@ test('both routes, GenMedia and the hosted one, are sent the same two boxes', as
     const ask = { like: 'Doom', text: 'Clear each room' };
     const got = await createDescribeAnswers({ env, fetchImpl, pollMs: 1 })(ask);
     assert.equal(got.kind, 'solo-shooter', JSON.stringify(got).slice(0, 200));
-    await createDescribeWorld({ env, fetchImpl, pollMs: 1 })(ask);
     const asked = sent.filter((x) => /BOX 1/.test(x) && /BOX 2/.test(x));
-    assert.ok(asked.length >= 2, `${env.FORGE_AI_PROVIDER || 'genmedia'}: ${sent.length} sent`);
+    assert.ok(asked.length === 1, `${env.FORGE_AI_PROVIDER || 'genmedia'}: ${sent.length} sent`);
   }
 });

@@ -328,7 +328,9 @@ export function markTheirs(design, field) {
  * own look text, then references, then the description. Used by lookGuess before its own defaults.
  */
 export function lookHints(record) {
-  const out = { ...(record.lookHints || {}) };
+  const { by, ...out } = record.lookHints || {};
+  /* The two boxes were read as a whole (world-words.js): that reading is better than single words. */
+  if (by === 'reading') return out;
   const refText = tidyRefs(record.refs).map((r) => `${r.name} ${r.keepTraits.join(' ')}`).join(' . ');
   for (const text of [refText, record.lookText]) {
     if (!text) continue;
@@ -363,7 +365,7 @@ export function threeLooks(lib, record, { guess = {}, allowed = [] } = {}) {
     picks.push({ id, why });
   };
   if (hints.artStyle) add(hints.artStyle, record.lookText ? 'From your own words' : tidyRefs(record.refs).length ? 'From your references' : 'From your description');
-  /* The AI's style guesses from the description (2026-12-21, server/describe-world.mjs): after the creator's own words. */
+  /* The AI's style guesses from the description (2026-12-21, from the world of a game Forge knows): after the creator's own words. */
   for (const id of guess.aiStyles || []) add(id, guess.aiGame ? `Like ${guess.aiGame}` : 'Our best guess');
   if (nudge.style) add(nudge.style, toneLabel ? `Suits “${toneLabel}”` : 'Suits the feeling');
   if (guess.artStyle) add(guess.artStyle, 'Usual for this kind of game');

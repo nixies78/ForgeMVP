@@ -40,7 +40,7 @@ export const lookPicks = (lib, text) => String(text || '').split(',').map((id) =
 export function lookContext(record) {
   const r = record || {};
   const age = ratingOf((r.route && r.route.age) || r.ageBand);
-  return { words: String(r.lookText || ''), desc: String(r.desc || ''), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
+  return { words: String(r.lookText || ''), desc: [r.desc, r.worldText].map((x) => String(x || '').trim()).filter(Boolean).join('. '), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
 }
 
 /** How dark or bright the world itself is: the place and the subjects together, or null when neither says. */
@@ -100,6 +100,9 @@ export const lookWords = (words) => plain(words).replace(TOY_OF, '$1');
  */
 export function wordsMood(words) {
   const text = lookWords(words);
+  /* "Toy Story, but darker": the change they ask for is what they want, whatever it starts from. */
+  const turn = [...text.matchAll(/\b(?:(darker|grimmer|creepier|scarier|bleaker|grittier|bloodier|spookier)|brighter|cuter|happier|friendlier|softer|cosier|cozier)\b/g)].filter((m) => !NOT.test(text.slice(Math.max(0, m.index - 40), m.index)));
+  if (turn.length && turn.every((m) => Boolean(m[1]) === Boolean(turn[0][1]))) return turn[0][1] ? -1 : 1;
   let up = 0;
   let down = 0;
   for (const w of CHEERFUL) if (mentions(text, w) > 0) up += 1;
@@ -243,6 +246,9 @@ export function agreeLook(design, gameTypeKey, lib) {
   design.worldStyle = null;
   if (!gameTypeKey || !picturesOf(lib).length || c.artStyle || c.lookPick) return before !== null;
   const ctx = lookContext(design);
+  /* The two boxes of the design walk were read together: the look they gave stands (world-words.js). */
+  const read = design.lookHints || {};
+  if (read.by === 'reading' && read.artStyle) { design.worldStyle = read.artStyle; return design.worldStyle !== before; }
   const world = ((design.route || {}).v2 || {}).world || {};
   const said = ctx.words ? matchLooks(lib, ctx, { limit: 1 })[0] : null;
   if (said && said.own >= 4) design.worldStyle = said.look.style;

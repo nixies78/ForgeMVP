@@ -33,6 +33,7 @@ export function buildPrompt(facts, biz, devices, lib) {
     line('Camera and controls', [facts.camera, facts.controls].filter(Boolean).join(', ')),
     line('How it is won', facts.win), line('Core loop', facts.loop), line('Choices on the game type', facts.answers.join(' | ')),
     line('Set in', facts.brand ? `the world of ${facts.brand}` : facts.setting), line('Tone', facts.tone), line('Art style', facts.art),
+    line('The world, in the creator\'s words', facts.world), line('The player\'s character', facts.hero), line('Others in it', facts.cast), line('How it should look, in the creator\'s words (a game or film named is for its style only)', facts.lookWords),
     line('Age range', facts.ageLabel), line('Scare level', facts.scare), line('Violence', facts.violence),
     line('Creator', [facts.experience, facts.team, facts.logicBy && `logic: ${facts.logicBy}`, facts.assetsBy && `assets: ${facts.assetsBy}`].filter(Boolean).join(', ')),
     biz ? ['', 'BUSINESS CASE (rough)',

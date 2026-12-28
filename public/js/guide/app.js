@@ -53,6 +53,7 @@ import { renderTheme } from './screens/theme.js';
 import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { agreeLook } from '../look-match.js';
+import { carryWorld, worldPartOf } from '../world-words.js';
 import { heroPicOf, walkActions, walkStepOf } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
 import { renderTone } from './screens/tone.js';
@@ -835,29 +836,13 @@ function createActions(ctx) {
           const answered = late(postJson('/api/describe-answers', { like, text }), 30000).then((fromAi) => {
             heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
+            /* What they said about the world already waits in its own box, in their words, so nobody types it twice. */
+            if (current()) carryWorld(state.design, (fromAi && !fromAi.reason && fromAi.world) || (fromAi && fromAi.ok && !fromAi.reason ? '' : worldPartOf(text)));
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
             return true;
           });
           waits.push(answered);
-          /* Where it is set, what it is about and how it looks (server/describe-world.mjs). */
-          ctx.busy = (ctx.busy || 0) + 1;
-          const world = late(postJson('/api/describe-world', { like, text }), 30000).then((got) => {
-            heard('world', got);
-            if (current() && got && got.ok && !got.reason) {
-              const live = routeAnswers(data, state) || a;
-              /* A setting the creator already picked stays. */
-              const mine = (state.design.confirmed || {}).setting ? { setting: state.design.worldSetting || null, picked: true } : {};
-              live.v2.world = null;
-              if (live.v2) live.v2.world = { setting: got.setting || null, settings: got.settings || [], themes: got.themes || [], styles: got.styles || [], game: got.game || null, said: got.said || {}, sure: got.sure || {}, conf: got.conf || {}, ...mine };
-              state.design.worldGuess = { settings: got.settings || [], themes: got.themes || [], artStyles: got.styles || [], game: got.game || null };
-            }
-          }).catch(() => {}).then(() => {
-            ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
-            return true;
-          });
-          waits.push(world);
-          world.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
           /* Past the wait the page moves on; the answers still land when they come (the review screen redraws). */
           answered.then(() => { if (current() && state.screen === 'route' && waited.done) refresh(); });
         }
@@ -2135,6 +2120,7 @@ function createActions(ctx) {
     touched: () => invalidateSignoff(ctx),
     save: () => saveSession(sessionStore(), state),
     finish: () => actions.routeFinish(),
+    settle: () => { if (!state.gameTypeKey) return; agreeLook(state.design, state.gameTypeKey, ctx.lib); fillDefaults(ctx); },
     answerAge: (id) => actions.routeAnswer('age', (a) => { a.age = id; }, { draw: false }),
     postJson,
     getJson: async (url) => (await fetch(url)).json(),
@@ -2489,7 +2475,7 @@ let drawnAt = null;
 function frontStamp(state, data) {
   const r = recordFromState(state);
   const v2 = r.route && r.route.v2 ? { a: r.route.v2.answers, p: r.route.v2.pack } : null;
-  return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
+  return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), ...(r.worldText ? { world: r.worldText } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
 }
 
 function ensureFront(ctx) {

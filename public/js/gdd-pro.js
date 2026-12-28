@@ -148,6 +148,8 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   section('art', 'Art style and design', 'The look, the colours and the type: one coherent picture of the game.', [
     artLead ? (aiOn('artDirection') ? para('pro_art_ai', 'Art direction (AI draft)', clip(ai.artDirection, 700), { ai: true }) : artLead) : null,
     looks.length ? { type: 'pictures', title: 'The look the creator picked', items: looks.map((x) => ({ key: `Look${x.id}`, src: lookPicSrc(x.id), label: x.label, line: x.traits })), note: 'It is the style that counts, not the place in the picture.' } : null,
+    record.worldText && !isRealBrand(record.brandKey) ? para('pro_art_world', 'The world, in the creator\'s words', clip(record.worldText, 600)) : null,
+    record.castText && !isRealBrand(record.brandKey) ? para('pro_art_cast', 'Who else is in it', clip(record.castText, 300)) : null,
     record.heroText && record.camera !== 'first-person' ? para('pro_art_hero', 'The main character', clip(record.heroText, 400)) : null,
     record.heroText && heroPic && record.camera !== 'first-person' ? { type: 'pictures', title: 'A sketch of the character', plain: true, items: [{ key: 'Hero', src: heroPic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,
     ...artBlocks.filter((b) => b !== artLead),

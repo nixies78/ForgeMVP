@@ -18,7 +18,7 @@
 import crypto from 'node:crypto';
 import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaBase, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { bucketStore } from './feedback.mjs';
-import { cleanAsk, loadLookLists } from './look-match.mjs';
+import { cleanAsk, loadWorldLists } from './world-read.mjs';
 import { findFigures, gridFor, readPng } from './sketch-grid.mjs';
 
 export const CHARACTER_SKETCH_PATH = '/api/character-sketch';
@@ -157,11 +157,11 @@ export function createCharacterSketch({ env = process.env, local = false, fetchI
     status: () => ({ on: on(), count }),
     async make(body, who = 'unknown') {
       if (!on()) return { ok: false, reason: 'off' };
-      const l = lists || loadLookLists();
+      const l = lists || loadWorldLists();
       const ask = { ...cleanAsk(body, l), hero: cleanStr(body && body.hero, 400).replace(/[<>]/g, ' ') };
       ask.desc = ask.desc.slice(0, 600).replace(/[<>]/g, ' ');
       if (ask.hero.length < 3) return { ok: false, reason: 'empty' };
-      const looks = (Array.isArray(body.looks) ? body.looks : []).map((id) => l.looks.find((x) => x.id === id)).filter(Boolean).slice(0, 2);
+      const looks = (Array.isArray(body.looks) ? body.looks : []).map((id) => l.pictures.find((x) => x.id === id)).filter(Boolean).slice(0, 2);
       try {
         const cfg = genmediaConfig(env, 'read');
         const read = parseJsonReply(await callGenMedia({ model: cfg.model, prompt: buildBriefPrompt(ask, count, body.more === true), env, fetchImpl, pollMs: Math.min(pollMs, 500), maxTokens: 900, temperature: 0.5, timeoutMs: 20000, reasoning: 'off', application: 'ForgeMVP character check' }));

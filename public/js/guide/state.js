@@ -22,7 +22,7 @@ import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
-import { walkSteps, walkStepOf } from './walk.js';
+import { walkMain, walkSteps, walkStepOf } from './walk.js';
 import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
 export const SCREENS = [
@@ -216,6 +216,8 @@ export function createDesign() {
     desc: '',
     /** The games it plays most like, for how they play only (two-boxes.js). */
     playsLike: '',
+    worldText: '',
+    castText: '',
     ageBand: null,
     scare: null,
     violence: null,
@@ -311,6 +313,8 @@ export function recordFromState(state) {
     assetSources: d.assetSources || '',
     desc: d.desc || '',
     playsLike: d.playsLike || '',
+    worldText: isRealBrand(state.brandKey) ? '' : String(d.worldText || '').trim(),
+    castText: isRealBrand(state.brandKey) ? '' : String(d.castText || '').trim(),
     namedGame: d.namedGame || '',
     ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
@@ -348,7 +352,7 @@ export function applyRecordToState(state, record, dataset) {
   }
   const d = state.design || createDesign();
   if (looksLikeRoute(record.route)) d.route = record.route;
-  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
+  for (const field of ['players', 'playerCount', 'world', 'session', 'camera', 'controls', 'win', ...LOOK_FIELDS, 'paletteOwn', 'paletteMade', 'setting', 'settingText', 'worldSetting', 'themes', 'starterSwaps', 'tone', 'purpose', 'timeline', 'depth', 'team', 'timeAvailable', 'logicBy', 'assetsBy', 'assetBase', 'assetSources', 'desc', 'playsLike', 'worldText', 'castText', 'ageBand', 'scare', 'violence', 'flashing', 'progress']) {
     if (record[field]) d[field] = record[field];
   }
   if (record.business && typeof record.business === 'object') d.business = record.business;
@@ -498,7 +502,7 @@ export function progressFor(dataset, state, options = {}) {
     }
     case 'design': {
       const list = walkSteps(dataset, state);
-      return Math.round(PROGRESS.walkBase + (list.indexOf(walkStepOf(dataset, state)) / list.length) * PROGRESS.walkBand);
+      return Math.round(PROGRESS.walkBase + (list.indexOf(walkMain(walkStepOf(dataset, state))) / list.length) * PROGRESS.walkBand);
     }
     case 'category':
       return PROGRESS.category;
@@ -684,7 +688,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', place: 'Setting', look: 'Look', match: 'Pictures', hero: 'Character', sketch: 'Sketches' };
+const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', hero: 'Character', sketch: 'Sketches' };
 const LOOK_PAGE_LABELS = { light: 'Light', characters: 'Characters', buildworld: 'World', menus: 'UI style', minimap: 'Minimap', hud: 'HUD', hudcontents: 'HUD contents', finish: 'Finish' };
 
 export const PART_OF = {
@@ -735,7 +739,7 @@ function baseTrail(dataset, state) {
       return [home, backTo('Scope', '#/scope'), { label: routeStepTitle(dataset, state, step) }];
     }
     case 'design':
-      return [home, backTo('Your game', '#/route/review'), { label: WALK_TITLES[walkStepOf(dataset, state)] }];
+      return [home, backTo('Your game', '#/route/review'), { label: WALK_TITLES[walkMain(walkStepOf(dataset, state))] }];
     case 'category':
       return [home, { label: 'Category' }];
 
@@ -900,7 +904,10 @@ export function predecessor(dataset, state, lib = null) {
     }
     case 'design': {
       const list = walkSteps(dataset, state);
-      const at = list.indexOf(walkStepOf(dataset, state));
+      const step = walkStepOf(dataset, state);
+      /* One answer opened from "Here's your world": Back is that page. */
+      if (step !== walkMain(step)) return { screen: 'design', step: walkMain(step) };
+      const at = list.indexOf(step);
       return at > 0 ? { screen: 'design', step: list[at - 1] } : { screen: 'route', step: 'review' };
     }
     case 'category':

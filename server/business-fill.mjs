@@ -36,6 +36,7 @@ export function buildPrompt(facts, parts, lib) {
     line('Players', facts.playersPhrase), line('Session', facts.session), line('Mood', facts.tone), line('Art style', facts.art),
     line('Camera', facts.camera), line('How it is won', facts.win), line('Age range', facts.ageLabel),
     line('Set in', facts.brand ? `the world of ${facts.brand}` : facts.setting),
+    line('The world, in the creator\'s words', facts.world), line('The player\'s character', facts.hero), line('Others in it', facts.cast),
     line('Core loop', facts.loop),
     facts.name ? `Working name: ${facts.name}.` : 'No name yet.',
     facts.similar && facts.similar.length ? `Similar games the creator named: ${facts.similar.join(', ')}.` : '',

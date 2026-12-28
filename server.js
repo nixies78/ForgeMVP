@@ -29,9 +29,8 @@ import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
-import { LOOK_MATCH_PATH, createLookMatchHandler } from './server/look-match.mjs';
 import { CHARACTER_SKETCH_PATH, createCharacterSketchHandler } from './server/character-sketch.mjs';
-import { DESCRIBE_WORLD_PATH, createDescribeWorldHandler } from './server/describe-world.mjs';
+import { WORLD_READ_PATH, createWorldReadHandler } from './server/world-read.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
 import { createVersioner } from './server/versioning.mjs';
@@ -47,8 +46,7 @@ let gddWriteHandler = null;
 let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeAnswersHandler = null;
-let describeWorldHandler = null;
-let lookMatchHandler = null;
+let worldReadHandler = null;
 let characterSketchHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
@@ -373,16 +371,10 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
       describeAnswersHandler(req, res);
       return;
     }
-    /* Where it is set, what it is about and how it looks, guessed from the description (server/describe-world.mjs). */
-    if (pathname === DESCRIBE_WORLD_PATH) {
-      describeWorldHandler = describeWorldHandler || createDescribeWorldHandler();
-      describeWorldHandler(req, res);
-      return;
-    }
-    /* Which of Forge's own look pictures fit the creator's words (server/look-match.mjs). */
-    if (pathname === LOOK_MATCH_PATH) {
-      lookMatchHandler = lookMatchHandler || createLookMatchHandler();
-      lookMatchHandler(req, res);
+    /* The place, the people and the look, read from the two boxes of the design walk (server/world-read.mjs). */
+    if (pathname === WORLD_READ_PATH) {
+      worldReadHandler = worldReadHandler || createWorldReadHandler();
+      worldReadHandler(req, res);
       return;
     }
     /* Six quick sketches of the creator's character (server/character-sketch.mjs). It costs money: off unless FORGE_SKETCHES=on, or --live. */

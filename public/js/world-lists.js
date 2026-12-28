@@ -237,7 +237,7 @@ export function setWorldSetting(design, lib, id, { guess = false } = {}) {
 }
 
 /**
- * The world guesses from "Describe your game" (server/describe-world.mjs) as review tiles: [{ key, label, answer, icon }], only
+ * The world guesses from "Describe your game" (until 2026-12-28) as review tiles: [{ key, label, answer, icon }], only
  * the ones the AI was sure of. `got` is the server's reply.
  */
 export function worldTiles(lib, got) {
@@ -267,7 +267,7 @@ export function applyWorldReview(design, route, lib) {
   const skip = rv.done ? rv.skip || {} : {};
   const c = design.confirmed || {};
   /* Since 2026-12-28 the place and the subject are asked in the design walk, so only what the creator picked there, or their own words
-   * state (describe-world.mjs `said`), goes on the design. The rest waits in worldGuess as suggestions: a game they named is there for how
+   * state (`said`), goes on the design. The rest waits in worldGuess as suggestions: a game they named is there for how
    * it plays, never for its world or its look. */
   if (v.auto) {
     const said = got.said || {};

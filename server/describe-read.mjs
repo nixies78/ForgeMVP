@@ -20,6 +20,7 @@ import { PACK_SETUPS, setupOf } from '../public/js/route/v2-route.js';
 import { EXTRA_FACTS } from '../public/js/route/facts.js';
 import { saysPlayers } from '../public/js/route/decide.js';
 import { bothBoxes, boxesForAi, boxesOf } from '../public/js/two-boxes.js';
+import { carriedWords } from '../public/js/world-words.js';
 
 /** Questions a Fortnite island has no choice about. */
 export const SKIP = new Set(['platform', 'controls', 'orientation', 'playSpace']);
@@ -105,10 +106,11 @@ export function buildReadPrompt(input, qdata) {
     '',
     'Be honest about what you do not know. "unsure" may hold ONLY these: kind, players, sides, view, control, activity, time, worldShape, win, failure, session, and the first question of the kind\'s group; at most three, the most important first. List one only when the words and the games named truly leave two answers about as likely, with the other answer and a reason of at most 10 words. A well-known game with a small change leaves nothing unsure: send {}. A vague description ("a shooting game", "something with friends") leaves the kind and the players unsure.',
     'In "said", give the exact words (at most 8, copied from the description) for each question the description itself answers. The name of a game is not an answer to a question: leave those out.',
+    ...(text ? ['In "world", copy word for word from what the creator wrote about their own game every part that says WHERE it is set or WHO is in it, such as "a kids bedroom", "you are a bug" or "with your robot dog". Give [] when there is none: rooms, levels, enemies and what players do are not that, and neither is the name of a game.'] : []),
     'In "otherKinds", give three other kinds of game the creator could just as well mean, the likeliest first.',
     '',
     'Reply with one JSON object only, no prose, in this shape:',
-    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
+    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}${text ? '"world":["<their exact words>"],' : ''}"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
     '',
     boxesForAi(input),
     '',
@@ -186,9 +188,11 @@ export function acceptRead(reply, qdata, input = '') {
   const text = bothBoxes(input);
   const boxes = boxesOf(input);
   const both = Boolean(boxes.like && boxes.text);
-  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null };
+  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '' };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   const hay = plain(text);
+  /* Where it is and who is in it, when they said so already: the design walk starts its first box with it. */
+  out.world = carriedWords(reply.world, boxes.text);
   for (const g of (Array.isArray(reply.games) ? reply.games : []).slice(0, 3)) {
     const name = short(typeof g === 'string' ? g : g && g.name, 60);
     /* A title, not a description of one ("a shooting game"). */

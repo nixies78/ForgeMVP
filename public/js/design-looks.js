@@ -76,10 +76,14 @@ export function familiesFor(lib, camera = null) {
 
 export const familyOfStyle = (lib, styleId) => (lookEntry(lib, 'artStyle', styleId) || {}).family || null;
 
-/** Keep the style allowed by the camera: the value if it is, else the guess if it is, else the first style that is. */
+/** A flat style in a view that cannot show it: the closest one that can. */
+const NEAREST = { 'pixel-art': 'pixel-sprites-3d', 'hand-drawn': 'cel-shaded-toon', 'flat-shapes': 'clean-minimal', 'storybook-watercolour': 'hand-painted', 'pixel-sprites-3d': 'blocky-voxel' };
+
+/** Keep the style allowed by the camera: the value if it is, else its nearest, else the guess if it is, else the first style that is. */
 export function fitStyle(lib, style, guess, camera) {
   const allowed = familiesFor(lib, camera).flatMap((f) => stylesIn(lib, f, camera));
   if (allowed.includes(style)) return style;
+  if (allowed.includes(NEAREST[style])) return NEAREST[style];
   if (allowed.includes(guess)) return guess;
   return allowed[0] || style || null;
 }
@@ -109,12 +113,13 @@ export function lookGuess(lib, record) {
   g.style = fitStyle(lib, g.style, base.style, record.camera);
   const style = lookEntry(lib, 'artStyle', g.style) || {};
   g.light = (hints.light && looks.lights[hints.light] ? hints.light : null) || nudge.light || style.light || 'bright-midday';
-  g.fog = nudge.fog || style.fog || 'none';
-  g.finish = nudge.finish || style.finish || 'clean';
+  g.fog = (hints.fog && looks.fogs[hints.fog] ? hints.fog : null) || nudge.fog || style.fog || 'none';
+  g.finish = (hints.finish && looks.finishes[hints.finish] ? hints.finish : null) || nudge.finish || style.finish || 'clean';
+  if (hints.characters && looks.characters[hints.characters]) g.characters = hints.characters;
   /* A style that is the palette (black and white, neon) sets the finish and light itself. */
   if (style.palette) { g.finish = style.finish; g.light = style.light; }
   /* A space setting starts at night. */
-  if (/space|moon/.test(record.setting || '') && !style.palette) g.light = 'moonlit-night';
+  if (/space|moon/.test(record.setting || '') && !style.palette && !hints.light) g.light = 'moonlit-night';
   g.artFamily = style.family || null;
   g.artStyle = g.style;
   delete g.style;
@@ -183,8 +188,8 @@ export function applyLookDefaults(record, lib) {
   if (!brand && style.id) {
     const hint = lookHints(record);
     guessFor.light = (hint.light && looksOf(lib).lights[hint.light] ? hint.light : null) || (looksOf(lib).toneNudges[record.tone] || {}).light || style.light || g2.light;
-    guessFor.finish = (looksOf(lib).toneNudges[record.tone] || {}).finish || style.finish || g2.finish;
-    guessFor.fog = (looksOf(lib).toneNudges[record.tone] || {}).fog || style.fog || g2.fog;
+    guessFor.finish = (hint.finish && looksOf(lib).finishes[hint.finish] ? hint.finish : null) || (looksOf(lib).toneNudges[record.tone] || {}).finish || style.finish || g2.finish;
+    guessFor.fog = (hint.fog && looksOf(lib).fogs[hint.fog] ? hint.fog : null) || (looksOf(lib).toneNudges[record.tone] || {}).fog || style.fog || g2.fog;
     if (style.palette) { guessFor.light = style.light; guessFor.finish = style.finish; }
     guessFor.palette = !style.palette && hint.palette && looksOf(lib).palettes[hint.palette] && hint.palette !== 'own' ? hint.palette : paletteGuess(lib, record);
     guessFor.menus = uiKitGuess(lib, record);

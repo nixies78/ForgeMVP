@@ -229,6 +229,8 @@ export async function playGame(b, base, game, qdata, { maxPages = 120, log = () 
     }
     // ---- the design walk: PEGI 12, a suggested feeling and a place that fits, no words for the look or the character
     if (/^#\/design\//.test(p.hash)) {
+      const place = (worldWant(game) || { setting: {} }).setting.label;
+      if (/design\/world$/.test(p.hash) && place) await b.ev(`(() => { const e = document.getElementById('walk-where'); if (e && !e.value) { e.value = ${JSON.stringify(place)}; e.dispatchEvent(new Event('input', { bubbles: true })); } return 1; })()`);
       if (p.primary && p.primary.disabled) {
         const chose = await b.ev(`(() => { const t = document.querySelector('.g-rating-tick[data-value="pegi12"]') || [...document.querySelectorAll('.g-tone-tile')].find((x) => x.querySelector('.g-tone-usual')) || document.querySelector('.g-tone-tile') || document.getElementById(${JSON.stringify(`walk-place-${(worldWant(game) || { setting: {} }).setting.id || ''}`)}) || document.querySelector('.g-place-card[id^="walk-place-"]'); if (!t) return 0; t.click(); return 1; })()`);
         if (chose) { res.clicks += 1; res.transcript.push({ page: p.hash.replace('#/design/', 'walk '), note: 'took the suggestion' }); }

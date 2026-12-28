@@ -330,9 +330,26 @@ test('the design walk: every page draws, the rating starts on 12, and Next waits
     assert.ok('disabled' in next(out).attrs);
     state.design.tone = 'full-of-wonder';
     state.design.walk.feel = true;
-    for (const [step, says] of [['look', /Include any references/], ['match', /Finding pictures/], ['hero', /Who is your character/]]) {
+    for (const [step, says] of [['world', /Where is it set, and who is in it[\s\S]*Games, films, art, toys: anything/], ['found', /Working out your world/], ['hero', /Who is your character/]]) {
       state.walkStep = step;
+      if (step === 'found') state.design.walk.world = true;
       assert.match(textOf(draw('design')), says);
     }
+    /* What was made of the boxes, and every answer's own page. */
+    const { applyWorld } = await import('../public/js/world-words.js');
+    const { readKey } = await import('../public/js/guide/walk.js');
+    state.design.worldText = 'A bedroom at night. You are a beetle';
+    applyWorld(state.design, ctx.lib, { setting: 'home-and-interiors', place: 'A bedroom at night', themes: ['wildlife-and-nature'], hero: 'A beetle', style: 'clay', light: 'moonlit-night', palette: 'dark-one-glow', refs: ['Toy Story'], said: { setting: true, style: true } });
+    state.design.walk.read = { key: readKey(state.design), ai: 'ok', said: { setting: true, style: true }, place: 'A bedroom at night', setting: 'home-and-interiors', settings: ['home-and-interiors'], themes: [], ranked: [] };
+    state.walkStep = 'found';
+    assert.match(textOf(draw('design')), /Here's your world[\s\S]*A bedroom at night[\s\S]*You: A beetle[\s\S]*Which of these looks right[\s\S]*not pictures of your game/);
+    for (const [step, says] of [['edit-setting', /Where is it set/], ['edit-subject', /What is it about/], ['edit-cast', /Who else is in it/], ['edit-artStyle', /What is the art style/], ['edit-light', /Moonlit night/], ['edit-palette', /Which colours/], ['edit-fog', /How much fog/], ['edit-finish', /What finish/], ['edit-characters', /kind of characters/]]) {
+      state.walkStep = step;
+      const page = textOf(draw('design'));
+      assert.match(page, says, step);
+      assert.match(page, /Done/, step);
+    }
+    state.walkStep = 'hero';
+    assert.match(textOf(draw('design')), /What does your character look like/, 'known already, so only the looks are asked');
   } finally { dataset.arch = null; }
 });
