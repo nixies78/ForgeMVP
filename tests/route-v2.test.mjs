@@ -87,7 +87,7 @@ test('however deep the project, only a handful of questions is asked, and the ro
     assert.equal(walked[0], 'describe', 'the description comes first, after the scope page');
     assert.equal(walked.at(-1), 'review', 'the review screen comes last');
     assert.ok(walked.includes('pack'), `${depth}: with nothing written the kind of game is asked`);
-    assert.ok(walked.length - 2 <= MOST_ASKED.open, `${depth}: ${walked.join()}`);
+    assert.ok(walked.length - 2 <= MOST_ASKED, `${depth}: ${walked.join()}`);
     assert.ok(!walked.some((s) => ['q.players', 'q.platform', 'q.controls', 'q.orientation', 'q.playSpace'].includes(s)), 'nothing a Fortnite island has no choice about');
     const r = applyRouteToState(state, dataset, null);
     assert.equal(r.ok, true, `${depth}: the route reaches a game type`);

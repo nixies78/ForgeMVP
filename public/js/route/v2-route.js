@@ -26,11 +26,12 @@ import D from './route-data.js';
 import { allQuestions, resolve } from '../architecture/questions.js';
 import { suggestAll, kindInPack, kindScores, keywordAnswers } from './suggest.js';
 import { KINDS, KIND_BY_ID, defaultKindOf, kindOfGame } from './kinds.js';
-import { MOST_ASKED, isVague, openQuestions, playerNumber, saysPlayers, tellingWords } from './decide.js';
+import { MOST_ASKED, kindInWords, kindIsClear, openQuestions, playerNumber, saysOthers, saysPlayers, tellingWords } from './decide.js';
 import { gameWorld } from './game-worlds.js';
 import { CONTRADICTIONS, EXTRA_FACTS, ruleGuess } from './facts.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { bothBoxes, borrows } from '../two-boxes.js';
+import { fixNames, gamesTyped, sameGame } from './game-names.js';
 
 /** The tier each project depth asks up to (project-scope.js DEPTHS). No scope yet: standard. */
 export const DEPTH_TIER = { sketch: 0, standard: 1, full: 2, production: 3 };
@@ -182,20 +183,26 @@ export function sourceOf(a, key) {
 const FIRM = new Set(['you', 'said', 'game']);
 export const isFirm = (a, key) => FIRM.has(sourceOf(a, key));
 
+/** From this many telling words on, an AI's "two are about as likely" is about their game; before that everything is, and it says nothing. */
+const DOUBT_COUNTS_FROM = 6;
+/** Nearly every game of this kind is played by the same number of people ("Battle royale", "Card battler"). */
+const oneWayToPlay = (a) => /(^|; *)players=[a-z-]+(;|$)/.test((kindOf(a) || {}).sheet || '');
+
 /** Why a question is still open: 'unknown' (nothing answers it), 'either' (two answers about as likely), or null (settled). */
 function doubtOf(a) {
   const v = a.v2 || {};
   const kindChosen = sourceOf(a, 'pack') === 'you';
+  const described = tellingWords(bothBoxes(a)) >= DOUBT_COUNTS_FROM;
   return (key) => {
     const src = sourceOf(a, key);
     if (FIRM.has(src)) return null;
     if (src === 'fits') return null; // it follows from an answer they gave
-    if (key === 'pack') return !v.pack ? 'unknown' : src === 'unsure' || v.vague || !v.read ? 'either' : null;
+    if (key === 'pack') return !v.pack ? 'unknown' : src === 'unsure' || v.vague ? 'either' : null;
     if (key === 'players' && a.band === 'solo' && kindChosen && ONLY_SOLO.has((kindOf(a) || {}).id)) return null;
-    if (key === 'players') return !a.band ? 'unknown' : src === 'unsure' || v.vague || !v.read ? 'either' : null;
-    if (src === 'unsure') return kindChosen && v.readKind !== v.kind ? null : 'either';
-    /* A kind of game says how its players stand to each other; a vague description on its own does not. */
-    if (key === 'sides' && !kindChosen && (v.vague || src === 'usual')) return 'either';
+    /* The AI's doubt counts only for a game they describe themselves, not for one they named: otherwise its best guess is on the review. */
+    const torn = src === 'unsure' && described && !(v.games || []).length && !(kindChosen && v.readKind !== v.kind);
+    if (key === 'players') return !a.band ? 'unknown' : torn || (v.vague && !(kindChosen && oneWayToPlay(a))) ? 'either' : null;
+    if (src === 'unsure') return torn ? 'either' : null;
     /* A mix of kinds has no answer sheet to fall back on. */
     if (src === 'usual' && v.pack === 'none') return 'unknown';
     return null;
@@ -214,12 +221,11 @@ export function askList(arch, a, { depth = null, light = false } = {}) {
   const qs = askedQuestions(arch, a, { depth, light });
   const here = new Set(['pack', 'players', ...qs.map((q) => q.key)]);
   const done = (v.asked || []).filter((k) => here.has(k));
-  const most = depth === 'sketch' ? MOST_ASKED.sketch : (v.games || []).length ? MOST_ASKED.named : MOST_ASKED.open;
   const doubt = doubtOf(a);
   const open = openQuestions([...here].filter((k) => !done.includes(k)), doubt, firstOwnOf(qs));
   /* The kind of game settles most of the others, so nothing that hangs on it is lined up before it is known. */
   const kindOpen = open.length && open[0].key === 'pack';
-  return [...done, ...open.filter((x) => !kindOpen || ['pack', 'players'].includes(x.key)).map((x) => x.key).slice(0, Math.max(0, most - done.length))];
+  return [...done, ...open.filter((x) => !kindOpen || ['pack', 'players'].includes(x.key)).map((x) => x.key).slice(0, Math.max(0, MOST_ASKED - done.length))];
 }
 
 /** The route step that asks one key, and the key a step asks. */
@@ -365,7 +371,8 @@ export function kindOf(a) {
 export function kindsToOffer(arch, a, n = 4) {
   const v = v2Of(a);
   const now = (kindOf(a) || {}).id;
-  const named = [now, (v.alt || {}).pack, ...(v.mixKinds || []), ...(v.otherKinds || [])];
+  /* Two games named: their own kinds first. */
+  const named = [...((v.mixKinds || []).length > 1 ? v.mixKinds : []), now, (v.alt || {}).pack, ...(v.mixKinds || []), ...(v.otherKinds || [])];
   return [...new Set([...named, ...kindChoices(arch, a).top.map((k) => k.id)])].filter((id) => KIND_BY_ID.has(id)).slice(0, Math.max(n, new Set(named.filter(Boolean)).size > n ? n + 1 : n));
 }
 
@@ -679,6 +686,9 @@ const GAME_ALIASES = {
   'baldurs-gate-3': ['baldurs gate', 'baldur s gate'],
   'kerbal-space-program': ['kerbal'],
   'among-us': ['among us'],
+  'candy-crush-saga': ['candy crush'],
+  'witcher-3': ['the witcher 3', 'the witcher'],
+  'monster-hunter-world': ['monster hunter'],
   'doom-eternal': ['doom clone', 'doom but', 'doom with', 'doom except', 'doom meets', 'doom in space', 'doom like', 'doomlike', 'doom style', 'like doom', 'doom 2016', 'doom 1993', 'classic doom', 'doom eternal']
 };
 const NEEDS_NUMBER = new Set(['portal-2', 'doom-eternal', 'fortnite-br']);
@@ -687,7 +697,7 @@ const gameText = (a, text) => {
   const like = String((a && a.playsLike) || '');
   return like ? `${like.replace(/\bdoom\b(?!\s+(eternal|clone|2016|1993))/gi, 'Doom Eternal').replace(/\bportal\b(?!\s+(2|two))/gi, 'Portal 2')}.\n${a.desc || ''}` : text;
 };
-const words = (text) => ` ${String(text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+const words = (text) => ` ${String(text || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f'’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
 
 /** The names a game id is found by, longest first. */
 function namesOf(id) {
@@ -737,10 +747,10 @@ const GAME_OWN = { 'doom-eternal': { growth: 'gear', 'solo-shooter.fights': 'are
 /** Games on the hand-written sheets whose fighting is blood and gore. */
 const GORY = new Set(['doom-eternal']);
 /** How a game is called on a tile when its sheet id says more than the creator did ("doom" is Doom, not Doom Eternal). */
-const GAME_NAMES = { 'doom-eternal': 'Doom', 'fortnite-br': 'Fortnite', 'portal-2': 'Portal 2', 'zelda-botw': 'Zelda: Breath of the Wild' };
+const GAME_NAMES = { 'doom-eternal': 'Doom', 'fortnite-br': 'Fortnite', 'portal-2': 'Portal 2', 'zelda-botw': 'Zelda: Breath of the Wild', 'gta-5': 'Grand Theft Auto', 'ea-fc': 'EA Sports FC', 'mario-kart-8': 'Mario Kart', 'pokemon-red': 'Pokémon' };
 
 /** Names the AI may give a game that the description-reading alone would not match (they are everyday words in a sentence). */
-const EXACT_NAMES = { 'doom-eternal': ['doom', 'doom 2016', 'doom 1993', 'doom ii'], 'portal-2': ['portal', 'portal 1'], 'fortnite-br': ['fortnite'], 'minecraft': ['minecraft java'], 'hades': ['hades 2'], 'tetris': ['tetris effect'] };
+const EXACT_NAMES = { 'doom-eternal': ['doom', 'doom 2016', 'doom 1993', 'doom ii'], 'portal-2': ['portal', 'portal 1'], 'fortnite-br': ['fortnite'], 'minecraft': ['minecraft java'], 'hades': ['hades 2'], 'tetris': ['tetris effect'], 'zelda-botw': ['zelda breath of the wild', 'the legend of zelda breath of the wild', 'zelda tears of the kingdom', 'the legend of zelda'] };
 
 /** A game the AI named ("Doom"), looked up among the hand-written sheets by its whole name. Null when there is no sheet for it. */
 export function knownGameByName(arch, name) {
@@ -791,6 +801,9 @@ export function saysSmallGroup(text) {
 
 const TOGETHER = /\bco-?op\b|\bfriends\b|\btogether\b|\bup to \w+ players\b|\bmultiplayer\b|\bonline\b/i;
 
+/** Others beside you, not anybody online. */
+const SAME_ROOM = /\bwith (my|the|some)\b|\bcouch\b|\bsplit[- ]?screen\b/i;
+
 export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, why = {}, sure = [], keepSure = false, packSure = false, conf = {}, alt = {}, kindConf = null } = {}) {
   const v = v2Of(a);
   v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
@@ -833,8 +846,8 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
       const list = Array.isArray(value) ? value : [value];
       /* A game for a big crowd that also has a solo mode (Fortnite, PUBG: solo+online-large) is a big online game, never a one-player one
        * (2026-12-21: the 629-game check lost their kind, as one player is never a battle royale). */
-      const big = list.length > 1 && list.find((x) => x === 'online-large' || x === 'massive');
-      const first = big || (list.length > 1 && TOGETHER.test(bothBoxes(a)) && list.find((x) => x !== 'solo')) || list[0];
+      const big = list.length > 1 && list[0] !== 'online-small' && list.find((x) => x === 'online-large' || x === 'massive');
+      const first = big || (list.length > 1 && saysOthers(bothBoxes(a)) && !SAME_ROOM.test(bothBoxes(a)) && list.find((x) => x.startsWith('online'))) || (list.length > 1 && (TOGETHER.test(bothBoxes(a)) || saysOthers(bothBoxes(a))) && list.find((x) => x !== 'solo')) || list[0];
       if ((!a.band || a.bandGuess) && BAND_FOR_PLAYERS[first]) {
         a.band = BAND_FOR_PLAYERS[first];
         a.bandGuess = true;
@@ -985,12 +998,20 @@ export const gameNameOf = (known) => (known ? known.name || String(known.id || '
 export function settleDescribed(arch, a, { text = bothBoxes(a), read = null } = {}) {
   const v = v2Of(a);
   v.auto = true;
+  v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
   const ok = Boolean(read && read.ok !== false && !read.reason);
-  const named = gameText(a, text);
+  /* From here on every game is spelled out ("mario cart" is Mario Kart); what they typed stays as it is in the design. */
+  const boxes = { like: a.playsLike || '', text: a.playsLike || a.desc ? a.desc : text };
+  const typed = gamesTyped(boxes);
+  const right = fixNames(boxes);
+  text = bothBoxes(right);
+  const named = gameText({ playsLike: right.like, desc: right.text }, text);
   const byHand = knownGames(arch, named);
-  const games = ok && (read.games || []).length ? read.games : byHand.map((id) => gameNameOf(sheetGame(arch, id)));
+  const sheets = new Set(typed.map((g) => (knownGameByName(arch, g.name) || {}).id));
+  const games = ok && (read.games || []).length ? read.games : [...new Set([...typed.map((g) => g.name), ...byHand.filter((id) => !sheets.has(id)).map((id) => gameNameOf(sheetGame(arch, id))).filter((n) => !typed.some((g) => sameGame(g.name, n)))])];
   /* One thing borrowed from a second game ("Doom, but with the wall-running from Titanfall") is still Doom. */
-  const base = ok ? read.base || null : byHand.length > 1 && borrows(text) ? gameNameOf(sheetGame(arch, knownGames(arch, named, { first: true })[0])) : null;
+  /* The AI may call either of two bare names the main one; only the words can say that one of them is. */
+  const base = ok ? (borrows(text) || tellingWords(text) >= SAYS_THE_MIX ? read.base || null : null) : byHand.length > 1 && borrows(text) ? gameNameOf(sheetGame(arch, knownGames(arch, named, { first: true })[0])) : null;
   const mix = !base && (games.length > 1 || byHand.length > 1);
   if (ok) {
     v.read = true;
@@ -1003,14 +1024,25 @@ export function settleDescribed(arch, a, { text = bothBoxes(a), read = null } = 
     applyGuesses(arch, a, { answers: read.answers || {}, pack: read.pack || null, kind: read.kind || null, why: { ...(read.why || {}), pack: (read.why || {}).kind || '' }, conf: read.conf || {}, alt: { ...(read.alt || {}), kind: read.kindAlt || null }, kindConf: read.kindConf || 'likely', sure: firm, packSure: read.kindConf === 'game' });
   }
   v.games = games.slice(0, 3);
-  v.vague = isVague(text, games.length);
   let known = mix ? null : base ? knownGameByName(arch, base) || (ok ? null : knownGame(arch, named)) : knownGame(arch, named) || (games.length ? knownGameByName(arch, games[0]) : null);
   /* What the creator's own words change is theirs: the game's own answer is not put back over it. */
-  if (known && ok) known = lessChanged(known, read);
+  if (known && ok) known = lessChanged(known, read, right.text);
   if (known) {
     const why = `Known from ${gameNameOf(known)}`;
     applyGuesses(arch, a, { ...known, why: { ...Object.fromEntries(Object.keys(known.answers).map((k) => [k, why])), pack: why }, sure: Object.keys(known.answers), keepSure: true, packSure: Boolean(known.pack) });
   }
+  /* A game with no sheet of its own, and no AI to ask about it: at least the kind it is. */
+  if (!known && typed.length && !(ok && read.kind)) applyGuesses(arch, a, { kind: typed[0].kind, pack: KIND_BY_ID.get(typed[0].kind).pack, why: { pack: `${typed[0].name} is one` }, packSure: !mix });
+  /* Short is not vague: what they typed says whether the kind of game is settled, not how sure the AI says it is. */
+  const scores = kindScores(text);
+  const outright = games.length ? null : kindInWords(scores);
+  /* A few words that name a kind ("a fishing game") mean that kind, whatever else the AI thought of. */
+  if (outright && tellingWords(text) < SAYS_THE_MIX && sourceOf(a, 'pack') !== 'you' && (kindOf(a) || {}).id !== outright.id && (v.pack !== outright.pack || scores[0].score >= NAMED_TWICE)) applyGuesses(arch, a, { kind: outright.id, pack: outright.pack, why: { pack: 'From your words' } });
+  v.vague = !kindIsClear(text, { games: games.length, scores, kind: ok ? read.kind || null : null, unsure: v.conf.pack === 'unsure' });
+  if (!v.vague && v.conf.pack === 'unsure') v.conf.pack = 'likely';
+  /* No AI to say how many play, but the kind is settled: as many as usually play that kind. */
+  const usual = !v.vague && !a.band && kindOf(a) && /(?:^|; *)players=([a-z+-]+)/.exec(kindOf(a).sheet || '');
+  if (usual) { applyGuesses(arch, a, { answers: { players: usual[1].split('+') }, conf: { players: 'kind' } }); }
   if (a.playsLike && a.desc) ownWordsWin(arch, a);
   /* Until the AI has read where it is set (and when it cannot), the game they named says. */
   if (known && !v.world) v.world = gameWorld(known.id, text);
@@ -1033,9 +1065,12 @@ export function settleDescribed(arch, a, { text = bothBoxes(a), read = null } = 
 
 /** More than this many "changed" answers in a game still of the same kind is the AI listing the form, not the creator's changes. */
 const MOST_CHANGED = 10;
+const FEW_WORDS = 4;
 /** A named game's sheet without what the creator's words change (describe-read.mjs `changed`); null when it is another kind of game now. */
-function lessChanged(known, read) {
+function lessChanged(known, read, own = '') {
   const changed = new Set(read.changed || []);
+  /* "Mario Kart" and "race other players" is still a kart racer, not a racing sim: a few words do not make it another game of its group. */
+  if (changed.has('kind') && read.kind !== known.kind && KIND_BY_ID.has(read.kind) && known.kind && KIND_BY_ID.get(read.kind).pack === KIND_BY_ID.get(known.kind).pack && tellingWords(own) < FEW_WORDS && FOR_MORE[known.kind] !== read.kind && FOR_ONE[known.kind] !== read.kind) changed.delete('kind');
   if (changed.has('kind') && read.kind && known.kind && read.kind !== known.kind && KIND_BY_ID.get(read.kind).pack !== KIND_BY_ID.get(known.kind).pack) return null;
   const said = (k) => (read.conf || {})[k] === 'said';
   const theirs = (k) => (changed.has(k) && changed.size <= MOST_CHANGED) || said(k);
@@ -1085,6 +1120,8 @@ function ownWordsWin(arch, a) {
   }
 }
 
+/** The words name a kind this plainly when they win over the AI's pick of the same group: "a fishing game" is not a farm. */
+const NAMED_TWICE = 8;
 /** With this many telling words a description of two games says how they mix ("the fights are played with cards"). */
 const SAYS_THE_MIX = 6;
 

@@ -74,7 +74,7 @@ test('a vague line asks a handful at most, the kind of game first, and each answ
   for (const text of ['a shooting game', 'something fun to play with my friends', 'a scary game', '']) {
     const a = settled(text);
     const first = V.askList(arch, a, { depth: 'full' });
-    assert.ok(first.length >= 1 && first.length <= MOST_ASKED.open, `"${text}": ${first}`);
+    assert.ok(first.length >= 1 && first.length <= MOST_ASKED, `"${text}": ${first}`);
     assert.equal(first[0], 'pack', text);
   }
   const a = settled('a shooting game');

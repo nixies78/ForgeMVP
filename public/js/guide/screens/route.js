@@ -21,9 +21,10 @@ import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../
 import { RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { ageSlider } from '../render/age-slider.js';
 import { MAX_LIKE, MAX_WORDS, bothBoxes, boxesOf, cleanWords } from '../../two-boxes.js';
-import { archOf, settleRoute, isFirm, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
+import { archOf, settleRoute, isFirm, stepOfKey, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
 import { isDerivedRule, isGuess, reviewAnswers } from '../../route/review.js';
 import { isRealBrand, valueLabel } from '../../design-record.js';
+import { fixNames, gamesTyped } from '../../route/game-names.js';
 import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
@@ -215,17 +216,38 @@ function notesLink(options, { state, actions }) {
   return h('p', { class: 'g-meta-line' }, h('button', { type: 'button', class: 'g-link-button', id: 'ask-notes', 'aria-expanded': state.askNotes ? 'true' : 'false', on: { click: () => { state.askNotes = !state.askNotes; actions.routeChange(() => {}); } } }, state.askNotes ? 'Hide what these mean' : 'What do these mean?'));
 }
 
-/** A whole question page: its answers, and Next keeping what is highlighted. */
+/**
+ * Is this page a question the guide needs an answer to, and not one opened to change an answer? Then no answer is highlighted: if we
+ * had a good guess it would be on "Here's your game" already (2026-12-29, Edward: a question with "Our guess" on it is not a question).
+ */
+const isAsking = ({ a, state, data }, key) => !state.routeEdit && !isFirm(a, key) && routeSteps(data, state).includes(stepOfKey(key));
+
+/** Why the guide asks this at all, in one short line, so it never looks like a questionnaire. */
+function whyAsked(a, key) {
+  const games = v2Of(a).games || [];
+  if (!bothBoxes(a)) return key === 'pack' ? 'You skipped the description, so we need to know this much.' : 'This changes the game a lot, and we have nothing to go on yet.';
+  if (key === 'pack') return games.length > 1 ? `${games.slice(0, 2).join(' and ')} are different kinds of game. Pick the one yours is closest to.` : 'What you wrote fits several kinds of game. Pick one and we fill in the rest.';
+  if (key === 'players') return "You didn't say how many play, and it changes the game a lot.";
+  return 'What you wrote could go two ways here.';
+}
+
+/** A whole question page: its answers, and Next keeping what is highlighted. Where we need to know, "Pick for me" takes our best guess. */
 function askPage(ctx, { key, title, options, multi = false, max = 0, extra = [] }) {
+  const asking = isAsking(ctx, key);
   const some = options.some((o) => o.on);
+  if (asking) options = options.map((o) => ({ ...o, on: false, guess: false }));
+  const how = multi ? (max ? `Pick up to ${max}.` : 'Pick all that fit.') : '';
   return {
     title,
-    help: multi ? (max ? `Pick up to ${max}.` : 'Pick all that fit.') : '',
+    help: [asking ? whyAsked(ctx.a, key) : '', how].filter(Boolean).join(' '),
+    ...(asking && some ? { footer: [notSure(() => ctx.actions.routeAnswer(key))] } : {}),
     nodes: [pictures({ options, name: title, multi, notes: Boolean(ctx.state.askNotes) }), notesLink(options, ctx), ...extra],
     ready: some,
     commit: () => ctx.actions.routeAnswer(key)
   };
 }
+
+const notSure = (onClick) => button({ label: 'Pick for me', variant: 'secondary', iconName: 'arrow', onClick });
 
 const noteOf = (help, like) => [help, like ? `Like ${like}.` : ''].filter(Boolean).join(' ');
 
@@ -237,7 +259,9 @@ function askV2(ctx, key) {
   const got = v2Of(a).answers[key];
   const stored = Array.isArray(got) ? got : got === undefined ? [] : [got];
   /* Not stored: what the design uses all the same (the review screen and the document show it too). */
-  const cur = stored.length ? stored : (v2Resolve(arch, a).asked.find((x) => x.key === key) || {}).chosen || [];
+  const asking = isAsking(ctx, key);
+  const best = stored.length ? stored : (v2Resolve(arch, a).asked.find((x) => x.key === key) || {}).chosen || [];
+  const cur = asking && q.multi ? [] : best;
   const atMax = q.multi && q.max && cur.length >= q.max;
   const guessed = !isFirm(a, key);
   const options = q.answers.map((o) => ({
@@ -260,7 +284,8 @@ function askV2(ctx, key) {
   }));
   const page = askPage(ctx, { key, title: SHORT_ASK[key] || q.prompt.replace(/\?.*$/, '?'), options, multi: Boolean(q.multi), max: q.max || 0 });
   /* Next on an answer nobody gave yet saves what is highlighted. */
-  return { ...page, commit: () => actions.routeAnswer(key, (r) => { if (v2Of(r).answers[key] === undefined && cur.length) v2Of(r).answers[key] = q.multi ? [...cur] : cur[0]; }) };
+  const commit = () => actions.routeAnswer(key, (r) => { if (v2Of(r).answers[key] === undefined && best.length) v2Of(r).answers[key] = q.multi ? [...best] : best[0]; });
+  return { ...page, commit, ...(asking && best.length ? { footer: [notSure(commit)] } : {}) };
 }
 
 const EXCLUSIVE = new Set(['nothing', 'none']);
@@ -486,11 +511,21 @@ function twoBoxes(a, { id = '', rows = ['2', '5'] } = {}) {
   };
 }
 
+/** "Plays like Mario Kart": the games by their right names, however they were typed. More than a name is shown as they wrote it. */
+function playsLikeLine(a) {
+  const games = v2Of(a).games || [];
+  const like = String(a.playsLike || '').trim();
+  const alone = gamesTyped({ like, text: '' });
+  const names = !like || (alone.length === 1 && alone[0].from === 0 && alone[0].to === like.length) || (!alone.length && games.length === 1 && like.split(/\s+/).length < 5) ? games : [];
+  if (!like && !names.length) return null;
+  return h('span', { class: 'g-review-like' }, 'Plays like ', names.length ? h('b', {}, names.join(' and ')) : h('q', {}, fixNames({ like, text: '' }).like), ' ');
+}
+
 /** The creator's words, with a way to change them: that starts the answers again. */
 function describeAgain({ a, actions, state }) {
   if (!state.reviewDesc) {
     const any = bothBoxes(a);
-    return h('p', { class: 'g-review-desc' }, a.playsLike ? h('span', { class: 'g-review-like' }, 'Plays like ', h('q', {}, a.playsLike), ' ') : null, a.desc ? h('q', {}, a.desc) : any ? null : 'No description.', ' ', link(any ? 'Change it' : 'Describe it', () => { state.reviewDesc = true; actions.routeChange(() => {}); }));
+    return h('p', { class: 'g-review-desc' }, playsLikeLine(a), a.desc ? h('q', {}, a.desc) : any ? null : 'No description.', ' ', link(any ? 'Change it' : 'Describe it', () => { state.reviewDesc = true; actions.routeChange(() => {}); }));
   }
   const boxes = twoBoxes(a, { id: 'review-', rows: ['2', '3'] });
   return h('div', { class: 'g-review-desc' }, boxes.node, h('div', { class: 'g-review-actions' },

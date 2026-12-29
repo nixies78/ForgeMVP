@@ -20,7 +20,10 @@ import { PACK_SETUPS, setupOf } from '../public/js/route/v2-route.js';
 import { EXTRA_FACTS } from '../public/js/route/facts.js';
 import { saysPlayers } from '../public/js/route/decide.js';
 import { bothBoxes, boxesForAi, boxesOf } from '../public/js/two-boxes.js';
+import { everyday, fixNames, gamesTyped, isNamed, sameGame } from '../public/js/route/game-names.js';
 import { carriedWords } from '../public/js/world-words.js';
+
+export { isNamed };
 
 /** Questions a Fortnite island has no choice about. */
 export const SKIP = new Set(['platform', 'controls', 'orientation', 'playSpace']);
@@ -88,8 +91,9 @@ export function setupsOf(packId) {
   return out;
 }
 
-/** `input` is { like, text }, or a plain string: an old single description. */
+/** `input` is { like, text }, or a plain string: an old single description. A game's name is spelled out for the AI ("mario cart" is Mario Kart). */
 export function buildReadPrompt(input, qdata) {
+  input = fixNames(input);
   const { like, text } = boxesOf(input);
   const both = Boolean(like && text);
   const lines = [
@@ -141,31 +145,6 @@ export const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const short = (v, n) => String(v || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
 
-/** One letter wrong, missing or extra, or two neighbours swapped ("mincraft", "stardwe"). */
-function nearly(x, y) {
-  if (Math.abs(x.length - y.length) > 1) return false;
-  let i = 0;
-  while (i < x.length && x[i] === y[i]) i += 1;
-  const a = x.slice(i);
-  const b = y.slice(i);
-  return a.slice(1) === b.slice(1) || a.slice(1) === b || a === b.slice(1) || (a[0] === b[1] && a[1] === b[0] && a.slice(2) === b.slice(2));
-}
-
-/**
- * Is this game in the description? Its longest word is one of the description's words, starts one ("minecrafty") or is one with a slip
- * in it, or the description has its initials ("botw", "gta"). A game the AI was only reminded of ("an adventure game with a dragon")
- * is not one the creator named.
- */
-export function isNamed(name, text) {
-  const parts = plain(name).trim().split(' ');
-  const longest = [...parts].sort((x, y) => y.length - x.length)[0] || '';
-  const said = plain(text).trim().split(' ');
-  if (longest.length >= 3 && plain(text).includes(` ${longest}`)) return true;
-  if (longest.length >= 6 && said.some((w) => nearly(w, longest))) return true;
-  const initials = parts.map((w) => (/^\d/.test(w) ? '' : w[0] || '')).join('');
-  return initials.length >= 3 && said.some((w) => w.replace(/\d+$/, '') === initials);
-}
-
 /** Keep the ids that are real for one question; null when none is. */
 function tidy(q, value) {
   const ids = new Set(q.answers.map((a) => a.id));
@@ -190,18 +169,26 @@ export function acceptRead(reply, qdata, input = '') {
   const both = Boolean(boxes.like && boxes.text);
   const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '' };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
-  const hay = plain(text);
+  /* The AI read the names spelled out, so its quotes may be from either. */
+  const hay = `${plain(text)}|${plain(bothBoxes(fixNames(input)))}`;
+  const typed = gamesTyped(input);
   /* Where it is and who is in it, when they said so already: the design walk starts its first box with it. */
   out.world = carriedWords(reply.world, boxes.text);
   for (const g of (Array.isArray(reply.games) ? reply.games : []).slice(0, 3)) {
     const name = short(typeof g === 'string' ? g : g && g.name, 60);
+    if (!name) continue;
+    /* A game Forge knows by name is called what we call it, however the AI wrote it. */
+    const known = typed.find((g) => sameGame(name, g.name));
+    if (known) { out.games.push(known.name); continue; }
     /* A title, not a description of one ("a shooting game"). */
-    if (!/^[A-Z0-9]/.test(name) || /^(A|An|The)? ?[a-z ]*\b(game|shooter|puzzle)$/i.test(name)) continue;
-    if (name && isNamed(name, text)) out.games.push(name);
+    if (!/^[\p{Lu}0-9]/u.test(name) || (/\b(game|shooter|puzzle)$/i.test(name) && plain(name).trim().split(' ').every(everyday))) continue;
+    if (isNamed(name, input)) out.games.push(name);
   }
+  /* A name that is in the words is named, also when the AI left it out. */
+  for (const g of typed) if (out.games.length < 3 && !out.games.some((x) => sameGame(x, g.name))) out.games.push(g.name);
   out.games = [...new Set(out.games)];
   out.game = out.games.length === 1 ? out.games[0] : null;
-  if (out.games.length > 1 && typeof reply.base === 'string') out.base = out.games.find((g) => plain(g) === plain(short(reply.base, 60))) || null;
+  if (out.games.length > 1 && typeof reply.base === 'string') out.base = out.games.find((g) => plain(g) === plain(short(reply.base, 60)) || sameGame(short(reply.base, 60), g)) || null;
   /* A small model sometimes gives the group instead of the kind. */
   const k = KIND_BY_ID.get(reply.kind) || (PACK_SETUPS[reply.kind] ? defaultKindOf(reply.kind) : null);
   if (k) { out.kind = k.id; out.pack = k.pack; }

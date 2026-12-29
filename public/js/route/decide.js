@@ -9,6 +9,9 @@
  *   3. A question is asked only when there is no answer, or two are about as likely, AND the choice would change the design document a
  *      lot (IMPACT at least ASK_FROM). Everything else keeps its best guess or its usual answer.
  *   4. Never more than MOST_ASKED questions, the ones that change the most first.
+ *   5. Short is not vague (2026-12-29: "mario cart" and "race other players" brought the questions back). A game they named, in any
+ *      spelling, settles the kind; so do plain words for one ("tower defence", "play football"). kindIsClear decides that from what was
+ *      typed, so it does not hang on how a model labels its own doubt.
  *
  * Answering the kind of game settles most of the rest: every kind has a full answer sheet (kinds.js), so the list is worked out again
  * after each answer and gets shorter, not longer.
@@ -25,23 +28,52 @@ export const IMPACT = {
 export const OWN_IMPACT = 4;
 /** The least impact worth a question. */
 export const ASK_FROM = 3;
-/** The most questions asked: when a game is named, when none is, and for a quick sketch. */
-export const MOST_ASKED = { named: 3, open: 5, sketch: 3 };
+/** The most questions asked before "Here's your game". */
+export const MOST_ASKED = 2;
 
 export const impactOf = (key, firstOwn = null) => (key === firstOwn ? OWN_IMPACT : IMPACT[key] || 0);
 
 /** Words that say nothing about which game it is. */
-const EMPTY = new Set('a an the and or of in on at to for with from by is are be it its this that my your our their you i we they me who which where what when just really very some something anything any one like similar style kind sort type game games gaming video play playing plays played player players fun cool nice good great best awesome make making made want wants would build create creating new simple easy small big little please idea about can could will people friends friend together'.split(' '));
+const EMPTY = new Set('a an the and or of in on at to for with from by is are be it its this that my your our their you i we they me who which where what when just really very some something anything any one like similar style kind sort type game games gaming video play playing plays played player players fun cool nice good great best awesome make making made want wants would build create creating new simple easy small big little please idea about can could will people friends friend together idk dont don\'t know not sure whatever maybe popular kids kid children child everyone everybody anyone other others person im i\'m its it\'s'.split(' '));
 
 /** How many words of a description say something about the game itself. */
 export const tellingWords = (text) => new Set(String(text || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter((w) => w.length > 1 && !EMPTY.has(w))).size;
 
-/** Under this many telling words, with no game named, the kind of game and who plays are a coin toss. */
-export const VAGUE_BELOW = 5;
-export const isVague = (text, games = 0) => !games && tellingWords(text) < VAGUE_BELOW;
+/** A kind's own name in the words scores this much (kinds.js `words`): "tower defence", "a racing game". */
+const NAMES_KIND = 5;
+/** A wide word for it ("a shooter", "a horror game") scores one less: that settles the kind only when the AI thinks of the same sort. */
+const HINTS_KIND = 4;
+/** With this many telling words the AI's answer has something to stand on. */
+const ENOUGH_WORDS = 3;
+
+/** The kind the words name outright, or null: well ahead of any kind that plays differently. `scores` is suggest.js kindScores. */
+export function kindInWords(scores, least = NAMES_KIND) {
+  const first = scores[0];
+  if (!first || first.score < least) return null;
+  const rival = scores.find((x) => x.arch.pack !== first.arch.pack);
+  return !rival || first.score - rival.score >= 2 ? first.arch : null;
+}
+
+/**
+ * Is the kind of game settled by what was typed? `games`: how many they named; `kind`: the AI's answer, or null when there is none;
+ * `unsure`: the AI says another is about as likely, which counts only when the words do not name a kind themselves.
+ */
+export function kindIsClear(text, { games = 0, scores = [], kind = null, unsure = false } = {}) {
+  if (games || kindInWords(scores)) return true;
+  if (!kind) return false;
+  const hinted = kindInWords(scores, HINTS_KIND);
+  if (hinted && scores.some((x) => x.arch.id === kind && x.arch.pack === hinted.pack)) return true;
+  if (unsure) return false;
+  const agreed = (scores.find((x) => x.arch.id === kind) || { score: 0 }).score;
+  const said = tellingWords(text);
+  return said >= ENOUGH_WORDS || agreed >= 3 || (said > 1 && agreed > 1);
+}
+
+/** "Race other players", "play with my brother": more than one, whatever number. */
+export const saysOthers = (text) => /\b(other|real|against|versus|vs) (human |real )?(players?|people|humans)\b|\b(each other|one another|opponents?)\b|\bwith (my |the |some )?(whole )?(brothers?|sisters?|family|mates?|friends?|mum|mom|dad|kids|class|colleagues?)\b/i.test(String(text || ''));
 
 /** The creator's words say how many play, or who with. */
-export const saysPlayers = (text) => /\b(solo|single[- ]?player|multi[- ]?player|co-?op|online|friends?|together|everyone|versus|vs|pvp|team|teams|squads?|alone|by yourself|\d+ ?(v|vs) ?\d+|(\d+|two|three|four|five|six|eight|ten|twelve|sixteen|hundred)[ -](other )?(players?|people|friends))\b/i.test(String(text || ''));
+export const saysPlayers = (text) => saysOthers(text) || /\b(solo|single[- ]?player|multi[- ]?player|co-?op|online|friends?|together|everyone|versus|vs|pvp|team|teams|squads?|alone|by yourself|\d+ ?(v|vs) ?\d+|(\d+|two|three|four|five|six|eight|ten|twelve|sixteen|hundred)[ -](other )?(players?|people|friends))\b/i.test(String(text || ''));
 
 const NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, sixteen: 16, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
 const N = `(\\d{1,3}|${Object.keys(NUMBER).join('|')})`;
