@@ -69,6 +69,7 @@
   [hidden] { display:none !important; }
   @media (max-width:700px) { main { padding:10px 8px 60px; } th { top:80px; } }
 
+  .sys { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; } .sys button { align-self:start; height:auto; font:inherit; text-align:left; background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 12px; cursor:pointer; vertical-align:top; display:block; } .sys button:hover, .sys button.on { border-color:var(--pur); box-shadow:0 0 0 1px var(--pur); } .sys b { display:block; } .sys .big { font-size:22px; font-weight:650; } .sys ol { margin:8px 0 0; padding-left:18px; }
   .bar { height:14px; border-radius:3px; background:var(--pur); min-width:2px; } .bar.c { background:var(--acc); }
   td.n { text-align:right; } .ex { white-space:normal; font-size:12px; color:var(--mut); max-width:520px; } .ex b { color:var(--ink); font-weight:600; }
 </style>
@@ -85,6 +86,7 @@
     <label>Person<select id="fPerson"></select></label>
     <label>Game<select id="fGame"></select></label>
     <label>Model<select id="fModel"></select></label>
+    <label>System<select id="fSystem"></select></label>
     <label>Period<select id="fPeriod"><option value="0" selected>All time</option><option value="1">Last 24 hours</option><option value="3">Last 3 days</option><option value="7">Last 7 days</option><option value="14">Last 14 days</option><option value="30">Last 30 days</option></select></label>
     <button class="clearall" id="clear" hidden>Clear filters</button>
   </div>
@@ -96,9 +98,9 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-const sel = { person: '', game: '', model: '', period: '0' };
+const sel = { person: '', game: '', model: '', system: '', period: '0' };
 async function get(path) { const r = await fetch(path, { credentials: 'same-origin' }); if (r.status === 401) { location.href = 'dashboard.html'; return null; } return r.ok ? r.json() : null; }
-function qs() { const q = new URLSearchParams(); for (const k of ['person', 'game', 'model']) if (sel[k]) q.set(k, sel[k]); if (sel.period !== '0') q.set('from', new Date(Date.now() - Number(sel.period) * 86400000).toISOString()); return q.toString(); }
+function qs() { const q = new URLSearchParams(); for (const k of ['person', 'game', 'model', 'system']) if (sel[k]) q.set(k, sel[k]); if (sel.period !== '0') q.set('from', new Date(Date.now() - Number(sel.period) * 86400000).toISOString()); return q.toString(); }
 function fill(el, items, cur, first) { el.innerHTML = '<option value="">' + first + '</option>' + items.map(([v, l]) => '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>').join(''); el.classList.toggle('on', Boolean(cur)); }
 const PHASE = { planning: 'Planning', building: 'Building', testing: 'Testing', fixing: 'Fixing', publishing: 'Publishing', waiting: 'Waiting', other: 'Other', 'not recorded': 'Stage not recorded' };
 function section(title, note, groups, label) {
@@ -107,8 +109,14 @@ function section(title, note, groups, label) {
   return '<div class="card"><h2>' + title + ' <span class="mut" style="font-weight:400;font-size:12px">' + note + '</span></h2>' +
     '<table><thead><tr><th>' + label + '</th><th>Minutes lost</th><th></th><th>Times</th><th>Runs</th><th>Worst examples</th></tr></thead><tbody>' +
     groups.map((g) => '<tr><td style="white-space:normal;min-width:180px"><b>' + esc(label === 'Where in the build' ? (PHASE[g.id] || g.title) : g.title) + '</b></td><td class="n">' + g.minutes_lost + '</td><td style="min-width:140px"><div class="bar" style="width:' + Math.round(g.minutes_lost / max * 140) + 'px" title="minutes lost"></div><div class="bar c" style="width:' + Math.round(g.count / maxc * 140) + 'px;height:5px;margin-top:3px" title="times"></div></td><td class="n">' + g.count + '</td><td class="n">' + g.runs + '</td><td class="ex">' +
-      g.examples.map((x) => '<div><b>' + esc(x.game) + '</b>' + (x.stage ? ' · ' + esc(x.stage) : '') + (x.minutes_lost != null ? ' · ' + x.minutes_lost + ' min' : '') + ': ' + esc(x.error) + '</div>').join('') + '</td></tr>').join('') +
+      g.examples.map((x) => '<div><b>' + esc(x.game) + '</b>' + ' · ' + esc(x.system) + (x.stage ? ' · ' + esc(x.stage) : '') + (x.minutes_lost != null ? ' · ' + x.minutes_lost + ' min' : '') + ': ' + esc(x.error) + '</div>').join('') + '</td></tr>').join('') +
     '</tbody></table><p class="mut" style="font-size:12px;margin:6px 0 0">Purple bar: minutes lost. Thin red bar: how many times.</p></div>';
+}
+/** Each system beside the others: how many problems, and the most common ones. Clicking one shows only that system. */
+function systems(list) {
+  return '<div class="card"><h2>By system <span class="mut" style="font-weight:400;font-size:12px">the most common problems of each. Click one to see only that system</span></h2><div class="sys">' + list.map((s) =>
+    '<button data-system="' + esc(s.id) + '" class="' + (sel.system === s.id ? 'on' : '') + '" aria-pressed="' + (sel.system === s.id) + '"><b>' + esc(s.name) + '</b><span class="big">' + s.total_problems + '</span> problem' + (s.total_problems === 1 ? '' : 's') + (s.minutes_lost ? ', ' + s.minutes_lost + ' min lost' : '') + '<div class="mut">' + s.runs + ' run' + (s.runs === 1 ? '' : 's') + (s.runs ? ', ' + s.runs_with_problems + ' reported a problem' : '') + '</div>' +
+    (s.built_with.length && s.id !== 'unknown' ? '<div class="mut">' + esc(s.built_with.join(', ')) + '</div>' : '') + (s.top.length ? '<ol>' + s.top.map((t) => '<li>' + esc(t.title) + ' <span class="mut">' + t.count + (t.count === 1 ? ' time' : ' times') + '</span></li>').join('') + '</ol>' : '<p class="mut">' + (s.runs ? 'None reported.' : 'No runs yet.') + '</p>') + '</button>').join('') + '</div></div>';
 }
 async function load() {
   const [o, p] = await Promise.all([get('api/dash/overview?' + qs()), get('api/dash/problems?' + qs())]);
@@ -116,19 +124,21 @@ async function load() {
   fill($('fPerson'), o.people.map((x) => [x.name, x.name + ' (' + x.runs + ')']), sel.person, 'Everyone');
   fill($('fGame'), o.games.map((g) => [g.id, g.name + ' (' + g.runs + ')']), sel.game, 'All games');
   fill($('fModel'), o.models.map((m) => [m.name, m.name + ' (' + m.runs + ')']), sel.model, 'All models');
+  fill($('fSystem'), o.systems.map((s) => [s.id, s.name + ' (' + s.runs + ')']), sel.system, 'All systems');
   $('fPeriod').classList.toggle('on', sel.period !== '0');
-  $('clear').hidden = !(sel.person || sel.game || sel.model || sel.period !== '0');
+  $('clear').hidden = !(sel.person || sel.game || sel.model || sel.system || sel.period !== '0');
   $('upd').textContent = 'Updated ' + new Date(p.as_of).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   $('summary').innerHTML = '<b>' + p.total_problems + '</b> problem' + (p.total_problems === 1 ? '' : 's') + ' across <b>' + p.runs + '</b> run' + (p.runs === 1 ? '' : 's') + (p.follow_ups_left_out ? ' (' + p.follow_ups_left_out + ' times the person stepped in are left out: that is them talking, not something breaking)' : '') + '.';
-  $('out').innerHTML = section('By type of problem', 'worst first, in plain English', p.by_type, 'Problem') + section('By where in the build they fell', 'the stage the problem was logged against: planning, building, testing, fixing, publishing', p.by_phase, 'Where in the build');
-  const n = p.data_notes, bits = [];
+  $('out').innerHTML = systems(p.by_system) + section('By type of problem', 'worst first, in plain English', p.by_type, 'Problem') + section('By where in the build they fell', 'the stage the problem was logged against: planning, building, testing, fixing, publishing', p.by_phase, 'Where in the build');
+  const n = p.data_notes, bits = ['A run that reported no problem may have had some: builds a program ran by itself could not send problems before 29 December 2026.'];
   if (n.no_stage_match) bits.push(n.no_stage_match + ' of ' + p.total_problems + ' problems did not name a stage that matches one the run logged, so they sit under "Stage not recorded".');
   if (n.no_minutes_lost) bits.push(n.no_minutes_lost + ' problems have no minutes-lost figure, so they count as 0 minutes (they still count in Times).');
   bits.push('The type comes from rules that read the error text; it is rough, and anything unmatched is "Something else went wrong". Gameplay problems are not separated yet: the reporter does not tag a problem as gameplay, only the stage it happened in.');
   $('notes').textContent = bits.join(' ');
 }
-for (const [id, k] of [['fPerson', 'person'], ['fGame', 'game'], ['fModel', 'model'], ['fPeriod', 'period']]) $(id).addEventListener('change', (e) => { sel[k] = e.target.value; load(); });
-$('clear').addEventListener('click', () => { Object.assign(sel, { person: '', game: '', model: '', period: '0' }); $('fPeriod').value = '0'; load(); });
+for (const [id, k] of [['fPerson', 'person'], ['fGame', 'game'], ['fModel', 'model'], ['fSystem', 'system'], ['fPeriod', 'period']]) $(id).addEventListener('change', (e) => { sel[k] = e.target.value; load(); });
+$('clear').addEventListener('click', () => { Object.assign(sel, { person: '', game: '', model: '', system: '', period: '0' }); $('fPeriod').value = '0'; load(); });
+$('out').addEventListener('click', (e) => { const b = e.target.closest('[data-system]'); if (b) { sel.system = sel.system === b.dataset.system ? '' : b.dataset.system; load(); } });
 load();
 </script>
 </body>

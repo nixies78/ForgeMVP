@@ -36,7 +36,7 @@ export const TOOL_DEFS = [
         what_building: str('Optional: one or two lines on what the game is and what is being built. Shown on the dashboard.'),
         reporter: str('Optional: the name of the person running this build, for the dashboard.'),
         engine: { type: 'string', enum: ['uefn', 'unreal', 'unity', 'godot', 'other'] },
-        engine_version: str('Engine version, for example 44.00.'),
+        engine_version: str('Engine version, for example 44.00. With engine other: what the game is built with, for example "Web: three.js".'),
         agent: str('The AI agent, for example Claude Code.'),
         model: str('The AI model in use.'),
         versions: { type: 'object', description: 'Versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },

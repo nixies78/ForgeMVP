@@ -807,7 +807,7 @@ test('a ForgeBench key: made only by the signed-in dashboard; each run names its
   for (const o of [{}, { bearer: TEAM }, { bearer: plain }]) assert.equal((await make(o)).status, 401);
   const key = (await make({ cookie })).json.mcpServers['forge-build-reporter'].headers.Authorization.slice(7);
   /* the free check */
-  const c = (await check(key)).json; assert.equal(c.ok, true); assert.deepEqual(c.groups, ['control', 'control-assets', 'test', 'benchmark']); assert.ok(c.features.includes('at'));
+  const c = (await check(key)).json; assert.equal(c.ok, true); assert.deepEqual(c.groups, ['control', 'control-assets', 'test', 'benchmark', 'ai-choice']); assert.ok(c.features.includes('at'));
   for (const k of [plain, odd]) assert.deepEqual((await check(k)).json.features, [], 'an open key never gets these');
   assert.equal((await check()).status, 401); assert.equal((await check(key.slice(0, -1) + (key.endsWith('A') ? 'B' : 'A'))).status, 401); assert.equal((await s.store.list('builds')).length, 0);
   const tool = async (bearer, name, args) => { const r = (await s.call('/mcp', { method: 'POST', bearer, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json.result; return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
@@ -841,7 +841,7 @@ test('a ForgeBench key: made only by the signed-in dashboard; each run names its
   const before = JSON.stringify([await s.store.get('builds', o), await s.store.list('stages', { build_code: o })]);
   for (const [n, x] of [['finish_run', { outcome: 'partial' }], ['log_stage', { stage: 'building', status: 'done' }], ['record_review', { event_id: 'r', kind: 'gate', gate_passed: 1, gate_total: 1 }]]) assert.match((await tool(key, n, { build_code: o, ...x })).error, /not started with a ForgeBench key/);
   assert.equal(JSON.stringify([await s.store.get('builds', o), await s.store.list('stages', { build_code: o })]), before);
-  for (const n of ['find_asset', 'list_upgrades', 'report_problem']) assert.match((await tool(key, n, { build_code: code, error: 'x' })).error, /can't use/);
+  for (const n of ['find_asset', 'list_upgrades', 'request_asset', 'report_library_asset', 'suggest_upgrade', 'log_human_input']) assert.match((await tool(key, n, { build_code: code, error: 'x' })).error, /can't use/);
   /* the other order: added from a file first, then reported. The same run comes back and stays as it is; the same name on another computer is another run */
   const file = { run: 'Demo_R02', group: 'control', game: 'Demo', computer: 'laptop-1', started_at: '2026-12-18T08:00:00Z', ended_at: '2026-12-18T08:30:00Z' }; await s.call('/api/dash/earlier-runs', { method: 'POST', cookie, body: { runs: [file], confirm: true } });
   const two = { ...first, run_id: 'laptop-1/Demo_R02', at: '2026-12-18T08:03:00Z', versions: { run: 'Demo_R02', computer: 'laptop-1' } }, n0 = (await s.store.list('builds')).length, got = await tool(key, 'start_run', two);

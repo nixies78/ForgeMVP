@@ -165,6 +165,23 @@ export function createLibrary(store, { stamp }) {
   }
 
   /**
+   * A program adds what a run it reported used. Add only: a new entry always waits as unverified, and one that is there already is left exactly as it is,
+   * with a line in its history. A web game's own file ("models/tree.glb") has no engine path, so it is kept under the game.
+   */
+  async function addOnly(a, build) {
+    const raw = str(a.path, 320) || '', own = build.engine !== 'uefn' && build.engine !== 'unreal' && !raw.startsWith('/');
+    const file = own && raw && !/^[a-z][a-z0-9+.-]*:|\\|(?:^|\/)\.\.(?:\/|$)/i.test(raw) ? `/${build.game_id}/${raw.replace(/^\.\//, '').replace(/\s+/g, '%20')}` : raw, p = checkPath(file);
+    if (!p) return { error: 'path must be a full content path like /Game/Props/SM_Crate, or the file\'s path inside the project for a game built without Unreal' };
+    const id = libId(build.engine || 'uefn', p), have = await store.get('library_assets', id);
+    if (!have) {
+      const made = await add({ ...a, path: p, placed: false, source: a.source || (build.engine === 'uefn' ? undefined : 'made-in-build'), engine_version: build.engine_version }, build);
+      return made.error ? made : { path: p, status: 'unverified', created: true };
+    }
+    if (!(await store.list('library_events', { lib_id: id, build_code: build.build_code }, { limit: 1 })).length) await event(id, 'used', { build_code: build.build_code, engine_version: build.engine_version, note: 'reported with a ForgeBench key' });
+    return { path: p, created: false, note: 'already in the library: nothing in it was changed' };
+  }
+
+  /**
    * A build reports on an entry: used, works, missing, broken, wrong-info, too-heavy or looks (score 1-5).
    * `details` (tags, zones, genres, size, size_m, memory_kb, theme, title, notes) are merged in with any outcome.
    */
@@ -278,8 +295,8 @@ export function createLibrary(store, { stamp }) {
 
   /** Every entry, for the library page and the export (people only). `staleFor`: mark entries not checked on that version. */
   async function listAll({ engine = 'uefn', staleFor = null } = {}) {
-    const rows = await store.list('library_assets', { engine }, { limit: 5000 });
-    return rows.sort((x, y) => (x.theme || '').localeCompare(y.theme || '') || x.path.localeCompare(y.path)).map((x) => ({ ...view(x, staleFor), flags: Number(x.flag_count || 0), added_by_build: x.added_by_build, updated_at: x.updated_at ? new Date(x.updated_at).toISOString() : null }));
+    const rows = await store.list('library_assets', engine === 'all' ? {} : { engine }, { limit: 5000 });
+    return rows.sort((x, y) => (x.theme || '').localeCompare(y.theme || '') || x.path.localeCompare(y.path)).map((x) => ({ ...view(x, staleFor), engine: x.engine, flags: Number(x.flag_count || 0), added_by_build: x.added_by_build, updated_at: x.updated_at ? new Date(x.updated_at).toISOString() : null }));
   }
 
   async function history(p, { engine = 'uefn' } = {}) {
@@ -289,5 +306,5 @@ export function createLibrary(store, { stamp }) {
       .map((e) => ({ event: e.event, build_code: e.build_code, engine_version: e.engine_version, score: e.score, note: e.note, at: new Date(e.created_at).toISOString() }));
   }
 
-  return { find, add, report, importEntries, review, listAll, history };
+  return { find, add, addOnly, report, importEntries, review, listAll, history };
 }

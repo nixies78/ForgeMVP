@@ -9,6 +9,8 @@ import { takenAt } from './screenshots.mjs';
 import { createGameMerger } from './game-merge.mjs';
 import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
+import { systemOf } from './systems.mjs';
+import { scrub, scrubAll } from './scrub.mjs';
 
 export const TOOLS_VERSION = '1.2.0';
 export const KIT_VERSION = '1.3.0';
@@ -49,7 +51,9 @@ export function createService(store, { now = () => new Date() } = {}) {
   const isBench = (ctx, b) => Boolean(ctx.identity && ctx.identity.bench && (!b || (b.versions && b.versions.unattended)));
   /* Two copies of one report can arrive at the same moment: the id is worked out from the report, so the database keeps only the first. */
   const insertOnce = async (table, id, row) => { try { await store.insert(table, row); } catch (e) { if (!await store.get(table, id)) throw e; } };
-  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run', 'log_change', 'label_run', 'mark_finished'], SAME_START = 10 * 60000;
+  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run', 'log_change', 'label_run', 'mark_finished', 'report_problem', 'add_library_asset'], SAME_START = 10 * 60000;
+  /** The most problems, and the most library entries, one run may add with a ForgeBench key. */
+  const MOST_ADDED = 200;
   /** The settings a run was built with, so two Controls can be told apart by what was different. Plain values only. */
   const cleanSettings = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).slice(0, 16).map(([k, x]) => [String(k).slice(0, 40), typeof x === 'number' && Number.isFinite(x) ? x : Array.isArray(x) ? x.slice(0, 12).map((y) => String(y).slice(0, 60)) : text(x, 300)])) : null);
   const CHANGE_TYPES = ['bug', 'missing', 'change'], CHANGE_STATES = ['open', 'again', 'fixed', 'put_back', 'dropped'];
@@ -120,7 +124,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       await insertOnce('builds', code, {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
         change_reason: text(a.change_reason, 1000), harness: text(ctx.harness || a.harness, 80), agent: text(a.agent, 80), model: text(a.model, 120),
-        engine, engine_version: text(a.engine_version, 40), reporter, what_building: text(a.what_building, 600), cohort: root ? root.cohort : bench ? a.cohort : ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: at, status: 'running', versions
+        engine, engine_version: text(a.engine_version, 80), reporter, what_building: text(a.what_building, 600), cohort: root ? root.cohort : bench ? a.cohort : ctx.identity ? (ctx.identity.group || null) : (GROUPS.includes(a.cohort) ? a.cohort : null), started_at: at, status: 'running', versions
       });
       return { build_code: code, game_id: game.game_id, revision_no: revisionNo, harness: text(ctx.harness || a.harness, 80), message: 'Recorded. Report each stage with log_stage and each error with report_problem.' };
     },
@@ -162,8 +166,18 @@ export function createService(store, { now = () => new Date() } = {}) {
       return { recorded: true };
     },
 
-    async report_problem(a) {
+    async report_problem(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
+      if (isBench(ctx, b)) {
+        /* Add only: the same problem sent again changes nothing. 'metrics' is where a run's tokens are kept, so nothing else may go there. */
+        const x = scrubAll({ stage: text(a.stage, 80), error: need(a.error, 'error', 4000), cause: text(a.cause, 2000), fix: text(a.fix, 2000) });
+        if (/^metrics$/i.test(x.stage || '')) throw new ToolError('stage can\'t be metrics');
+        const pid = 'P-' + shortHash(b.build_code, 'problem', text(a.event_id, 200) || JSON.stringify([x.stage, x.error])).slice(0, 24);
+        if (await store.get('problems', pid)) return { recorded: true, note: 'already recorded' };
+        if ((await store.list('problems', { build_code: b.build_code }, { limit: 5000 })).length >= MOST_ADDED) throw new ToolError(`This run already has ${MOST_ADDED} problems. No more can be added.`);
+        await insertOnce('problems', pid, { id: pid, build_code: b.build_code, ...x, minutes_lost: num(a.minutes), created_at: timeOf(a.at) });
+        return { recorded: true };
+      }
       const id = newId();
       await store.insert('problems', {
         id, build_code: b.build_code, stage: text(a.stage, 80), error: need(a.error, 'error', 4000),
@@ -286,8 +300,12 @@ export function createService(store, { now = () => new Date() } = {}) {
     },
 
     /** A build adds an asset it found in the editor (or made) to the shared library. Known paths are merged. */
-    async add_library_asset(a) {
+    async add_library_asset(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
+      if (isBench(ctx, b)) {
+        if ((await store.list('library_events', { build_code: b.build_code }, { limit: 5000 })).length >= MOST_ADDED) throw new ToolError(`This run already has ${MOST_ADDED} library entries. No more can be added.`);
+        return libOut(await library.addOnly(scrubAll({ ...a, thumbnail_uri: undefined }), b));
+      }
       return libOut(await library.add(a, b));
     },
 
@@ -373,7 +391,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       const libEvents = await store.list('library_events', { build_code: b.build_code }, { limit: 5000 });
       out.push({
         build_code: b.build_code, game_id: b.game_id, game: (g && g.name) || null, revision_no: b.revision_no, revision_of: b.revision_of, change_reason: b.change_reason,
-        harness: b.harness, model: b.model, engine: b.engine, engine_version: b.engine_version, started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null,
+        harness: b.harness, model: b.model, engine: b.engine, engine_version: b.engine_version, system: systemOf(b).label, started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null,
         minutes: minutes(b.started_at, b.ended_at), status: b.status, outcome: b.outcome, versions: b.versions,
         stages: stages.map((s) => ({ name: s.name, status: s.status, minutes: minutes(s.started_at, s.ended_at) })),
         problems: problems.map((p) => ({ id: p.id, stage: p.stage, error: p.error, cause: p.cause, fix: p.fix, minutes_lost: p.minutes_lost === null ? null : Number(p.minutes_lost), upgrades: upgradeOf.get(p.id) || [] })),
@@ -400,7 +418,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       else if (tool === 'finish_run') bits.push(text(args.outcome, 20) || '');
       else if (tool === 'request_asset' || tool === 'add_library_asset') bits.push(text(args.title || args.path, 100) || '');
       if (error) bits.push(`(${String(error).slice(0, 80)})`);
-      await store.insert('reports', { id: newId(), at: at || stamp(), build_code: b ? b.build_code : null, game_id: b ? b.game_id : (result && result.game_id) || null, reporter: (b && b.reporter) || text(identity && identity.name, 60) || text(args.reporter, 60), tool: String(tool).slice(0, 60), harness: text(harness, 80), ok: Boolean(ok), ms: Number.isFinite(ms) ? Math.round(ms) : null, detail: text(bits.filter(Boolean).join(' '), 200) });
+      await store.insert('reports', { id: newId(), at: at || stamp(), build_code: b ? b.build_code : null, game_id: b ? b.game_id : (result && result.game_id) || null, reporter: (b && b.reporter) || text(identity && identity.name, 60) || text(args.reporter, 60), tool: String(tool).slice(0, 60), harness: text(harness, 80), ok: Boolean(ok), ms: Number.isFinite(ms) ? Math.round(ms) : null, detail: text(scrub(bits.filter(Boolean).join(' ')), 200) });
     } catch { /* logging must never break a report */ }
   }
 

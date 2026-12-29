@@ -19,7 +19,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createService, ToolError, KIT_VERSION, TOOLS_VERSION } from './service.mjs';
 import { createMcp } from './mcp.mjs';
-import { createReportKeys, GROUPS, cleanName } from './report-key.mjs';
+import { createReportKeys, GROUPS, KEY_GROUPS, cleanName } from './report-key.mjs';
 import { LIBRARY_VERSION } from './library.mjs';
 import { parseAssetPlan, assetPlanText } from './kit-assets.mjs';
 import { createScreenshots, ShotError } from './screenshots.mjs';
@@ -123,7 +123,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (req.method !== 'GET') return json(res, 405, { error: 'GET only' }, { Allow: 'GET' });
         const who = keys.verify(givenCode(req).toString()); if (!who) return void gate(req, res);
         let storeOk = true; try { await store.list('builds', {}, { limit: 1 }); } catch { storeOk = false; }
-        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings'] : [] });
+        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings', 'problems', 'assets'] : [] });
       }
 
       if (p === '/api/run-pictures') {
@@ -232,7 +232,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       /* The asset library, for people and the upkeep tool (tools/asset-library.mjs). Agents use the MCP tools instead. */
       if (p.startsWith('/api/library')) {
         if (!gate(req, res, { view: req.method === 'GET' })) return;
-        const engine = String(url.searchParams.get('engine') || 'uefn').replace(/[^a-z]/g, '').slice(0, 12) || 'uefn';
+        const engine = String(url.searchParams.get('engine') || 'uefn').replace(/[^a-z]/g, '').slice(0, 12) || 'uefn'; // 'all' for the page, which shows every system's entries
         const asked = (e) => { throw new ToolError(e.message); };
         if (p === '/api/library' && req.method === 'GET') {
           const staleFor = String(url.searchParams.get('stale_for') || '').replace(/[^0-9.]/g, '').slice(0, 20) || null;
@@ -258,7 +258,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         const name = cleanName(url.searchParams.get('name'));
         if (!name) return json(res, 400, { error: 'Say whose runs these are: ?name=<first name>' }, { 'Access-Control-Allow-Origin': '*' });
         const group = String(url.searchParams.get('group') || '');
-        const token = keys.mint({ name, group: GROUPS.includes(group) ? group : null });
+        const token = keys.mint({ name, group: KEY_GROUPS.includes(group) ? group : null });
         return json(res, 200, { mcpServers: { 'forge-build-reporter': { type: 'http', url: `${baseUrl(req)}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }, { 'Access-Control-Allow-Origin': '*' });
       }
 

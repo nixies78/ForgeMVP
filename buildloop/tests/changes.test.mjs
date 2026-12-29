@@ -39,20 +39,20 @@ for (const [kind, open] of Object.entries(stores)) test(`changes on ${kind}: cou
   const other = await run('Else_R01', '08:00', '08:05', 1, { game_name: 'Else' }), el = JSON.stringify(await store.get('builds', other));
   await t.label_run({ build_code: first, copies: 'Doom clone', title: 'Cinderhold' }, ctx); await t.label_run({ build_code: first, copies: 'Doom clone', title: 'Cinderhold' }, ctx);
   let o = await dash.overview({}); assert.ok(o.runs.filter((r) => r.code !== other).every((r) => r.game === 'Doom clone' && r.title === 'Cinderhold')); assert.equal(JSON.stringify(await store.get('builds', other)), el);
-  const gr = o.game_rows.find((x) => x.game === 'Doom clone'); assert.equal(gr.needed, 3); assert.deepEqual(gr.titles, ['Cinderhold']); assert.equal(o.game_rows.some((x) => x.game === 'Cinder'), false);
+  const gr = o.game_rows.find((x) => x.game === 'Doom clone'); assert.equal(gr.needed, 3); assert.equal(gr.faults, 2, 'a bug and something missing'); assert.equal(gr.follow_ups, 1, 'a new wish is not a fault'); assert.deepEqual(gr.titles, ['Cinderhold']); assert.equal(o.game_rows.some((x) => x.game === 'Cinder'), false);
   assert.equal((await t.label_run({ build_code: first, undo: true }, ctx)).labelled, false);
   assert.equal(JSON.stringify((await store.list('builds')).filter((b) => b.build_code !== other).map((b) => [b.build_code, b.game_id]).sort()), before); assert.deepEqual((await store.get('builds', first)).versions, was); assert.equal((await store.get('games', home)).merged_into || null, null);
   await t.label_run({ build_code: first, copies: 'Doom clone', title: 'Cinderhold' }, ctx);
   /* the same game three ways, from another computer, told apart by settings */
   const again = await run('Dread_R01', '15:00', '15:30', 5, { game_name: 'Doom clone', title: 'Dreadkeep', reporter: 'laptop', settings: { model: 'claude-opus-5-6', minutes: 45, asset_services: [] } });
-  o = await dash.overview({}); let sg = o.same_game.find((x) => x.game === 'Doom clone'); assert.deepEqual(sg.groups.map((x) => [x.name, x.builds]), [['Control', 2], ['Control + assets', 0], ['Test', 0]]);
+  o = await dash.overview({}); let sg = o.same_game.find((x) => x.game === 'Doom clone'); assert.deepEqual(sg.groups.map((x) => [x.name, x.builds]), [['Control', 2], ['Control + assets', 0], ['Test', 0], ["AI's choice (no Unreal)", 0]]);
   assert.deepEqual(sg.groups[0].list.find((b) => b.code === again).different, [{ what: 'Time limit (min)', value: '45' }]); assert.equal(sg.groups[0].needed, 1.5);
   const art = await run('Gloom_R01', '16:00', '16:20', 4, { game_name: 'Doom clone', title: 'Gloom', cohort: 'control-assets', settings: { asset_services: ['images'], asset_usd: 5 } }, { asset_usd: 1.25 });
   await run('Forged_R01', '17:00', '17:20', 3, { game_name: 'Doom clone', title: 'Forged', cohort: 'test' });
-  o = await dash.overview({}); sg = o.same_game.find((x) => x.game === 'Doom clone'); assert.deepEqual(sg.groups.map((x) => x.builds), [2, 1, 1]); assert.equal(sg.groups[1].assets_usd, 1.25); assert.equal(sg.groups[1].total_usd, 5.25);
+  o = await dash.overview({}); sg = o.same_game.find((x) => x.game === 'Doom clone'); assert.deepEqual(sg.groups.map((x) => x.builds), [2, 1, 1, 0]); assert.equal(sg.groups[1].assets_usd, 1.25); assert.equal(sg.groups[1].total_usd, 5.25);
   assert.equal(o.kpis.spend ? o.kpis.spend.usd : o.spend.usd, 12.58 + 1 + 5 + 5.25 + 3);
   assert.equal((await dash.overview({ cohort: 'control-assets' })).runs.length, 1); assert.equal((await dash.run(art)).build.total.assets_usd, 1.25);
-  const gd = await dash.game(sg.game_id); assert.equal(gd.builds.length, 4); assert.equal(gd.same_game.groups.length, 3);
+  const gd = await dash.game(sg.game_id); assert.equal(gd.builds.length, 4); assert.equal(gd.same_game.groups.length, 4);
   /* refused: a change to a change, a wrong type, missing words, an ordinary key, and a change to a run this key didn't start */
   for (const [f, why] of [[() => t.log_change({ build_code: c2, request_no: 'C09', words: 'x', type: 'bug' }, ctx), /not the first build/], [() => ask('C09', 'x', 'moan'), /type must be/], [() => ask('C09', '', 'bug'), /words/], [() => t.log_change({ build_code: first, request_no: 'C09', words: 'x', type: 'bug' }, { identity: { name: 'pc', group: 'control' } }), /./], [() => t.label_run({ build_code: first, copies: 'Chess' }, {}), /./], [() => t.mark_finished({ build_code: first }, {}), /./]]) await assert.rejects(f, why);
   const plain = (await t.start_run({ game_name: 'Mine', engine: 'unreal', reporter: 'sam', title: 'x', change_of: first, settings: { a: 1 } }, {})).build_code, pv = (await store.get('builds', plain)).versions; assert.ok(!pv.change_of && !pv.title && !pv.settings);

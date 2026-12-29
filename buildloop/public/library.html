@@ -34,11 +34,12 @@ Builds add and report entries themselves; use this page to look, retire an entry
   <div class="filters">
     <label>Search <input id="q" placeholder="words, tags or path"></label>
     <label>Status <select id="status"><option value="">working (not broken or retired)</option><option>verified</option><option>unverified</option><option>flagged</option><option>broken</option><option>retired</option><option value="*">everything</option></select></label>
+    <label>System <select id="sys"><option value="">any</option></select></label>
     <label>Theme <select id="theme"><option value="">any</option></select></label>
     <label>Not yet checked on version <input id="ver" size="8" placeholder="e.g. 45.00"></label>
   </div>
   <div class="wrap"><table>
-    <thead><tr><th>Status</th><th>Theme</th><th>Kind</th><th>What it is</th><th>Path</th><th>Fits</th><th>Size</th><th>Checked on</th><th>Uses</th><th>Look</th><th>Flags</th></tr></thead>
+    <thead><tr><th>Status</th><th>System</th><th>Theme</th><th>Kind</th><th>What it is</th><th>Path</th><th>Fits</th><th>Size</th><th>Checked on</th><th>Uses</th><th>Look</th><th>Flags</th></tr></thead>
     <tbody id="rows"></tbody>
   </table></div>
 </div>
@@ -46,6 +47,7 @@ Builds add and report entries themselves; use this page to look, retire an entry
   const $ = (id) => document.getElementById(id);
   let code = '';
   let entries = [];
+  const SYSTEM = { uefn: 'UEFN', unreal: 'Unreal', unity: 'Unity', godot: 'Godot', other: "AI's choice" };
   const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; };
   const api = (p, opts = {}) => fetch(p, { ...opts, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(code ? { Authorization: `Bearer ${code}` } : {}) } });
 
@@ -53,13 +55,15 @@ Builds add and report entries themselves; use this page to look, retire an entry
     code = c;
     $('msg').textContent = silent ? '' : 'Loading...';
     const ver = $('ver').value.trim();
-    const res = await api(`api/library${ver ? `?stale_for=${encodeURIComponent(ver)}` : ''}`);
+    const res = await api(`api/library?engine=all${ver ? `&stale_for=${encodeURIComponent(ver)}` : ''}`);
     if (!res.ok && silent) { $('gate').hidden = false; return false; }
     if (!res.ok) { $('msg').textContent = res.status === 401 ? 'That code was not accepted.' : 'Could not load the library.'; return; }
     entries = (await res.json()).entries;
     if (code) localStorage.setItem('buildloop.code', code);
     $('gate').hidden = true; /* signed in (PIN session or a saved code): no code box */
     const themes = [...new Set(entries.map((e) => e.theme).filter(Boolean))].sort();
+    const sys = [...new Set(entries.map((e) => e.engine))].sort(), had = $('sys').value;
+    $('sys').replaceChildren(Object.assign(el('option', 'any'), { value: '' }), ...sys.map((s) => Object.assign(el('option', SYSTEM[s] || s), { value: s }))); $('sys').value = sys.includes(had) ? had : '';
     const keep = $('theme').value;
     $('theme').replaceChildren(el('option', 'any'), ...themes.map((t) => el('option', t)));
     $('theme').options[0].value = '';
@@ -71,14 +75,14 @@ Builds add and report entries themselves; use this page to look, retire an entry
   function draw() {
     const q = $('q').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const st = $('status').value;
-    const th = $('theme').value;
+    const th = $('theme').value, sy = $('sys').value;
     const shown = entries.filter((e) => (st === '*' ? true : st ? e.status === st : !['broken', 'retired'].includes(e.status)))
-      .filter((e) => !th || e.theme === th)
+      .filter((e) => (!th || e.theme === th) && (!sy || e.engine === sy))
       .filter((e) => q.every((w) => `${e.title} ${e.path} ${e.tags.join(' ')} ${e.zones.join(' ')} ${e.genres.join(' ')} ${e.kind}`.toLowerCase().includes(w)));
     const rows = $('rows'); rows.replaceChildren();
     for (const e of shown) {
       const tr = document.createElement('tr');
-      tr.append(el('td', e.status, `s-${e.status}`), el('td', e.theme), el('td', e.kind));
+      tr.append(el('td', e.status, `s-${e.status}`), el('td', SYSTEM[e.engine] || e.engine), el('td', e.theme), el('td', e.kind));
       const what = el('td');
       const d = document.createElement('details');
       d.append(el('summary', e.title || '(no caption)'));
@@ -92,7 +96,7 @@ Builds add and report entries themselves; use this page to look, retire an entry
       d.append(editor(e));
       d.addEventListener('toggle', async () => {
         if (!d.open || hist.dataset.done) return;
-        const r = await api(`api/library/history?path=${encodeURIComponent(e.path)}`);
+        const r = await api(`api/library/history?engine=${encodeURIComponent(e.engine)}&path=${encodeURIComponent(e.path)}`);
         if (!r.ok) return;
         hist.dataset.done = '1';
         hist.replaceChildren(el('strong', 'History'), ...(await r.json()).events.map((h) => el('div', `${h.at.slice(0, 16).replace('T', ' ')} ${h.event}${h.engine_version ? ` on ${h.engine_version}` : ''}${h.score ? ` (${h.score}/5)` : ''}${h.build_code ? ` by ${h.build_code}` : ''}${h.note ? `: ${h.note}` : ''}`)));
@@ -100,7 +104,7 @@ Builds add and report entries themselves; use this page to look, retire an entry
       what.append(d);
       tr.append(what, el('td', e.path, 'path'), el('td', [...e.zones, ...e.genres].join(', ')),
         el('td', e.size_m ? `${e.size || ''} ${e.size_m.x}x${e.size_m.y}x${e.size_m.z} m` : e.size), el('td'), el('td', e.uses), el('td', e.score), el('td', e.flags));
-      const chk = tr.children[7];
+      const chk = tr.children[8];
       chk.textContent = e.checked_on || '-';
       if (e.stale) chk.append(el('div', 'not checked on this version', 'stale'));
       rows.append(tr);
@@ -123,7 +127,7 @@ Builds add and report entries themselves; use this page to look, retire an entry
       ev.preventDefault();
       const body = { path: e.path, status: st.value, note: note.value.trim() || undefined, replaced_by: rep.value.trim() || null };
       if (ver.value.trim()) body.engine_version = ver.value.trim();
-      const r = await api('api/library/review', { method: 'POST', body: JSON.stringify(body) });
+      const r = await api(`api/library/review?engine=${encodeURIComponent(e.engine)}`, { method: 'POST', body: JSON.stringify(body) });
       btn.textContent = r.ok ? 'Saved' : 'Not saved';
       if (r.ok) setTimeout(() => load(code), 400);
     });
@@ -131,7 +135,7 @@ Builds add and report entries themselves; use this page to look, retire an entry
   }
 
   $('gate').addEventListener('submit', (e) => { e.preventDefault(); load($('code').value.trim()); });
-  for (const id of ['q', 'status', 'theme']) $(id).addEventListener('input', draw);
+  for (const id of ['q', 'status', 'sys', 'theme']) $(id).addEventListener('input', draw);
   $('ver').addEventListener('change', () => load(code));
   (async () => { const saved = localStorage.getItem('buildloop.code'); if (await load('', true) === false && saved) await load(saved, true); })();
 </script>
