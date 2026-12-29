@@ -287,7 +287,7 @@ export function recordFromState(state) {
     ...(d.walk && d.walk.picks ? { lookPicks: d.walk.picks } : {}),
     ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
     ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim(), ...(d.walk.foeRole ? { foeRole: d.walk.foeRole } : {}) } : {}),
-    ...(realHistory(d) ? { realHistory: true } : {}),
+    ...(realHistory(d) ? { realHistory: realHistory(d) } : {}),
     /* The everyday enemies: words only, the sketches stay with the game. */
     ...(d.walk && mobsOf(state).length ? { enemies: mobsOf(state).map(({ pics, ...x }) => x) } : {}),
     paletteOwn: d.paletteOwn || null,

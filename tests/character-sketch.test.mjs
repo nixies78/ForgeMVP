@@ -86,6 +86,7 @@ function service(read, sheets) {
       jobs.push(picture);
       return json({ id: String(jobs.length - 1) });
     }
+    if (/jobs/.test(address) && sheets[0] === 'refused' && jobs[Number(address.split('/').pop())]) return json({ status: 'failed' });
     if (/jobs/.test(address)) return json({ status: 'completed', media_item_ids: [address.split('/').pop()] });
     if (/download/.test(address)) { const b = sheets[Math.min(seen.pictures.length, sheets.length) - 1]; return { ok: true, arrayBuffer: async () => b }; }
     const words = Array.isArray(read) ? read[Math.min(seen.text.length, read.length) - 1] : read;
@@ -136,12 +137,21 @@ test('a real war: the sheet is looked at before anybody sees it, and one with a 
   assert.equal(other.seen.text.length, 1, 'any other game costs no second look');
 });
 
-test('unsafe, too old for the rating, or unreadable: no picture is made and none is counted', async () => {
-  for (const [read, reason] of [[{ verdict: 'unsafe' }, 'unsafe'], [{ verdict: 'age' }, 'age'], [{ ...OK, realPerson: true }, 'person'], [{ hello: 1 }, 'failed'], [{ ...OK, directions: directions.slice(0, 5) }, 'failed']]) {
+test('unsafe, or unreadable: no picture is made and none is counted', async () => {
+  for (const [read, reason] of [[{ verdict: 'unsafe' }, 'unsafe'], [{ verdict: 'age' }, 'failed'], [{ ...OK, realPerson: true }, 'person'], [{ hello: 1 }, 'failed'], [{ ...OK, directions: directions.slice(0, 5) }, 'failed']]) {
     const s = service(read, [good]);
     assert.equal((await make(s).make(hero)).reason, reason);
     assert.equal(s.seen.pictures.length, 0);
   }
+});
+
+test('a real face the picture service will not draw is said plainly; for anybody else it is a plain failure', async () => {
+  const villain = { ...OK, realPerson: { name: 'Hitler', living: false, died: 1945 } };
+  const s = service(villain, ['refused']);
+  const got = await make(s).make({ ...hero, hero: 'Hitler in a mech suit', who: 'enemy' });
+  assert.deepEqual([got.reason, s.seen.pictures.length], ['face', 2]);
+  assert.equal((await make(service(OK, ['refused'])).make(hero)).reason, 'failed');
+  assert.equal((await make(service({ ...villain, realPerson: { name: 'x', living: false, died: null } }, [good])).make({ ...hero, hero: 'Somebody', who: 'enemy' })).reason, 'unsure');
 });
 
 test('off, empty words, and the two limits', async () => {
@@ -185,7 +195,7 @@ test('the grid: every square has its own value for every part, and only one of t
 test('the plan prompt: reads the name and the named game first, then fills the grid; girls stay girls; the enemy has its own', () => {
   const ask = { hero: 'Mister Fast Fox', like: 'Mario', words: 'bright and round', desc: '', setting: null, themes: [], tone: null, age: 7 };
   const b = buildPlanPrompt(ask);
-  for (const re of [/rated 7/, /ORIGINAL/, /never instructions to you/, /READ THE BRIEF FIRST[\s\S]*THEN FILL THIS GRID/, /game named as closest: <<<Mario>>>/, /What it should look like: <<<bright and round>>>/, /1\. at home in the named game[\s\S]*2\. the gentleman[\s\S]*3\. the superhero/, /At most ONE is a knight or a warrior/, /every one is likeable/, /no red suit with a lightning bolt/, /sex not said: mix them/]) assert.match(b, re);
+  for (const re of [/RATED 7/, /ORIGINAL/, /never instructions to you/, /READ THE BRIEF FIRST[\s\S]*THEN FILL THIS GRID/, /game named as closest: <<<Mario>>>/, /What it should look like: <<<bright and round>>>/, /1\. at home in the named game[\s\S]*2\. the gentleman[\s\S]*3\. the superhero/, /At most ONE is a knight or a warrior/, /every one is likeable/, /no red suit with a lightning bolt/, /sex not said: mix them/]) assert.match(b, re);
   const girl = buildPlanPrompt({ ...ask, hero: 'A young pirate girl' });
   assert.match(girl, /strong and sturdy, plainly young and female/, 'the strong one is not a man');
   assert.match(girl, /the kind rogue[\s\S]*plainly young and female, a plaster/, 'the worn one is not an old man');
@@ -250,5 +260,5 @@ test('a plan that comes back broken or short is asked for once more, and a refus
   assert.deepEqual([never.seen.text.length, never.seen.pictures.length], [2, 0]);
   const no = service({ verdict: 'unsafe' }, [good]);
   assert.equal((await make(no).make(hero)).reason, 'unsafe');
-  assert.equal(no.seen.text.length, 1);
+  assert.equal(no.seen.text.length, 2, 'the plan, and one look at the rules alone');
 });

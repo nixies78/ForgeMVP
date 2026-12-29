@@ -589,6 +589,14 @@ export function walkActions(ctx, on) {
       if (draw) redraw();
     },
 
+    /** The one click under a milder answer: the rating goes up and the same thing is asked for again. */
+    walkRaiseAge(id, who, drawn = false) {
+      actions.walkAge(id, { draw: false });
+      on.save();
+      if (drawn) actions.walkSketch({ who });
+      else actions.walkIdeas(who);
+    },
+
     walkFeel(id) {
       const d = state.design;
       walkOf(state).feel = true;

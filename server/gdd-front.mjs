@@ -8,6 +8,7 @@
  */
 
 import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { SUBJECTS, withoutLiving } from './their-words.mjs';
 import { describeGame } from '../public/js/business/engine.js';
 import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 
@@ -15,10 +16,11 @@ export const GDD_FRONT_PATH = '/api/gdd-front';
 
 export function buildFrontPrompt(facts, { desc = '', playsLike = '', namedGame = '', answersText = '' } = {}) {
   const line = (label, value) => (value ? `- ${label}: ${value}` : '');
-  return [
+  return withoutLiving([
     'You write the first page of a game design document for a Fortnite (UEFN) island a hobby creator is planning. Plain, concrete words; no hype.',
     'Describe THIS game as the creator described it. If they name a game they are copying (for example "Doom but..."), describe the game they mean in its own terms (its core actions, its enemies, how a run or match goes), adapted to a Fortnite island.',
     'Do not contradict the answers below (players, camera, how it ends). Do not invent features the answers rule out. Everything you write is a draft the creator will check.',
+    SUBJECTS,
     '',
     'THE GAME',
     line('What you do in it, in the creator\'s own words (this wins over the games named)', desc),
@@ -40,7 +42,7 @@ export function buildFrontPrompt(facts, { desc = '', playsLike = '', namedGame =
     '"loopSteps": an array of 3 or 4 steps of the loop, each 1 to 4 words (for example "Enter the arena");',
     '"win": one sentence: how a game, run or match is won or finished;',
     '"lose": one sentence: how a player loses or fails, or "" if they cannot.'
-  ].filter((x) => x !== '').join('\n');
+  ].filter((x) => x !== '').join('\n'));
 }
 
 export function checkFront(obj) {

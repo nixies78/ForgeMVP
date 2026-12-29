@@ -176,11 +176,6 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     ], tally([(record.enemies || []).length ? 'answers' : 'rules', 'rules']));
   }
 
-  /* A real war or a real hate group: Epic's own rules, once, whether or not the enemies have a chapter. */
-  if (record.realHistory) section('realhistory', 'A real war or group: check Epic\'s rules', 'What to know before publishing.', [
-    { type: 'callout', text: `${RULES_LINE} Read them before you build: ${RULES_LINK}` }
-  ], tally(['rules']));
-
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */
   const mock = buildMockups({ lib, record, name: base.meta.name });
@@ -329,6 +324,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     { type: 'titled', title: 'Risks', items: risks.concat(risksCard ? risksCard.lines.map((l) => ({ title: 'Business check', line: l })) : []).slice(0, 8) },
     { type: 'list', title: 'Open questions', items: open.length ? open : ['Nothing is open: every choice was made by the creator.'] },
     { type: 'meter', title: 'How complete is each section', summary: false },
+    record.realHistory ? { type: 'callout', text: `Publishing note: ${RULES_LINE} Epic's rules: ${RULES_LINK}${record.realHistory === 'hate' ? ' Sketches in this document show plain uniforms; a real production would decide on period insignia.' : ''}` } : null,
     { type: 'callout', text: `Text marked "AI draft" was written by an AI from the creator's answers and has not been checked. Everything else comes from the creator's answers or from Forge's rules and library. Device data: ${dataset.title || 'Forge UEFN device data'}${dataset.version ? ` (version ${dataset.version})` : ''}. This is a design document, not Epic's rules; check Epic's current rules before publishing.` }
   ], tally(['rules', 'rules', 'rules']));
 

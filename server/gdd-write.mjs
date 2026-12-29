@@ -10,6 +10,7 @@
  */
 
 import { callGenMedia, cleanStr, createCache, genmediaConfig, hashKey, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { SUBJECTS, withoutLiving } from './their-words.mjs';
 import { describeGame, moneyLine } from '../public/js/business/engine.js';
 import { loadChatContext, sanitizeRecord } from './design-chat.mjs';
 import { rebuildDevices } from '../public/js/guide/resolve.js';
@@ -22,10 +23,11 @@ export function buildPrompt(facts, biz, devices, lib) {
   const line = (label, value) => (value ? `- ${label}: ${value}` : '');
   const money = biz ? moneyLine(biz.money || [], lib) : null;
   const audLabel = (id) => ((lib.business.audiences.find((a) => a.id === id) || {}).label || id);
-  return [
+  return withoutLiving([
     'You are helping a hobby game maker write a game design document for a Fortnite (UEFN) island. Write plain, concrete, friendly prose. No hype, no filler.',
     'Use only what is given below. Do not invent features, numbers, device names or Epic policy. If something is unknown, say it is still open.',
     'Everything you write is a DRAFT the creator will check and edit.',
+    SUBJECTS,
     '',
     'THE GAME',
     line('Name', facts.name), line('What you do in it, in the creator\'s words', facts.desc), line('The games it plays most like (for how it plays only, never its world or look)', facts.playsLike), line('Type', `${facts.type}${facts.category ? ` (${facts.category})` : ''}`),
@@ -51,7 +53,7 @@ export function buildPrompt(facts, biz, devices, lib) {
     '"monetisation": 2 to 3 sentences on how it could earn, matching the plan above, no promises;',
     '"scopeRisks": 3 to 4 sentences on how big it is for this creator and the main things that could go wrong;',
     '"devicesVerse": 3 to 4 sentences on which kinds of devices carry it and where Verse would help, given the creator\'s logic choice.'
-  ].filter((x) => x !== '').join('\n');
+  ].filter((x) => x !== '').join('\n'));
 }
 
 export function checkReply(obj) {

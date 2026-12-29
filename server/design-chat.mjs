@@ -35,6 +35,7 @@ import { cleanBusiness, emptyBusiness, fixMoney } from '../public/js/business/en
 import { LIKE } from '../public/js/route/route-examples.js';
 import { ratingId } from '../public/js/age-rating.js';
 import { callGenMedia, clientAddress, dailyBudget, genmediaConfig } from './genmedia.mjs';
+import { SUBJECTS, withoutLiving } from './their-words.mjs';
 import { chatGameTypeIds, fieldState, panelModel, changedFields, askOrder, FIELDS, valueText, rawValue } from '../public/js/design-fields.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -163,6 +164,7 @@ export function buildSystemPrompt(context, record, { devMode = false } = {}) {
     'Ask only about what really shapes the game and is still unknown: what it is, where it is set, how it should feel, how many play. ONE short question, in "next". When those are all known, ask NOTHING: say in one short sentence that you have the main decisions, and leave "next" null. Leave "set" empty ({}) when nothing new is settled. To clear a value, set it to null.',
     'Keep "reply" to two short sentences at most: what you decided, in plain words about THEIR game (never "record", "field" or ids), then the one question if there is one. Never a long summary.',
     'quickReplies are short answers in plain words (the labels, for example "Medieval fantasy"), never ids with dashes or underscores.',
+    SUBJECTS,
     'Never state Epic rules, payouts or policy as fact unless it is written above; say you are not sure and that the creator should check Epic\'s current rules.'
   );
 
@@ -458,7 +460,7 @@ export async function chatTurn(context, { messages, record }, { env = process.en
   for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
     let text;
     try {
-      text = await callGenMedia({ model: cfg.model, prompt, env, fetchImpl, pollMs, maxTokens: 6000, temperature: 0.4, timeoutMs: 60000, application: 'ForgeMVP design chat' });
+      text = await callGenMedia({ model: cfg.model, prompt: withoutLiving(prompt), env, fetchImpl, pollMs, maxTokens: 6000, temperature: 0.4, timeoutMs: 60000, application: 'ForgeMVP design chat' });
     } catch (error) {
       const m = String((error && error.message) || '');
       if (/401|403/.test(m)) return { status: 502, body: { error: 'Forge could not sign in to the AI service. The key may have expired, or you may need the company network or VPN.' } };

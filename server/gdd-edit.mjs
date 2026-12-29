@@ -11,15 +11,17 @@
  */
 
 import { callGenMedia, cleanStr, genmediaConfig, parseJsonReply, clientAddress, createLimiter, readJsonBody, sendJson } from './genmedia.mjs';
+import { SUBJECTS, withoutLiving } from './their-words.mjs';
 
 export const GDD_EDIT_PATH = '/api/gdd-edit';
 const MAX_FIELDS = 24;
 const MAX_TEXT = 1200;
 
 export function buildPrompt({ name, fields, instruction, history }) {
-  return [
+  return withoutLiving([
     'You edit a game design document for a Fortnite (UEFN) island, for the person who wrote it. Do exactly what they ask, in plain, concrete, friendly prose.',
     'Change only the paragraphs the request needs. Keep everything else as it is. Keep the creator\'s facts; do not invent features, numbers, device names, payouts or Epic rules. If the request cannot be done with these paragraphs, say so in the reply and change nothing.',
+    SUBJECTS,
     `Game: ${cleanStr(name, 80) || 'Untitled game'}`,
     '',
     'PARAGRAPHS (id, label, current text):',
@@ -31,7 +33,7 @@ export function buildPrompt({ name, fields, instruction, history }) {
     'Reply with ONE JSON object only, no markdown, with exactly these keys:',
     '"reply": one or two plain sentences saying what you changed, or why you changed nothing;',
     '"changes": an array of { "id": the paragraph id exactly as given, "text": the full new text of that paragraph }. Empty array when nothing changes.'
-  ].filter((x) => x !== '').join('\n');
+  ].filter((x) => x !== '').join('\n'));
 }
 
 export function checkReply(obj, fields) {

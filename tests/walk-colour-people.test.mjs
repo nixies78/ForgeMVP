@@ -224,7 +224,7 @@ test('the ideas call: four or a plain reason, one more try for a bad reply, and 
   assert.equal((await ask(['sorry'])).reason, 'failed');
   assert.equal((await ask([answer({ realPerson: true })])).reason, 'person');
   assert.equal((await ask([answer({ verdict: 'unsafe' })])).reason, 'unsafe');
-  assert.equal((await ask([answer({ verdict: 'age' })])).reason, 'age');
+  assert.equal((await ask([answer({ verdict: 'age' })])).ok, true, 'ideas that came back are used: the rating never refuses');
   assert.equal((await ask([answer({ existing: true })])).original, true);
   assert.equal((await ask([answer({ ideas: four('').ideas.slice(0, 3) })])).reason, 'failed');
 });

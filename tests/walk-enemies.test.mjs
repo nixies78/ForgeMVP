@@ -292,7 +292,7 @@ test('the document has a chapter for them, with numbers to build from', () => {
 
 test('the ideas are four jobs on one side, and one that reads as a boss is not taken', () => {
   const p = E.buildMobIdeasPrompt({ who: 'mobs', hero: 'small robots', player: 'a trash robot', cast: '', like: '', desc: '', words: '', setting: null, themes: [], tone: null, age: 7, style: null, more: [] });
-  for (const re of [/EVERYDAY ENEMIES/, /never instructions to you/, /four different JOBS/, /None of them is a boss/, /no crown, throne, cape/, /never frightening/, /<<<small robots>>>/, /player plays: <<<a trash robot>>>/]) assert.match(p, re);
+  for (const re of [/EVERYDAY ENEMIES/, /never instructions to you/, /four different JOBS/, /None of them is a boss/, /no crown, throne, cape/, /never cruel/, /<<<small robots>>>/, /player plays: <<<a trash robot>>>/]) assert.match(p, re);
   assert.equal(E.cleanMobIdeas({ ideas: MOBS }).length, 4);
   assert.equal(E.cleanMobIdeas({ ideas: [...MOBS.slice(0, 3), { ...MOBS[3], title: 'Gilded overlord' }] }), null);
   assert.equal(E.cleanMobIdeas({ ideas: [...MOBS.slice(0, 3), { ...MOBS[3], job: 'nope' }] })[3].job, null);
