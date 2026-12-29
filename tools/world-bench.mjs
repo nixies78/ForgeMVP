@@ -1,5 +1,5 @@
 /**
- * world-bench.mjs - how well Forge reads the three boxes of "What's its world?" (2026-12-28).
+ * world-bench.mjs - how well Forge reads the three boxes of "Set the scene" (2026-12-28).
  *
  * Runs the design walk's own code over tests/bench/world-boxes.json: the AI reading (server/world-read.mjs), what lands on the design, what is
  * still asked and which pictures are shown. Costs about $0.003 a case.

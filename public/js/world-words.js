@@ -1,5 +1,5 @@
 /**
- * world-words.js - the three boxes on "What's its world?" (2026-12-28, Edward) and what is done with the reading of them.
+ * world-words.js - the three boxes on "Set the scene" (2026-12-28, Edward) and what is done with the reading of them.
  *
  *   worldText   "Where is it set?"            the place, the subject; anyone else in it
  *   playText    "Who do you play as?"         the player's character ("we need to specifically ask them who they play as"). Games saved
@@ -12,6 +12,7 @@
  * Pure: no DOM, no network. Used by the pages and by the server.
  */
 
+import { aboutChildren, grownUp, isRomance } from './grown-ups.js';
 import { readLookWords, refsInText, newRef, tidyRefs, MAX_REFS } from './look-direction.js';
 import { setWorldSetting, themeSuits, worldOf, MAX_THEMES } from './world-lists.js';
 
@@ -28,6 +29,8 @@ const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace
 /** Parts of any game, not a place or a somebody. */
 const ANYWHERE = /\b(big|small|large|open|whole|each|every|different|new|bad|good|guys?|worlds?|rooms?|levels?|arenas?|maps?|tracks?|race|dungeons?|path|floors?|stages?|places?|areas?|matches|match|rounds?|blocks?|around|through|enemies|enemy|monsters?|bosses|boss|players?|friends?|teams?|opponents?|you|youre|your|play|as|are|the|in|on|a|an|of|out|way|one|two|by|to|and|with|other|others|against|people|everyone)\b/g;
 
+/** "A dating game set in a magical school" is a magical school, and so is "in a magical school". */
+const justPlace = (t) => (YOU_ARE.test(t) ? t : t.replace(/^.*?\b(?:set|takes? place|taking place|happens|located|based)\s+(?:(?:in|on|at)|(?=(?:inside|under|aboard|between|near)\b))\s*/i, '').replace(/^(?:in|on|at)\s+(?=\S+\s+\S|space\b|hell\b)/i, '')).trim();
 /**
  * The parts of "What do you do in your game?" that already say where it is or who is in it, for the first box here. `quotes` are the AI's;
  * each has to be in the creator's own text, and is taken from there, so the box holds their words and nothing else.
@@ -39,7 +42,7 @@ export function carriedWords(quotes, text) {
     const words = typeof q === 'string' ? q.trim().replace(/^[\s"'.,;]+|[\s"'.,;]+$/g, '') : '';
     const at = words.length >= 3 ? own.toLowerCase().indexOf(words.toLowerCase()) : -1;
     if (at < 0 || !plain(words).replace(ANYWHERE, ' ').trim()) continue;
-    const mine = own.slice(at, at + words.length);
+    const mine = justPlace(own.slice(at, at + words.length));
     if (out.some((x) => x.toLowerCase().includes(mine.toLowerCase()))) continue;
     out.push(mine);
   }
@@ -99,10 +102,13 @@ export function sortWords(words) {
 }
 
 const namesPlace = (x) => PLACE_WORDS.some(([, re]) => re.test(plain(x)));
+/** Who the player is, without "you are" in front: "as a tired baker" is a tired baker. */
+const justWho = (t) => { const x = sortWords(t).play || String(t || ''); return cap(x.replace(/^(?:you(?:'|’)?re|you are|you play as|you play|you control|play(?:ing)? as|as|i am|i'm|with your|with my)\s+/i, '').trim()); };
 /** Put them in the first two boxes, unless the creator wrote there already. `design.walk.carried` and `carriedPlay` keep what came from the opening page. */
-export function carryWorld(design, words, text = '') {
+export function carryWorld(design, words, text = '', who = '') {
   const w = design.walk || (design.walk = {});
   const got = sortWords(words);
+  if (who) got.play = justWho(who).slice(0, MAX_PLAY);
   /* The AI quotes the place and may leave out who they are. */
   if (!got.play && YOU_ARE.test(String(text || ''))) got.play = sortWords(text).play;
   /* "Smash robots and collect scrap" is what you do, not where it is; the reading has that from the description. */
@@ -115,7 +121,13 @@ export function carryWorld(design, words, text = '') {
 }
 
 /** The same without the AI: the parts of the text that name a place or say who you are. */
-export function worldPartOf(text) {
+export function worldPartOf(text, like = '') {
+  /* The first box is about games, so only words that plainly place the creator's own one count there. */
+  if (like) {
+    const own = String(like).split(/[.;!?\n]+/).map((x) => (x.match(/\b(?:set|takes? place|taking place)\s+(?:in|on|at|inside|under|aboard)\s+[^,]{3,80}|\b(?:in|inside|on|under|aboard) (?:an?|space\b)[^,]{0,80}/i) || [])[0]).filter((x) => x && (/^(?:set|take)/i.test(x) || namesPlace(x)));
+    const both = [worldPartOf(text), carriedWords(own, like)].filter(Boolean);
+    return [...new Set(both)].join('. ').slice(0, MAX_WHERE);
+  }
   const parts = String(text || '').split(/[.,;!?\n]+|\s+(?=in an? |inside |on an? )/).map((x) => x.trim());
   return carriedWords(parts.filter((x) => YOU_ARE.test(x) || namesPlace(x)), text);
 }
@@ -205,6 +217,9 @@ function fillText(at, field, from, value) {
  * their own words state); one they picked themselves stays.
  */
 export function applyWorld(design, lib, got, { age = null, newPlay = false } = {}) {
+  /* "Romance girls": in the document and the drawings they are women. A game that is about children is never turned into one about adults. */
+  const theirs = [design.playsLike, (design.route || {}).playsLike, design.desc, design.worldText, design.playText, design.lookText];
+  if (isRomance(...theirs.slice(0, 5)) && !aboutChildren(...theirs)) got = { ...got, cast: got.cast && grownUp(got.cast), hero: got.hero && grownUp(got.hero) };
   const c = design.confirmed || {};
   const w = design.walk || (design.walk = {});
   if (!c.setting) {

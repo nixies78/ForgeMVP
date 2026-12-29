@@ -22,6 +22,7 @@ import { starterPack } from '../world-lists.js';
 import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
+import { romanceIn } from './scene.js';
 import { mobsOf, realHistory, walkMain, walkSteps, walkStepOf } from './walk.js';
 import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
@@ -288,6 +289,7 @@ export function recordFromState(state) {
     ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
     ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim(), ...(d.walk.foeRole ? { foeRole: d.walk.foeRole } : {}) } : {}),
     ...(realHistory(d) ? { realHistory: realHistory(d) } : {}),
+    ...(romanceIn(d) ? { romance: true } : {}),
     /* The everyday enemies: words only, the sketches stay with the game. */
     ...(d.walk && mobsOf(state).length ? { enemies: mobsOf(state).map(({ pics, ...x }) => x) } : {}),
     paletteOwn: d.paletteOwn || null,

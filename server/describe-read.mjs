@@ -21,7 +21,7 @@ import { EXTRA_FACTS } from '../public/js/route/facts.js';
 import { saysPlayers } from '../public/js/route/decide.js';
 import { bothBoxes, boxesForAi, boxesOf } from '../public/js/two-boxes.js';
 import { everyday, fixNames, gamesTyped, isNamed, sameGame } from '../public/js/route/game-names.js';
-import { carriedWords } from '../public/js/world-words.js';
+import { carriedWords, fixSpelling, worldPartOf } from '../public/js/world-words.js';
 
 export { isNamed };
 
@@ -110,11 +110,12 @@ export function buildReadPrompt(input, qdata) {
     '',
     'Be honest about what you do not know. "unsure" may hold ONLY these: kind, players, sides, view, control, activity, time, worldShape, win, failure, session, and the first question of the kind\'s group; at most three, the most important first. List one only when the words and the games named truly leave two answers about as likely, with the other answer and a reason of at most 10 words. A well-known game with a small change leaves nothing unsure: send {}. A vague description ("a shooting game", "something with friends") leaves the kind and the players unsure.',
     'In "said", give the exact words (at most 8, copied from the description) for each question the description itself answers. The name of a game is not an answer to a question: leave those out.',
-    ...(text ? ['In "world", copy word for word from what the creator wrote about their own game every part that says WHERE it is set or WHO is in it, such as "a kids bedroom", "you are a bug" or "with your robot dog". Give [] when there is none: rooms, levels, enemies and what players do are not that, and neither is the name of a game.'] : []),
+    'In "place", copy word for word, from either box, every part that says WHERE the creator\'s own game is set, such as "a kids bedroom", "a town run by cats" or, from "steal a painting from a museum in Paris", "a museum in Paris" (BOX 1 can say it too: "a racing game set in a volcano"). In "you", copy the words that say WHO THE PLAYER is, such as "a bug" or "a tired night guard with a robot dog". Give [] and "" when they do not say: rooms, levels, what players do, and the people they meet, fight, date or protect are not that, and neither is the name of a game or the world of a game that is only named.',
+    'In "spelling", give every plainly misspelt word in "place" and "you" with the right one, such as {"scool":"school"}. {} when there are none.',
     'In "otherKinds", give three other kinds of game the creator could just as well mean, the likeliest first.',
     '',
     'Reply with one JSON object only, no prose, in this shape:',
-    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}${text ? '"world":["<their exact words>"],' : ''}"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
+    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}"place":["<their exact words>"],"you":"<their exact words, or empty>","spelling":{},"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
     '',
     boxesForAi(input),
     '',
@@ -167,13 +168,20 @@ export function acceptRead(reply, qdata, input = '') {
   const text = bothBoxes(input);
   const boxes = boxesOf(input);
   const both = Boolean(boxes.like && boxes.text);
-  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '' };
+  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '', who: '' };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   /* The AI read the names spelled out, so its quotes may be from either. */
   const hay = `${plain(text)}|${plain(bothBoxes(fixNames(input)))}`;
   const typed = gamesTyped(input);
   /* Where it is and who is in it, when they said so already: the design walk starts its first box with it. */
-  out.world = carriedWords(reply.world, boxes.text);
+  const named = new Set((Array.isArray(reply.games) ? reply.games : []).map((g) => plain(typeof g === 'string' ? g : g && g.name)));
+  const mine = (quotes) => carriedWords((Array.isArray(quotes) ? quotes : [quotes]).filter((x) => typeof x === 'string' && !typed.some((g) => sameGame(x, g.name)) && !named.has(plain(x))), text);
+  /* Some models look for a place in the second box only. */
+  out.world = fixSpelling(mine(reply.place || reply.world) || mine(worldPartOf('', [boxes.like, boxes.text].filter(Boolean).join('. '))), reply.spelling);
+  /* Somebody you keep safe, meet or fight is not who you are. */
+  const you = mine(reply.you);
+  const before = you ? text.slice(0, Math.max(0, text.toLowerCase().indexOf(you.toLowerCase()))) : '';
+  out.who = /^(my|your|our)\s/i.test(you) || /\b(keep\w*|protect\w*|sav(e|es|ing)|rescu\w*|help\w*|find\w*|feed\w*|defend\w*|guard\w*|romanc\w*|dat(e|es|ing)|marry|meet\w*|fight\w*|kill\w*|hunt\w*|chas\w*|escap\w*|with|against|from|of|for|by)(\s+(the|a|an|my|your|some))?\s*$/i.test(before) ? '' : fixSpelling(you, reply.spelling);
   for (const g of (Array.isArray(reply.games) ? reply.games : []).slice(0, 3)) {
     const name = short(typeof g === 'string' ? g : g && g.name, 60);
     if (!name) continue;

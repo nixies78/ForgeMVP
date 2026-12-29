@@ -1,5 +1,5 @@
 /**
- * world-read.mjs - one AI reading of the three boxes on "What's its world?" (2026-12-28, Edward: "have AI fill this out ... without asking
+ * world-read.mjs - one AI reading of the three boxes on "Set the scene" (2026-12-28, Edward: "have AI fill this out ... without asking
  * them a whole bunch of questions").
  *
  *   where  where it is set              the place and the subject; may name others in it, and the hero when `play` is empty
@@ -21,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { plain } from './describe-read.mjs';
+import { reallyUnsafe, youngRomance } from './their-words.mjs';
 import { MAX_PLAY, MAX_WHERE, NOBODY, hunters, near, sortWords } from '../public/js/world-words.js';
 
 export const WORLD_READ_PATH = '/api/read-world';
@@ -220,7 +221,12 @@ export function createWorldRead({ env = process.env, fetchImpl = fetch, pollMs =
     const ask = cleanBoxes(body, l);
     if (!ask.where && !ask.play && !ask.look && !ask.desc) return { ok: false, error: 'Write a few words first.' };
     const cfg = genmediaConfig(env, 'read');
+    /* Romance about children is not read, so nothing is made of it. `like` is for this question only: it is no part of the world. */
+    const all = { like: cleanStr(body && body.like, 500), desc: ask.desc, place: ask.where, who: 'hero', hero: ask.play, look: ask.look };
+    const young = youngRomance(all);
+    if (young === 'yes') return { ok: true, reason: 'unsafe' };
     if (!cfg.ready) return { ok: true, reason: 'off' };
+    if (young && await reallyUnsafe(all, { model: cfg.model, env, fetchImpl, pollMs })) return { ok: true, reason: 'unsafe' };
     /* A small model now and then sends a reply that is not JSON; asked again once, inside the time the page waits. */
     const until = Date.now() + 24000;
     for (let attempt = 0; ; attempt += 1) {

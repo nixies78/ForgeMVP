@@ -15,7 +15,7 @@
 import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { cleanAsk, loadWorldLists } from './world-read.mjs';
 import { fixSpelling } from '../public/js/world-words.js';
-import { REAL_PERSON, SUBJECTS, breaksHistory, cleanPlace, historyLines, milder, personRefused, placeLine, plainlyRefused, ratingLines, reallyUnsafe, tonedOf, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
+import { REAL_PERSON, SUBJECTS, adultsLine, breaksHistory, cleanPlace, historyLines, milder, personRefused, placeLine, plainlyRefused, ratingLines, reallyUnsafe, tonedOf, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
 import { buildMobIdeasPrompt, cleanMobIdeas } from './enemy-kinds.mjs';
 
 export const CHARACTER_IDEAS_PATH = '/api/character-ideas';
@@ -33,6 +33,7 @@ export function buildIdeasPrompt(ask) {
     'Reply with one JSON object only: {"realPerson":null,"existing":false,"signature":[],"verdict":"ok","rule":0,"stated":["..."],"brief":"...","plan":["...","...","...","..."],"ideas":[{"title":"...","text":"..."},{"title":"...","text":"..."},{"title":"...","text":"..."},{"title":"...","text":"..."}],"spelling":{}}',
     SUBJECTS,
     ratingLines(ask.age || 12),
+    adultsLine(ask),
     REAL_PERSON,
     'existing: true if they name, or clearly describe, a character from a game, film, show, comic, book, toy or brand.',
     'signature: when existing is true, the things people know that character by, a few words each: job, body, face and facial hair, headgear, each piece of clothing and its colour, what they carry. Otherwise an empty list.',

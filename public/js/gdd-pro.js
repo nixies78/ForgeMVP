@@ -20,6 +20,7 @@
  * Pure: no DOM, no network, same input gives the same document.
  */
 
+import { ADULTS_NOTE } from './grown-ups.js';
 import { RULES_LINE, RULES_LINK } from './real-history.js';
 import { buildGddDocument } from './gdd-document.js';
 import { describeGame, rulesFill, moneyLine, businessSummary, refByName } from './business/engine.js';
@@ -153,6 +154,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     record.worldText && !isRealBrand(record.brandKey) ? para('pro_art_world', 'The world, in the creator\'s words', clip(record.worldText, 600)) : null,
     record.castText && !isRealBrand(record.brandKey) ? para('pro_art_cast', 'Who else is in it', clip(record.castText, 300)) : null,
     record.heroText ? para('pro_art_hero', record.camera === 'first-person' ? 'Who the player is (never seen, but it is who they are)' : 'The main character', clip(record.heroText, 400)) : null,
+    record.romance ? { type: 'callout', text: ADULTS_NOTE } : null,
     record.heroText && heroPic && record.camera !== 'first-person' ? { type: 'pictures', title: 'A sketch of the character', plain: true, items: [{ key: 'Hero', src: heroPic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,
     record.foeText && !isRealBrand(record.brandKey) ? para('pro_art_foe', record.foeRole === 'boss' ? 'The boss' : record.foeRole === 'rival' ? 'The main rival' : record.camera === 'first-person' ? 'Who the player sees the most' : 'The main enemy or rival', clip(record.foeText, 400)) : null,
     record.foeText && foePic && !isRealBrand(record.brandKey) ? { type: 'pictures', title: 'A sketch of them', plain: true, items: [{ key: 'Foe', src: foePic, label: 'The one the creator picked' }], note: 'A quick AI sketch to show the idea, not final art.' } : null,

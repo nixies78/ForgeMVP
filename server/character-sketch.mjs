@@ -21,7 +21,7 @@ import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaBase, gen
 import { bucketStore } from './feedback.mjs';
 import { cleanAsk, loadWorldLists } from './world-read.mjs';
 import { buildMobPlanPrompt, buildMobSheetPrompt, cleanKinds, cleanMobPlan } from './enemy-kinds.mjs';
-import { REAL_PERSON, SUBJECTS, breaksHistory, cleanPlace, forPicture, historyLines, inUniform, lookPrompt, mustLook, noYellow, periodLines, personRefused, placeLine, plainCloth, plainlyRefused, ratingLines, reallyUnsafe, safePose, tonedOf, verdictLine, isVillain, VILLAIN_LINE } from './their-words.mjs';
+import { REAL_PERSON, SUBJECTS, adultsDrawn, adultsLine, breaksHistory, cleanPlace, forPicture, historyLines, inUniform, lookPrompt, mustLook, noYellow, periodLines, personRefused, placeLine, plainCloth, plainlyRefused, ratingLines, reallyUnsafe, safePose, tonedOf, verdictLine, isVillain, VILLAIN_LINE } from './their-words.mjs';
 import { findFigures, gridFor, readPng } from './sketch-grid.mjs';
 
 export const CHARACTER_SKETCH_PATH = '/api/character-sketch';
@@ -118,6 +118,7 @@ export function buildPlanPrompt(ask, count = SKETCH_COUNT, more = false, colours
     'Reply with one JSON object only: {"realPerson":null,"existing":false,"signature":[],"verdict":"ok","rule":0,"stated":["..."],"companion":"","sex":"male|female|not said","name":["..."],"feel":"...","grid":"A|B","directions":[{"label":"...","who":"...","body":"...","clothes":"...","holds":"...","with":"...","face":"...","pose":"...","hand":"..."}]}',
     SUBJECTS,
     ratingLines(ask.age || 12),
+    adultsLine(ask),
     REAL_PERSON,
     'existing: true if THE CHARACTER is named after, or clearly describes, a character from a game, film, show, comic, book, toy or brand. The game named as closest does not count.',
     'signature: when existing is true, the six or more things people know that character by, each in a few words. Otherwise an empty list.',
@@ -187,7 +188,7 @@ export function cleanPlan(read, count = SKETCH_COUNT, { hero = '', enemy = false
     return { name: label(d && d.label, i), look, full: PARTS.every((k) => k === 'holds' || k === 'with' || p[k]) };
   }).filter((d) => d.name && d.full).slice(0, count).map(({ name, look }) => ({ name, look }));
   if (directions.length < count || breaksHistory(ask, directions.map((d) => `${d.name} ${d.look}`).join(' '), true)) return null;
-  return { enemy, grown: (ask.age || 12) >= 16, plainCloth: plainCloth(ask), period: periodLines({ ...ask, enemy }, false), stated: (Array.isArray(read.stated) ? read.stated : []).map((x) => text(x, 60)).filter(Boolean).slice(0, 10), directions };
+  return { enemy, grown: (ask.age || 12) >= 16, plainCloth: plainCloth(ask), period: [...periodLines({ ...ask, enemy }, false), adultsDrawn(ask)].filter(Boolean), stated: (Array.isArray(read.stated) ? read.stated : []).map((x) => text(x, 60)).filter(Boolean).slice(0, 10), directions };
 }
 
 const NUMBER = { 1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 8: 'eight' };

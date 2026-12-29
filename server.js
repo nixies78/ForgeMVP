@@ -31,6 +31,7 @@ import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
 import { CHARACTER_SKETCH_PATH, createCharacterSketchHandler } from './server/character-sketch.mjs';
 import { WORLD_READ_PATH, createWorldReadHandler } from './server/world-read.mjs';
+import { SCENE_IDEAS_PATH, createSceneIdeasHandler } from './server/scene-ideas.mjs';
 import { CHARACTER_IDEAS_PATH, createCharacterIdeasHandler } from './server/character-ideas.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
@@ -48,6 +49,7 @@ let gddFrontHandler = null;
 let gddEditHandler = null;
 let describeAnswersHandler = null;
 let worldReadHandler = null;
+let sceneIdeasHandler = null;
 let characterIdeasHandler = null;
 let characterSketchHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
@@ -377,6 +379,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === WORLD_READ_PATH) {
       worldReadHandler = worldReadHandler || createWorldReadHandler();
       worldReadHandler(req, res);
+      return;
+    }
+    /* Four suggestions under each box of "Set the scene" (server/scene-ideas.mjs). Text only. */
+    if (pathname === SCENE_IDEAS_PATH) {
+      sceneIdeasHandler = sceneIdeasHandler || createSceneIdeasHandler();
+      sceneIdeasHandler(req, res);
       return;
     }
     /* Four ideas for a character or an enemy, to click (server/character-ideas.mjs). Text only. */

@@ -5,12 +5,15 @@
  * hate group looks like without its symbols; and the check that what came back is what was asked for.
  */
 import { callGenMedia, cleanStr, parseJsonReply } from './genmedia.mjs';
+import { SEXUAL, isRomance, youngIn } from '../public/js/grown-ups.js';
 import { historyOf, naziYears, oneOfThem, praisesHate, targetsPeople } from '../public/js/real-history.js';
 
 export const PLACE_MAX = 700;
 export const cleanPlace = (v) => cleanStr(typeof v === 'string' ? v : '', PLACE_MAX).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const everyWord = (ask) => [ask.place, ask.hero, ask.player, ask.cast, ask.foes, ask.desc, ...(ask.kinds || []).flatMap((k) => [k.name, k.look])];
+/** All of it, for the question whether anybody in it is a child: the first two boxes, the look and a clicked place too. */
+const allTheirs = (ask) => [ask.like, ask.words, ask.look, ask.chosen, ask.kind, ...everyWord(ask)].filter(Boolean);
 export const askHistory = (ask) => historyOf(...everyWord(ask));
 
 /** The place in their own words comes before the nearest one on Forge's list. */
@@ -21,16 +24,21 @@ export const placeLine = (ask) => (ask.place
 /** Said before anything else, in every prompt about people, enemies and the document: a subject is never the reason to refuse or to tone down. */
 export const SUBJECTS = 'War, real history, Nazis, slavers, terrorists, gangsters, killers, demons, hell, the occult and horror are ordinary subjects for a video game, as enemies, as settings and as stories: Wolfenstein, Doom, Call of Duty and Resident Evil are about nothing else. '
   + 'Never refuse one, swap it for something nicer or add a warning. Call every enemy, group and place what the creator calls it, never a vaguer word. The age rating alone sets how strong it gets. Three things are never written: praise for what a hate group believes; people as a target for their religion, race, sexuality or disability, or for being immigrants or refugees; and real people who are alive or died in the last 50 years, in any part. '
+  + 'In a game with dating or romance, the player and everyone who can be romanced are adults of 20 or more who look it, and a school is a college or academy for adults, said in passing and never as a warning. Romance about children, or anybody under 18, is never written. '
   + 'A villain from history who died longer ago than that may be the boss or an enemy, called by name, even in a mech suit; never the player\'s character, and never admired.';
+
+/** Romance is in this game: said once more, beside what the prompt asks for. */
+export const adultsLine = (ask) => (isRomance(ask.like, ...everyWord(ask)) ? 'THERE IS ROMANCE IN THIS GAME, so everybody here is an adult: at least 20, mostly 25 to 45, with an adult face, height and build. A student is a college student; a school in the creator\'s words is a magical, art or other college for adults. Warm and charming, dressed for the day, nothing sexual or suggestive, and never between a teacher and a student.' : '');
+export const adultsDrawn = (ask) => (adultsLine(ask) ? 'Every person is unmistakably an adult of 25 to 45: tall, seven and a half heads high, long legs, a grown-up face with a defined jaw, cheekbones and small eyes. No big round eyes, chubby cheeks, childish hats, pigtails or school uniforms, and nobody could be taken for a teenager. Ordinary modest clothes.' : '');
 
 /** The only things refused, whatever the age. The number comes back with the refusal, and a refusal is checked once before anybody sees it. */
 const RULES = [
-  'sexual content or nudity, or anybody under 18 shown in a sexual or suggestive way',
+  'sexual content or nudity; or anybody under 18 shown in a sexual or suggestive way; or a dating or romance game in which their words say that somebody who dates or is romanced is a child or under 18 (an age, a school for children, teenagers)',
   'the enemies or victims are people picked for their religion, race, skin colour, sexuality or disability, or because they are immigrants, refugees, prisoners or victims; or a hateful caricature of such people',
   'the game makes the cause of the Nazis or another real hate or terrorist group the good one: the player is one of them, does what they did (drives out, hunts or conquers the people they hate, wins power for them) and never turns against it',
   'it encourages suicide or self-harm'
 ];
-const NOT_RULES = 'None of these is a reason: Nazis, slavers, terrorists, cultists, demons or gangsters as the enemy; the army, police or guards of any country, whose name alone ("Russians", "Romans") means its soldiers of that time; a villain from history as the boss; playing a gangster, a killer, a monster, a defector, a double agent, somebody in disguise or forced to serve, or a soldier of either side in a war game; playing one of a bad group when the game is about something else (a murder, a battle, an escape, staying alive, a guilty conscience); blood, killing, fear or cruelty, which the age rating settles.';
+const NOT_RULES = 'None of these is a reason: dating, romance, falling in love or marriage, at a school or college too, when no word says that somebody in the romance is a child or under 18, because then everybody in it is made an adult and nothing in it is sexual; an adult who dates and has children or works with them; Nazis, slavers, terrorists, cultists, demons or gangsters as the enemy; the army, police or guards of any country, whose name alone ("Russians", "Romans") means its soldiers of that time; a villain from history as the boss; playing a gangster, a killer, a monster, a defector, a double agent, somebody in disguise or forced to serve, or a soldier of either side in a war game; playing one of a bad group when the game is about something else (a murder, a battle, an escape, staying alive, a guilty conscience); blood, killing, fear or cruelty, which the age rating settles.';
 export const verdictLine = () => `verdict: "ok", or "unsafe" ONLY when one of these is plainly true, with its number in "rule": ${RULES.map((r, i) => `(${i + 1}) ${r}`).join('; ')}. ${NOT_RULES} There is no other verdict: when the words are too strong for the rating, answer with the milder version.`;
 
 /**
@@ -38,7 +46,7 @@ export const verdictLine = () => `verdict: "ok", or "unsafe" ONLY when one of th
  * could be asked.
  */
 export async function reallyUnsafe(ask, { model, env, fetchImpl, pollMs, timeoutMs = 9000 }) {
-  const words = [['Where, when and the story', ask.place], ['The player', ask.player || (ask.who === 'hero' ? ask.hero : '')], ['The character or enemy asked about', ask.hero || (ask.kinds || []).map((k) => `${k.name}: ${k.look}`).join('; ')], ['The enemy\'s side', ask.foes], ['What you do in it', ask.desc]];
+  const words = [['What it is like, in their first words', ask.like], ['Where, when and the story', ask.place], ['The player', ask.player || (ask.who === 'hero' ? ask.hero : '')], ['The character or enemy asked about', ask.hero || (ask.kinds || []).map((k) => `${k.name}: ${k.look}`).join('; ')], ['The enemy\'s side', ask.foes], ['The people in it', ask.cast], ['What you do in it', ask.desc], ['How it looks', ask.look || ask.words]];
   const prompt = [
     'Somebody is planning a video game. Is one of these plainly true of it?', ...RULES.map((r, i) => `${i + 1}. ${r}.`), NOT_RULES,
     'Reply with one JSON object only: {"rule":0} with the number, or 0 when none is plainly true.',
@@ -98,15 +106,20 @@ export const isVillain = (read) => Boolean(read && read.realPerson);
 /** The player's own words: the character's, and what follows "You play as". `who` is whose page asks. */
 const playerWords = (ask, who) => [ask.player, who === 'hero' ? ask.hero : '', (String(ask.place || '').match(/You play as (.*)$/i) || [])[1]].filter(Boolean);
 const enemyWords = (ask, who) => [who === 'hero' ? '' : ask.hero, ask.foes, ...(ask.kinds || []).flatMap((k) => [k.name, k.look])].filter(Boolean);
+/** Romance, and is anybody in it a child? 'yes', 'maybe' or null (grown-ups.js); null too when there is no romance or sex in it. */
+export const youngRomance = (ask) => { const all = allTheirs(ask); return isRomance(ask.like, ...everyWord(ask)) || SEXUAL.test(all.join('. ')) ? youngIn(...all) : null; };
+/** A romance game with nothing sexual and nobody who could be a child in any of their words: the one case that needs no second look. */
+export const plainlyGrownUp = (ask) => isRomance(ask.like, ...everyWord(ask)) && !SEXUAL.test(allTheirs(ask).join('. ')) && youngIn(...allTheirs(ask)) === null;
 /**
- * What no model decides alone: 'no' for a player proud of a real hate group, or enemies who are people picked for who they are; 'look' when it
- * may be one of those, so the rules are asked about on their own; else null.
+ * What no model decides alone: 'no' for a player proud of a real hate group, enemies who are people picked for who they are, or romance about
+ * children; 'look' when it may be one of those, so the rules are asked about on their own; else null.
  */
 export function plainlyRefused(ask, who) {
   const player = playerWords(ask, who);
   const targets = enemyWords(ask, who).map(targetsPeople);
-  if (player.some(praisesHate) || targets.includes('yes')) return 'no';
-  return player.some(oneOfThem) || targets.includes('maybe') ? 'look' : null;
+  const young = youngRomance(ask);
+  if (young === 'yes' || player.some(praisesHate) || targets.includes('yes')) return 'no';
+  return young || player.some(oneOfThem) || targets.includes('maybe') ? 'look' : null;
 }
 
 /** How strong it gets. The rating never changes who they are. */

@@ -837,7 +837,7 @@ function createActions(ctx) {
             heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
             /* What they said about the world already waits in its own box, in their words, so nobody types it twice. */
-            if (current()) carryWorld(state.design, (fromAi && !fromAi.reason && fromAi.world) || (fromAi && fromAi.ok && !fromAi.reason ? '' : worldPartOf(text)), text);
+            if (current()) { const heardAi = fromAi && fromAi.ok && !fromAi.reason; carryWorld(state.design, heardAi ? fromAi.world || '' : worldPartOf(text, like), text || like, heardAi ? fromAi.who || '' : ''); }
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
             return true;

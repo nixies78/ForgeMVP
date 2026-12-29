@@ -20,6 +20,7 @@
  *   age, feel      the creator picked it here (the values are the route's own `age` and the design's `tone`)
  *   hints          the feelings Forge suggested when the walk began, so the marks stay put after a pick
  *   carried, carriedPlay   what the opening page already said about the place and about who you are, put in the first two boxes
+ *   scene          the suggestions under those boxes, and which are in them (scene.js)
  *   world          the boxes were passed, filled in or not
  *   read           the reading of them: { key, ai: 'ok' | 'off' | 'failed' | 'none', said, place, setting, ranked }
  *   took           answers accepted by going on, not picked: { setting, theme }
@@ -52,6 +53,7 @@ import { mockGame } from '../mock-screens.js';
 import { paletteGuess, rankPalettes, toneFamilyOf } from '../style/palette-logic.js';
 import { kitIdOf, placedRecord, uiKitGuess } from '../style/style.js';
 import { cleanToned, historyOf } from '../real-history.js';
+import { SCENE_BOXES, SCENE_FIELD, ownWords, pickScene, pickedIn, waitsFor, sceneKey, sceneOf, staleBoxes } from './scene.js';
 import { lookContext, lookPicks, matchLooks, moodClashes, wordsMood, worldMood, TONE_MOOD, lookPicById } from '../look-match.js';
 
 export const MAX_PICKS = 3;
@@ -531,6 +533,9 @@ export function walkActions(ctx, on) {
   const drawing = { hero: null, foe: null, mobs: null };
   const thinking = { hero: null, foe: null, mobs: null };
   let pause = null;
+  /** Suggestions for "Set the scene" on their way: { where: run, play: run, look: run }. */
+  const setting = {};
+  let scenePause = null;
 
   /** The place is the creator's own now, so nothing Forge reads later moves it. */
   const placed = ({ draw = true } = {}) => {
@@ -846,8 +851,65 @@ export function walkActions(ctx, on) {
       on.touched();
       on.save();
     },
+    /* --- four suggestions under each box --- */
+
+    walkSceneBusy: (box) => Boolean(setting[box]),
+    walkSceneWaits: (box) => waitsFor(state.design, box, JSON.stringify(actions.walkSceneBase())),
+    /** What every suggestion is made from besides the boxes themselves. */
+    walkSceneBase() {
+      const d = state.design;
+      const c = lookContext(on.record());
+      const kind = kindOf((d.route || {}).v2 ? d.route : null);
+      return { like: likeOf(d), desc: String(d.desc || ''), kind: kind ? kind.name : '', tone: c.tone, age: (ratingOf((d.route || {}).age) || {}).age || c.age, nobody: actions.walkSceneNobody() };
+    },
+    /** A puzzle or a card game may have nobody in it, unless their words have somebody. */
+    walkSceneNobody() {
+      const a = state.design.route || {};
+      const kind = (kindOf(a.v2 ? a : null) || {}).id;
+      return Boolean(kind) && USUALLY_NOBODY.has(kind) && !walkOf(state).hero && !SOMEBODY.test(bothBoxes(a));
+    },
+    walkSceneCheck() {
+      const base = actions.walkSceneBase();
+      const want = staleBoxes(state.design, JSON.stringify(base));
+      if (want.length) actions.walkScene(want);
+    },
+    walkSceneSoon(ms = 1400) {
+      clearTimeout(scenePause);
+      scenePause = setTimeout(() => { if (state.screen === 'design' && walkStepOf(data, state) === 'world') actions.walkSceneCheck(); }, ms);
+    },
+    /** One small text call for every box in `want`. `more` asks for others than the ones on show. */
+    async walkScene(want = SCENE_BOXES, { more = false } = {}) {
+      const design = state.design;
+      const s = sceneOf(design);
+      const base = actions.walkSceneBase();
+      const keys = Object.fromEntries(want.map((x) => [x, sceneKey(design, x, JSON.stringify(base))]));
+      const boxes = want.filter((x) => !setting[x] || setting[x].key !== keys[x]);
+      if (!boxes.length) return;
+      const runs = Object.fromEntries(boxes.map((x) => [x, { key: keys[x] }]));
+      Object.assign(setting, runs);
+      const show = () => { if (state.design === design && state.screen === 'design' && walkStepOf(data, state) === 'world' && ctx.onScene) ctx.onScene(); };
+      show();
+      const seen = Object.fromEntries(boxes.map((x) => [x, more ? [...new Set([...((s[x] || {}).seen || []), ...((s[x] || {}).list || [])])].slice(-16) : []]));
+      const got = await within(22000, on.postJson('/api/scene-ideas', { ...base, where: ownWords(design, 'where'), play: ownWords(design, 'play'), look: ownWords(design, 'look'), chosen: boxes.some((x) => x !== 'where') ? (pickedIn(design, 'where') || {}).idea || '' : '', want: boxes, seen }).catch(() => null));
+      for (const x of boxes) {
+        /* Something newer was asked for this box, and its answer is the one to show. */
+        if (setting[x] !== runs[x]) continue;
+        delete setting[x];
+        const list = got && got.ok && Array.isArray(got[x]) ? got[x].filter((t) => typeof t === 'string') : null;
+        s[x] = list ? { key: keys[x], list, seen: seen[x], why: null } : got && got.reason === 'unsafe' ? { key: keys[x], why: 'unsafe' } : { ...(s[x] || {}), key: keys[x], why: (got && got.reason) || 'failed' };
+      }
+      if (state.design !== design) return;
+      on.save();
+      show();
+    },
+    walkScenePick(box, idea) {
+      actions[{ where: 'walkWhere', play: 'walkPlay', look: 'walkLook' }[box]](pickScene(state.design, box, idea));
+      /* The people and the look follow a new place at once. */
+      actions.walkSceneSoon(box === 'where' ? 150 : 1400);
+    },
     walkWorldSkip() {
-      Object.assign(state.design, { worldText: '', playText: '', lookText: '' });
+      Object.assign(state.design, Object.fromEntries(SCENE_BOXES.map((x) => [SCENE_FIELD[x], ''])));
+      sceneOf(state.design).picks = {};
       actions.walkNext();
     },
     walkCast(text) {
@@ -965,12 +1027,14 @@ export function walkActions(ctx, on) {
       reading = key;
       if (again) on.render();
       const c = lookContext(on.record());
-      const got = await within(26000, on.postJson('/api/read-world', { ...words, tone: c.tone, age: c.age }).catch(() => null));
+      const got = await within(26000, on.postJson('/api/read-world', { ...words, like: String(design.playsLike || (design.route || {}).playsLike || '').slice(0, 500), tone: c.tone, age: c.age }).catch(() => null));
       if (run !== runs.read) return;
       reading = null;
       if (state.design !== design || readKey(design) !== key) return;
       const ok = got && got.ok && !got.reason;
-      take(ok ? got : readWorldWords(ctx.lib, words), ok ? 'ok' : got && got.reason === 'off' ? 'off' : 'failed');
+      /* Refused: nothing is made of the words, by the AI or by the plain rules. They stay in the boxes. */
+      if (got && got.reason === 'unsafe') take({}, 'unsafe');
+      else take(ok ? got : readWorldWords(ctx.lib, words), ok ? 'ok' : got && got.reason === 'off' ? 'off' : 'failed');
       if (state.screen === 'design' && walkMain(walkStepOf(data, state)) === 'found') on.render();
     },
 

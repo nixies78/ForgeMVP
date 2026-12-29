@@ -19,8 +19,9 @@ import { archOf } from '../../route/v2-route.js';
 import { jobOf } from '../../enemy-jobs.js';
 import { RATINGS, ratingOf } from '../../age-rating.js';
 import { RULES_LINE, RULES_LINK, TONED, cleanToned, roomierAge } from '../../real-history.js';
+import { SCENE_BOXES, SCENE_FIELD, SCENE_TITLE, pickedIn, sceneExample, sceneOf } from '../scene.js';
 import { colourPage } from './walk-colour.js';
-import { CAST, MAX_HERO, MAX_MOBS, MAX_PICKS, ageShown, foeOf, fromIdea, hasBoss, hasHero, mobTypes, mobsChanged, needsReading, placeChoices, realHistory, suggestedAge, suggestedTones, walkMain, walkOf, walkReady, walkStepOf, walkSteps, worldAnswers } from '../walk.js';
+import { CAST, MAX_HERO, MAX_MOBS, MAX_PICKS, ageShown, foeOf, fromIdea, hasBoss, mobTypes, mobsChanged, needsReading, placeChoices, realHistory, suggestedAge, suggestedTones, walkMain, walkOf, walkReady, walkStepOf, walkSteps, worldAnswers } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -43,6 +44,7 @@ export function renderWalk(ctx) {
       h('div', { class: 'g-btnrow-inner' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         page.skipLabel ? button({ label: page.skipLabel, variant: 'quiet', onClick: page.skip }) : null),
       h('div', { class: 'g-btnrow-inner' },
+        ready && page.tip ? h('span', { class: 'g-meta-line g-walk-need' }, page.tip) : null,
         ready ? null : h('span', { class: 'g-meta-line g-walk-need' }, page.need || 'Pick one to go on'),
         page.skip && !page.skipLabel ? button({ label: 'Skip this question', variant: 'quiet', onClick: page.skip }) : null,
         button({ label: editing ? 'Done' : page.next || (last ? 'Make my design document' : 'Next'), variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => actions.walkNext() }))
@@ -140,30 +142,61 @@ const PAGES = {
   },
 
   /* The world in three short boxes, for the AI to read (2026-12-28, Edward: "have AI fill this out ... without asking them a whole bunch of
-     questions", then "we need to specifically ask them who they play as"). The same layout as the page the guide opens with. */
-  world({ data, state, actions }) {
+     questions", then "we need to specifically ask them who they play as"). Under each, four suggestions made from what they already told us
+     (2026-12-29). The page can be used at once: the suggestions come when they come, and without the AI there are only the boxes. */
+  world(ctx) {
+    const { state, actions } = ctx;
     const d = state.design;
-    const field = (id, label, note, value, max, placeholder, onInput) => {
-      const box = h('textarea', { id, class: 'g-textarea g-describe-box', rows: '2', maxlength: String(max), placeholder, ...(note ? { 'aria-describedby': `${id}-note` } : {}), on: { input: () => onInput(box.value) } });
-      box.value = value || '';
-      return h('div', { class: 'g-twobox-field' }, h('label', { class: 'g-twobox-label', for: id }, label, note ? h('span', { class: 'g-meta-line g-twobox-aside', id: `${id}-note` }, note) : null), box);
-    };
     const w = walkOf(state);
     const EARLIER = 'From what you wrote earlier';
-    /* A puzzle may have nobody in it. First person has: you are somebody, though you never see them. */
-    const nobody = !w.hero && !d.playText && !hasHero(archOf(data), d) && !['first-person', 'other'].includes(d.camera) && !(foeOf(archOf(data), d) || {}).instead;
-    return {
-      title: 'What\'s its world?',
-      nodes: [
-        h('div', { class: 'g-twobox is-three' },
-          field('walk-where', 'Where is it set?', w.carried && w.carried === d.worldText ? EARLIER : null, d.worldText, MAX_WHERE, 'For example: a robot city in the far future, run by machines', (v) => actions.walkWhere(v)),
-          field('walk-play', 'Who do you play as?', w.carriedPlay && w.carriedPlay === d.playText ? EARLIER : nobody ? 'Leave it empty if there is no character' : null, d.playText, MAX_PLAY, 'For example: a clumsy trash robot who wants to be free', (v) => actions.walkPlay(v)),
-          field('walk-look', 'What should it look like?', null, d.lookText, MAX_TEXT, 'Games, films, art, toys. For example: Toy Story, but darker', (v) => actions.walkLook(v))),
-        h('p', { class: 'g-meta-line' }, 'One box is enough.')
-      ],
-      ready: true,
-      skip: () => actions.walkWorldSkip()
+    const nobody = actions.walkSceneNobody();
+    const boxes = {};
+    const field = (id, label, note, max, onInput) => {
+      const box = h('textarea', { id: `walk-${id}`, class: 'g-textarea g-describe-box', rows: '1', maxlength: String(max), placeholder: sceneExample(d, id), 'aria-describedby': `walk-${id}-note`, on: { input: () => { onInput(box.value); drawRow(id); actions.walkSceneSoon(); } } });
+      box.value = d[SCENE_FIELD[id]] || '';
+      const aside = h('span', { class: 'g-meta-line g-twobox-aside', id: `walk-${id}-note` });
+      const more = h('span', { class: 'g-meta-line g-scene-more' });
+      const row = h('div', { class: 'g-scene-row', id: `walk-${id}-ideas`, role: 'group', 'aria-label': `Suggestions: ${label}` });
+      boxes[id] = { box, aside, more, row, note };
+      return h('div', { class: 'g-twobox-field' }, h('div', { class: 'g-scene-head' }, h('label', { class: 'g-twobox-label', for: `walk-${id}` }, label), aside, more), box, row);
     };
+    function drawRow(id) {
+      const at = boxes[id];
+      const now = sceneOf(d)[id] || {};
+      const list = now.list || [];
+      const busy = actions.walkSceneBusy(id);
+      const picked = pickedIn(d, id);
+      const waits = actions.walkSceneWaits(id);
+      const text = String(d[SCENE_FIELD[id]] || '');
+      if (at.box.value !== text) at.box.value = text;
+      at.box.placeholder = sceneExample(d, id);
+      at.aside.textContent = at.note() || '';
+      /* A refusal is about all three boxes, so it is said once; asking again would not change it. */
+      const refused = now.why === 'unsafe';
+      const why = busy || !now.why ? null : refused ? (id === SCENE_BOXES.find((x) => (sceneOf(d)[x] || {}).why === 'unsafe') ? NO_IDEAS.unsafe.text : null) : NO_SCENE[now.why];
+      at.more.replaceChildren(...[
+        busy && list.length ? 'Thinking...' : null,
+        why ? h('span', { role: 'status' }, `${why} `) : null,
+        list.length && !busy ? link('Four more', () => actions.walkScene([id], { more: true }), `walk-${id}-more`) : null,
+        why && !refused && !list.length ? link('Try again', () => actions.walkScene([id]), `walk-${id}-again`) : null].filter(Boolean));
+      const focus = document.activeElement && at.row.contains(document.activeElement) ? document.activeElement.id : null;
+      at.row.classList.toggle('is-busy', busy || waits);
+      at.row.hidden = !list.length && !busy;
+      at.row.replaceChildren(...(list.length
+        ? list.map((x, i) => { const on = Boolean(picked && picked.idea === x); return h('button', { type: 'button', id: `walk-${id}-idea-${i}`, class: `g-scene-idea${on ? ' is-on' : ''}`, 'aria-pressed': on ? 'true' : 'false', disabled: waits, on: { click: () => { actions.walkScenePick(id, x); drawRow(id); } } }, x); })
+        : busy ? [0, 1, 2, 3].map(() => h('span', { class: 'g-scene-idea is-waiting', 'aria-hidden': 'true' }, h('i', {}))) : []));
+      if (focus) { const back = document.getElementById(focus); if (back) back.focus({ preventScroll: true }); }
+    }
+    const nodes = [
+      h('div', { class: 'g-twobox is-three is-scene' },
+        field('where', 'Where is it set?', () => (w.carried && w.carried === d.worldText ? EARLIER : null), MAX_WHERE, (v) => actions.walkWhere(v)),
+        field('play', 'Who do you play as?', () => (w.carriedPlay && w.carriedPlay === d.playText ? EARLIER : nobody && !d.playText ? 'Leave it empty if there is no character' : null), MAX_PLAY, (v) => actions.walkPlay(v)),
+        field('look', 'What should it look like?', () => null, MAX_TEXT, (v) => actions.walkLook(v)))
+    ];
+    SCENE_BOXES.forEach(drawRow);
+    ctx.onScene = () => SCENE_BOXES.forEach(drawRow);
+    actions.walkSceneSoon(0);
+    return { title: SCENE_TITLE, tip: 'One box is enough', nodes, ready: true, skip: () => actions.walkWorldSkip() };
   },
 
   /* What the AI made of the boxes, with pictures of the style. Anything can be changed; only what nobody could tell is asked. */
@@ -210,6 +243,7 @@ const PAGES = {
       nodes: [
         words,
         w.read.ai === 'off' || w.read.ai === 'failed' ? h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, w.read.ai === 'off' ? 'The AI is switched off, so Forge went by your words alone. ' : 'The AI didn\'t answer, so Forge went by your words alone. ', link('Try again', () => actions.walkRead({ again: true }), 'walk-again')) : null,
+        w.read.ai === 'unsafe' ? h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, `${NO_IDEAS.unsafe.text} `, link('Change it', () => actions.walkGo('world'), 'walk-unsafe')) : null,
         askPlace ? h('section', { class: 'g-walk-ask' }, h('h2', { class: 'g-walk-h2' }, 'Where is it set?'), h('p', { class: 'g-meta-line' }, 'We couldn\'t tell. Pick one, or leave it open.'), ...placePicker(ctx)) : null,
         h('div', { class: 'g-review-tiles' }, ...main.map(tile)),
         h('details', { class: 'g-review-all', ...(state.worldOpen ? { open: true } : {}), on: { toggle: (e) => { state.worldOpen = e.target.open; } } },
@@ -518,6 +552,8 @@ const NO_IDEAS = {
   unlike: { text: 'The ideas that came back weren\'t what you wrote, so we left them out.', again: true },
   failed: { text: 'The AI didn\'t answer.', again: true }
 };
+/** Under the boxes the page stays quiet: they work without suggestions. Only what a second try may fix is said. */
+const NO_SCENE = { busy: 'A lot of ideas at once. Wait a minute.', failed: 'No ideas came back.' };
 const NUMBER = { 3: 'three', 4: 'four', 5: 'five', 6: 'six', 8: 'eight' };
 /** Why there are no sketches, in one plain line each. */
 const WHY_NOT = {
