@@ -122,6 +122,20 @@ test('a black picture (the service\'s own check misfiring) earns one more go tha
   assert.equal((await make(service(OK, [five, five, good])).make(hero, 'a')).reason, 'grid');
 });
 
+test('a real war: the sheet is looked at before anybody sees it, and one with a symbol is never shown', async () => {
+  const war = { ...hero, place: 'Russia, 1942' };
+  const clean = service([OK, { found: [] }], [good]);
+  assert.equal((await make(clean).make(war, 'a')).ok, true);
+  assert.deepEqual(clean.seen.text[1].reference_images, ['gs://x/y']);
+  const second = service([OK, { found: ['a white cross on a sleeve'] }, { found: [] }], [good]);
+  assert.deepEqual([(await make(second).make(war, 'b')).ok, second.seen.pictures.length], [true, 2]);
+  assert.equal((await make(service([OK, { found: ['a white cross on a sleeve'] }], [good])).make(war, 'c')).reason, 'symbols');
+  assert.equal((await make(service([OK, 'nothing to read'], [good])).make(war, 'd')).ok, false, 'nobody looked is not clean');
+  const other = service(OK, [good]);
+  await make(other).make(hero, 'e');
+  assert.equal(other.seen.text.length, 1, 'any other game costs no second look');
+});
+
 test('unsafe, too old for the rating, or unreadable: no picture is made and none is counted', async () => {
   for (const [read, reason] of [[{ verdict: 'unsafe' }, 'unsafe'], [{ verdict: 'age' }, 'age'], [{ ...OK, realPerson: true }, 'person'], [{ hello: 1 }, 'failed'], [{ ...OK, directions: directions.slice(0, 5) }, 'failed']]) {
     const s = service(read, [good]);

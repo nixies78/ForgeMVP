@@ -20,6 +20,7 @@
  * Pure: no DOM, no network, same input gives the same document.
  */
 
+import { RULES_LINE, RULES_LINK } from './real-history.js';
 import { buildGddDocument } from './gdd-document.js';
 import { describeGame, rulesFill, moneyLine, businessSummary, refByName } from './business/engine.js';
 import { archOf, moneyModel } from './route/v2-route.js';
@@ -174,6 +175,11 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
       { type: 'list', title: 'To keep them one family, and quick to make', items: ['Share materials, colours and the eyes or badge across all of them.', 'Build the first one, get it working in a level, then change its shape and numbers for the next.', 'Players should know which one is coming from its outline alone.', 'Meet each one alone the first time, then mix them.'] }
     ], tally([(record.enemies || []).length ? 'answers' : 'rules', 'rules']));
   }
+
+  /* A real war or a real hate group: Epic's own rules, once, whether or not the enemies have a chapter. */
+  if (record.realHistory) section('realhistory', 'A real war or group: check Epic\'s rules', 'What to know before publishing.', [
+    { type: 'callout', text: `${RULES_LINE} Read them before you build: ${RULES_LINK}` }
+  ], tally(['rules']));
 
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */

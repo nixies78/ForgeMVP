@@ -17,8 +17,9 @@ import { familiesFor, looksOf, lookList, stylesIn } from '../../design-looks.js'
 import { MAX_CAST, MAX_PLAY, MAX_WHERE } from '../../world-words.js';
 import { archOf } from '../../route/v2-route.js';
 import { jobOf } from '../../enemy-jobs.js';
+import { RULES_LINE, RULES_LINK, TONED, cleanToned } from '../../real-history.js';
 import { colourPage } from './walk-colour.js';
-import { CAST, MAX_HERO, MAX_MOBS, MAX_PICKS, ageShown, foeOf, fromIdea, hasBoss, hasHero, mobTypes, mobsChanged, needsReading, placeChoices, suggestedAge, suggestedTones, walkMain, walkOf, walkReady, walkStepOf, walkSteps, worldAnswers } from '../walk.js';
+import { CAST, MAX_HERO, MAX_MOBS, MAX_PICKS, ageShown, foeOf, fromIdea, hasBoss, hasHero, mobTypes, mobsChanged, needsReading, placeChoices, realHistory, suggestedAge, suggestedTones, walkMain, walkOf, walkReady, walkStepOf, walkSteps, worldAnswers } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -292,6 +293,11 @@ const ROLE = {
 };
 const roleOf = ({ data, state }, who) => (who === 'hero' ? { role: 'hero', instead: false } : foeOf(archOf(data), state.design) || { role: 'enemy', instead: false });
 
+/** What was softened or left out, in one plain line: never changed without saying so. */
+const tonedLine = (x) => { const t = cleanToned(x && x.toned); return t.length ? h('p', { class: 'g-meta-line g-toned', role: 'status' }, t.map((k) => TONED[k]).join(' ')) : null; };
+/** A real war or a real hate group: one line of Epic's own rules, with the link. */
+const rulesLine = (state) => (realHistory(state.design) ? h('p', { class: 'g-meta-line g-epic-rules' }, `${RULES_LINE} `, h('a', { href: RULES_LINK, target: '_blank', rel: 'noopener' }, 'Read the rules')) : null);
+
 /** The words, with four ideas under them. A click puts an idea's words in the box; one more click brings their own back. */
 function personPage(ctx, who) {
   const { state, actions } = ctx;
@@ -322,7 +328,8 @@ function personPage(ctx, who) {
       h('p', { class: 'g-meta-line g-place-more' },
         from && String(ideas.own || '').trim() ? link('Use my own words again', () => { actions.walkIdeaBack(who); fill(); }, 'walk-idea-own') : null,
         list.length && !busy && !why ? link('Four more', () => actions.walkIdeas(who, { more: true }), 'walk-ideas-more') : null,
-        ideas.original && list.length && !why ? h('span', {}, 'These are originals in that role, not the one you named.') : null));
+        ideas.original && list.length && !why ? h('span', {}, 'These are originals in that role, not the one you named.') : null),
+      list.length && !why ? tonedLine(ideas) : null, rulesLine(state));
   };
   function redrawIdeas() {
     const next = ideasNode();
@@ -380,7 +387,8 @@ function mobsPage(ctx) {
       (all.length && !why) || picks.length || busy ? h('div', { class: 'g-idea-grid' }, ...(all.length ? all.map(card) : [wait(), wait(), wait(), wait()])) : null,
       h('p', { class: 'g-meta-line g-place-more' }, list.length && !busy && !why ? link('Four more', () => actions.walkIdeas('mobs', { more: true }), 'walk-ideas-more') : null,
         hasBoss(now) ? h('span', {}, 'A boss comes after these. ', link('No boss', () => actions.walkBoss(false), 'walk-boss-off')) : link('Add a boss', () => actions.walkBoss(true), 'walk-boss'),
-        ideas.original && list.length && !why ? h('span', {}, 'These are originals, not the ones you named.') : null));
+        ideas.original && list.length && !why ? h('span', {}, 'These are originals, not the ones you named.') : null),
+      list.length && !why ? tonedLine(ideas) : null, rulesLine(state));
   };
   function redrawIdeas() {
     const next = ideasNode();
@@ -438,6 +446,7 @@ function mobSketchPage(ctx) {
       changed && !why ? h('p', { class: 'g-notice g-ai-line' }, 'You changed the enemies since these were drawn. ', again(`Draw ${n} new ones`)) : null,
       pics.length ? h('div', { class: 'g-walk-looks g-walk-sketches', role: 'group', 'aria-label': 'Sketches' }, ...pics.map(card)) : null,
       older.length ? h('div', { class: 'g-walk-kept' }, ...older.map((k) => h('button', { type: 'button', class: 'g-link-button g-walk-keptpic', 'aria-label': `Let ${k.name} go`, on: { click: () => actions.walkMobLetGo(k.src) } }, h('img', { src: k.src, alt: k.name }))), h('span', {}, 'Kept from before. Click one to let it go.')) : null,
+      pics.length && !why ? tonedLine(s) : null,
       pics.length && !changed && !why ? h('p', { class: 'g-meta-line' }, again(`Try ${n} more`)) : null,
       !pics.length && !why ? h('p', {}, button({ label: `Draw ${n} sketches`, onClick: () => actions.walkSketch({ who: 'mobs' }) })) : null
     ],
@@ -482,6 +491,7 @@ function sketchPage(ctx, who) {
       s.original && pics.length ? h('p', { class: 'g-meta-line' }, 'These are an original character in that role, not the one you named.') : null,
       pics.length ? h('div', { class: 'g-walk-looks g-walk-sketches', role: 'group', 'aria-label': 'Sketches' }, ...pics.map(card)) : null,
       kept ? h('div', { class: 'g-walk-kept' }, h('img', { src: s.pick, alt: 'The sketch you picked before' }), h('span', {}, 'Your pick so far. Choose a new one to replace it.')) : null,
+      pics.length && !why ? tonedLine(s) : null,
       pics.length && !changed && !why ? h('p', { class: 'g-meta-line' }, again(`Try ${n} more`)) : null,
       !pics.length && !why ? h('p', {}, button({ label: `Draw ${n} sketches`, onClick: () => actions.walkSketch({ who }) })) : null
     ],
@@ -496,6 +506,7 @@ const NO_IDEAS = {
   unsafe: { text: 'We can\'t suggest ideas for that. Change the words.' },
   age: { text: 'That doesn\'t suit the age rating you chose. Change the words.' },
   busy: { text: 'A lot of ideas at once. Wait a minute.', again: true },
+  unlike: { text: 'The ideas that came back weren\'t what you wrote, so we left them out.', again: true },
   failed: { text: 'The AI didn\'t answer.', again: true }
 };
 const NUMBER = { 3: 'three', 4: 'four', 5: 'five', 6: 'six', 8: 'eight' };
@@ -508,6 +519,7 @@ const WHY_NOT = {
   daily: { text: 'Forge has drawn all its sketches for today. Try tomorrow, or go on without one.' },
   visitor: { text: 'You have had all your sketches for today. Try tomorrow, or go on without one.' },
   empty: { text: 'Say a little more about them first.' },
+  symbols: { text: 'The drawings came out with badges or symbols on them, so we don\'t show them.', again: true },
   grid: { text: 'The sketches didn\'t come out right, even on a second try.', again: true },
   busy: { text: 'A lot of sketches at once. Wait a minute.', again: true },
   failed: { text: 'The AI didn\'t answer, so there are no sketches.', again: true }

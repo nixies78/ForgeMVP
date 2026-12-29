@@ -37,10 +37,12 @@ export const lookPicSrc = (id) => `images/looks-real/${id}.webp`;
 export const lookPicks = (lib, text) => String(text || '').split(',').map((id) => lookPicById(lib, id.trim())).filter(Boolean);
 
 /** What the matching reads, from a design record: words, place, subjects, feeling, rating. */
+/** The place, the time and the story as the creator wrote them: the first two boxes. For the prompts, on a line of their own. */
+export const placeWords = (d) => [d.worldText, String(d.playText || '').trim() && `You play as ${String(d.playText).trim()}`].map((x) => String(x || '').trim().replace(/[.\s]+$/, '')).filter(Boolean).join('. ');
 export function lookContext(record) {
   const r = record || {};
   const age = ratingOf((r.route && r.route.age) || r.ageBand);
-  return { words: String(r.lookText || ''), desc: [r.desc, r.worldText, r.playText].map((x) => String(x || '').trim()).filter(Boolean).join('. '), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
+  return { words: String(r.lookText || ''), desc: [r.desc, r.worldText, r.playText].map((x) => String(x || '').trim()).filter(Boolean).join('. '), place: placeWords(r), setting: r.worldSetting || null, themes: themeList(r.themes), tone: r.tone || null, age: age ? age.age : null };
 }
 
 /** How dark or bright the world itself is: the place and the subjects together, or null when neither says. */

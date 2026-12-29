@@ -31,7 +31,7 @@
  *   mobs           the everyday enemies picked: [{ title, text, does, job }]; mobOwn the ones in their own words (mobFrom: from the reading)
  *   mobSkip        "Skip the enemies" was pressed; boss: a boss was added
  *   passed         { hero, foe }: that page was left with no words, so nothing is drawn; foeSkip: "Skip" was pressed
- *   ideas, foeIdeas, mobIdeas    the four boxes: { key, list, seen, own, why }; own is what they had written before they clicked one
+ *   ideas, foeIdeas, mobIdeas    the four boxes: { key, list, seen, own, why, toned }; own is what they had written before they clicked one, toned what was softened (real-history.js)
  *   sketch, foeSketch  { words, pics: [small JPEGs], names, pick, original }: one sheet cut up, and the one they chose
  *   mobSketch      the same with info: [{ name, does, job, of }] for the pictures and kept: up to three of { src, name, does, job, of }
  * On state.sketches (not saved): { on, count }, whether this copy of Forge can draw the character (server/character-sketch.mjs).
@@ -51,6 +51,7 @@ import { letteringById, rankLettering } from '../lettering.js';
 import { mockGame } from '../mock-screens.js';
 import { paletteGuess, rankPalettes, toneFamilyOf } from '../style/palette-logic.js';
 import { kitIdOf, placedRecord, uiKitGuess } from '../style/style.js';
+import { cleanToned, historyOf } from '../real-history.js';
 import { lookContext, lookPicks, matchLooks, moodClashes, wordsMood, worldMood, TONE_MOOD, lookPicById } from '../look-match.js';
 
 export const MAX_PICKS = 3;
@@ -123,6 +124,13 @@ const EITHER = new Set(['platformer', 'platformer-3d', 'obby', 'endless-runner',
 const LOOSE = new Set(['build-sandbox', 'physics-sandbox', 'story-adventure', 'space-sim', 'automation', 'puzzle-adventure', 'puzzle-platformer', 'obby', 'grind-simulator', 'coop-chaos']);
 const NO_FIGHT = /\b(no|without|not any|never any|zero)\s+(\w+\s+){0,2}?(enem(y|ies)|monsters?|fight(s|ing)?|combat|bad guys|violence)\b|\bnothing to fight\b|\bnon-?violent\b/i;
 const TENSE = /\b(es?x?[sc]cap\w*|surviv\w*|danger\w*|fight\w*|battle\w*|war|rebel\w*|traps?|trapped|destroy\w*|shoot\w*|defeat\w*|slay\w*|scary|horror)\b/i;
+
+/** Is a real war or a real hate group in what they wrote? Then the page and the document carry one line from Epic's own rules. */
+export function realHistory(design) {
+  const d = design || {};
+  const w = d.walk || {};
+  return historyOf(d.worldText, d.playText, d.desc, d.castText, w.hero, w.foe, ...(w.mobSkip ? [] : [w.mobOwn, ...(w.mobs || []).map((x) => x.text)]));
+}
 
 /**
  * Who else gets a page: { role, instead } or null. 'enemy' is the everyday enemies, 'ask' that nobody can tell whether there are any, 'rival' the
@@ -733,7 +741,7 @@ export function walkActions(ctx, on) {
     walkIdeaKey(who) {
       const c = lookContext(on.record());
       const w = walkOf(state);
-      return JSON.stringify([contentWords(actions.walkIdeaBase(who)).sort(), c.setting, c.themes, c.tone, c.age, state.design.artStyle || null, who !== 'hero' ? contentWords(w.hero).sort() : 0, contentWords(state.design.castText).sort()]);
+      return JSON.stringify([contentWords(actions.walkIdeaBase(who)).sort(), c.setting, c.themes, c.tone, c.age, state.design.artStyle || null, who !== 'hero' ? contentWords(w.hero).sort() : 0, contentWords(state.design.castText).sort(), contentWords(c.place).sort()]);
     },
 
     /** Asks for ideas when the words changed in a way that matters. Called when the page opens and once the typing stops. */
@@ -766,7 +774,7 @@ export function walkActions(ctx, on) {
       const got = await within(26000, on.postJson('/api/character-ideas', {
         hero: base, who: who === 'mobs' ? 'mobs' : foe ? (foe.role === 'other' ? 'other' : 'enemy') : 'hero', player: who !== 'hero' ? wordsOf(state, 'hero') : '',
         cast: [design.castText || '', side ? `Its ordinary enemies, who work for this one: ${side}` : ''].filter(Boolean).join('. ').slice(0, 400),
-        like: likeOf(design), desc: design.desc || '', words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
+        foes: who === 'mobs' || w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
       }).catch(() => null));
       if (thinking[who] !== run) return;
       thinking[who] = null;
@@ -775,7 +783,7 @@ export function walkActions(ctx, on) {
       const own = who !== 'mobs' && old.own !== undefined && fromIdea(text, old) ? old.own : null;
       /* Their words as the first page left them get their spelling put right; what they typed here is theirs. */
       if (got && got.ok && got.tidy && w[at.words] === w[at.from] && base === String(w[at.words] || '').trim()) w[at.words] = w[at.from] = got.tidy;
-      if (got && got.ok) w[at.ideas] = { key: got.tidy ? actions.walkIdeaKey(who) : key, list: got.ideas, seen, original: Boolean(got.original), why: null, ...(own !== null ? { own } : {}) };
+      if (got && got.ok) w[at.ideas] = { key: got.tidy ? actions.walkIdeaKey(who) : key, list: got.ideas, seen, original: Boolean(got.original), toned: cleanToned(got.toned), why: null, ...(own !== null ? { own } : {}) };
       else w[at.ideas] = { ...old, key, why: (got && got.reason) || 'failed' };
       on.save();
       show();
@@ -883,7 +891,7 @@ export function walkActions(ctx, on) {
       const types = who === 'mobs' ? mobTypes(w) : [];
       const kinds = types.map((x) => ({ name: x.title, look: x.text, does: x.does, job: x.job }));
       const got = await within(200000,
-        on.postJson('/api/character-sketch', { hero: words, who: who === 'mobs' ? 'mobs' : foe && foe.role !== 'other' ? 'enemy' : 'hero', ...(who === 'mobs' ? { kinds, player: wordsOf(state, 'hero') } : {}), like: likeOf(design), desc: c.desc, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
+        on.postJson('/api/character-sketch', { hero: words, who: who === 'mobs' ? 'mobs' : foe && foe.role !== 'other' ? 'enemy' : 'hero', ...(who === 'mobs' ? { kinds, player: wordsOf(state, 'hero') } : {}), foes: w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
       let pics = null;
       if (got && got.ok) pics = await on.cutSheet(got.image, got.boxes).catch(() => null);
       drawing[who] = null;
@@ -891,8 +899,8 @@ export function walkActions(ctx, on) {
       const old = w[at.sketch] || {};
       if (pics && pics.length && who === 'mobs') {
         const info = (got.info || []).map((x) => ({ ...x, of: types[x.of - 1] ? `${types[x.of - 1].title}: ${types[x.of - 1].text}` : null }));
-        w[at.sketch] = { words: mobKey(types), pics, names: got.names || [], info, kept: old.kept || [], original: Boolean(got.original), why: null };
-      } else if (pics && pics.length) w[at.sketch] = { words, pics, names: got.names || [], pick: old.pick || null, original: Boolean(got.original), why: null };
+        w[at.sketch] = { words: mobKey(types), pics, names: got.names || [], info, kept: old.kept || [], original: Boolean(got.original), toned: cleanToned(got.toned), why: null };
+      } else if (pics && pics.length) w[at.sketch] = { words, pics, names: got.names || [], pick: old.pick || null, original: Boolean(got.original), toned: cleanToned(got.toned), why: null };
       else w[at.sketch] = { ...old, why: (got && !got.ok && got.reason) || 'failed' };
       on.save();
       if (state.screen === 'design' && walkStepOf(data, state) === at.draw) on.render();
