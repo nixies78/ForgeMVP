@@ -26,6 +26,7 @@ import { createScreenshots, ShotError } from './screenshots.mjs';
 import { createDashboard } from './dashboard.mjs';
 import { createEarlierRuns } from './earlier-runs.mjs';
 import { createDashAuth } from './dash-auth.mjs';
+import { createProblemDesk } from './problem-desk.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
@@ -51,6 +52,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
     for (const [v] of slots) v.n++; return true;
   };
   const dashboard = createDashboard(store, { now });
+  const desk = createProblemDesk(store, { now, upgrades: service.upgrades });
   const earlierRuns = createEarlierRuns(store, { now, service });
   const shots = createScreenshots(store, { now, changed: () => dashboard.clear() });
   const auth = createDashAuth({ pin: dashboardPin, secretParts: teamCodes.slice(0, 1), store, ...(authDelayMs === undefined ? {} : { delayMs: authDelayMs }) });
@@ -153,12 +155,12 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
           return json(res, 200, p === '/api/dash/model' ? await dashboard.setModel(body) : await dashboard.setGameModel(body));
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
-      if (['/api/dash/group', '/api/dash/game-group', '/api/dash/default-group'].includes(p) && req.method === 'POST') {
+      if (['/api/dash/group', '/api/dash/game-group', '/api/dash/default-group', '/api/dash/stopped'].includes(p) && req.method === 'POST') {
         /* Setting a group changes the dashboard's data: the PIN sign-in only. */
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
         try {
           const body = await readBody(req, 64 * 1024);
-          return json(res, 200, p === '/api/dash/group' ? await dashboard.setGroup(body) : p === '/api/dash/game-group' ? await dashboard.setGameGroup(body) : await dashboard.setDefaultGroup(body));
+          return json(res, 200, p === '/api/dash/stopped' ? await dashboard.setStopped(body) : p === '/api/dash/group' ? await dashboard.setGroup(body) : p === '/api/dash/game-group' ? await dashboard.setGameGroup(body) : await dashboard.setDefaultGroup(body));
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (p === '/api/dash/report-key' && req.method === 'POST') {
@@ -167,6 +169,13 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (!keys.enabled) return json(res, 503, { error: 'Reporting keys are not set up on this server.' });
         const token = keys.mint({ name: cleanName((await readBody(req, 4096)).name) || 'ForgeBench', bench: true });
         return json(res, 200, { mcpServers: { 'forge-build-reporter': { type: 'http', url: `${baseUrl(req)}/mcp`, headers: { Authorization: `Bearer ${token}` } } } });
+      }
+      const act = { '/api/dash/problem-sort': 'sort', '/api/dash/problem-cause': 'setCause', '/api/dash/cause-decide': 'decide', '/api/dash/cause-edit': 'edit', '/api/dash/fix-made': 'mark', '/api/dash/problem-ai': 'addAi' }[p];
+      if (act) {
+        /* Sorting problems and marking fixes changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }, { Allow: 'POST' });
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try { return json(res, 200, await desk[act](await readBody(req, act === 'addAi' ? 1100 * 1024 : 64 * 1024))); } catch (e) { return json(res, 400, { error: e.message }); } finally { dashboard.clear(); }
       }
       if (p === '/api/dash/earlier-runs' && req.method === 'POST') {
         /* Adding runs changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
@@ -217,7 +226,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
 
       /* The upgrades log, for people and tools/upgrades.mjs. Agents use suggest_upgrade and list_upgrades instead. */
       if (p.startsWith('/api/upgrades')) {
-        if (!gate(req, res, { view: p !== '/api/upgrades/import' })) return;
+        if (!gate(req, res, { view: p !== '/api/upgrades/import' })) return; if (req.method === 'POST') dashboard.clear();
         const out = (r) => (r && r.error ? json(res, 400, { error: r.error }) : json(res, 200, r));
         if (p === '/api/upgrades' && req.method === 'GET') {
           const pick = (k, n) => String(url.searchParams.get(k) || '').toLowerCase().replace(/[^a-z-]/g, '').slice(0, n) || null;
@@ -281,6 +290,8 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         res.writeHead(200, { 'Content-Type': m[1].endsWith('.svg') ? 'image/svg+xml' : 'font/woff2', 'Cache-Control': 'public, max-age=86400' });
         return res.end(fs.readFileSync(file));
       }
+      /* The names for what broke, why it took so long and where the fix goes, for any reporter to use. */
+      if (req.method === 'GET' && p === '/problem-lists.json') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' }); return res.end(fs.readFileSync(path.join(PUBLIC_DIR, 'problem-lists.json'))); }
       if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
       return json(res, 404, { error: 'Not found' });
     } catch (e) {

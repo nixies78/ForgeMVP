@@ -1,4 +1,4 @@
-# fg_gate_component - a barrier that is solid between rounds and opens when a round starts (uefn-pack 0.2.0, not compiled).
+# fg_gate_component - a barrier that is solid between rounds and opens when a round starts (uefn-pack 0.2.1, not compiled).
 # The start gate of a course or race: players wait behind it through the countdown. Put it on the entity with the gate's
 # mesh. It hides the mesh (and its collision) on RoundStartedEvent and shows it again on RoundEndedEvent.
 

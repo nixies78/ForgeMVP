@@ -104,7 +104,7 @@ test('a whole build: stages timed by the server, problems, assets merged, finish
   assert.equal(first.problems.length, 1);
   assert.equal(first.stages.find((x) => x.name === 'ui').status, 'unclosed');
   assert.equal(builds.find((b) => b.build_code === next.build_code).revision_of, code);
-  assert.deepEqual(first.versions, { tools: '1.2.0' }, 'every build is stamped with the tool version');
+  assert.deepEqual(first.versions, { tools: '1.3.0' }, 'every build is stamped with the tool version');
   await s.close();
 });
 

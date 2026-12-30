@@ -1,4 +1,4 @@
-# fg_game_manager - the rules authority and shared match state (uefn-pack 0.2.0).
+# fg_game_manager - the rules authority and shared match state (uefn-pack 0.2.1).
 # Forge architecture: "rules-authority" and "match-state" roles. One per island, on an entity called GameManager.
 # It owns rounds, the timer, scores, checkpoints, finish order and who is out. Other components send it commands
 # (AddScore, MarkOut, ReachCheckpoint, Finish, Hit) and listen to its events. Started by fg_bootstrap_device.

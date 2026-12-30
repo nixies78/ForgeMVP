@@ -1,4 +1,4 @@
-# fg_mover_component - moves its entity back and forth, spins it or swings it (uefn-pack 0.2.0, not compiled yet).
+# fg_mover_component - moves its entity back and forth, spins it or swings it (uefn-pack 0.2.1, not compiled yet).
 # Moving platforms, sweeper arms, pistons, swinging logs. Put it on the entity with the mesh; children move with it.
 # CHECK: whether a mesh moved with SetGlobalTransform carries a standing player and pushes one it hits. If players slide
 # off moving platforms in the play-test, report it (stage "gameplay", cause "engine limit") and keep platforms slow.

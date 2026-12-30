@@ -1,4 +1,4 @@
-# Verse and Scene Graph API notes (uefn-pack 0.2.0)
+# Verse and Scene Graph API notes (uefn-pack 0.2.1)
 
 What the API offers for a Forge build, and how sure we are of each line:
 

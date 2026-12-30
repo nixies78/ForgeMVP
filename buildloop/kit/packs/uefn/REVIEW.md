@@ -1,4 +1,4 @@
-# Reviewing a Forge UEFN build (uefn-pack 0.2.0)
+# Reviewing a Forge UEFN build (uefn-pack 0.2.1)
 
 Run this in a **fresh** agent session in the game's project folder, after the build session has called `finish_run`.
 Do not review your own build in the same session: a reviewer that remembers writing the code checks what it meant, not
@@ -48,7 +48,7 @@ Write `REVIEW-RESULT.md` in the project folder, ending with this block filled in
 {
   "build_code": "FB-........",
   "game_id": "G-........",
-  "pack": "uefn-0.2.0",
+  "pack": "uefn-0.2.1",
   "reviewer_model": "",
   "scores": { "design_fit": 0, "architecture_fit": 0, "engine_approach": 0, "will_it_run": 0, "playtest": null, "production": null },
   "defects": 0,

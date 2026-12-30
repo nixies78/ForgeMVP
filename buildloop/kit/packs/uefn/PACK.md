@@ -1,4 +1,4 @@
-# UEFN engine pack (uefn-pack 0.2.0)
+# UEFN engine pack (uefn-pack 0.2.1)
 
 Instructions for an AI agent that builds a Forge game in **Unreal Editor for Fortnite (UEFN)**, written in **Verse on
 Scene Graph**, not with Fortnite's creative devices. Read this file first, then `API.md` (what the Verse API really
@@ -6,12 +6,15 @@ offers, with how sure we are of each line), then the game's `GDD.md` and `TECH-S
 
 Checked against Epic's documentation and the Fortnite 44.00 release notes (5 December 2026) on 14 December 2026.
 
+**0.2.1 (30 Dec 2026):** problems are reported one at a time, with what broke, why it took so long and where the fix goes.
+
 **0.2.0 (14 Dec 2026):** the first build's compile fixes are in the templates; new templates for courses (checkpoint,
 hazard, mover, gate) and the Finish win rule; production stages (level art, UI, audio and effects, self-test) with a
 quality gate; and the UEFN editor's own AI tools, which let you play-test, see and dress the game yourself (section 9).
 A production build is judged against the game's `QUALITY-GATE.md`, not against "it compiles".
 Scene Graph is still marked **Beta**, and Epic changes it every release: when this pack and the compiler disagree, the
-compiler wins. Report the disagreement with `report_problem` (stage, the error text, what you changed), because that is
+compiler wins. Report the disagreement with `report_problem` (stage, the error text, what you changed, `what_detail: "will-not-build"`,
+`fix_where: "build-instructions"`), one report for each disagreement, because that is
 how this pack gets fixed.
 
 ## 1. Why Verse and Scene Graph
@@ -86,7 +89,8 @@ defaults to the GDD's numbers.
 8. **No `first` on a generator** (fails since 44.00). Use `for` and take what you need.
 9. **Prefer `Await()` loops** for events (`loop: X := Event.Await()`), spawned with `spawn{ ... }` from OnSimulate.
 10. **Every `CHECK` in `API.md` is a guess.** The first time you use one, compile, and if it is wrong, fix it and report
-    it (`report_problem`, `stage: "gameplay"`, the compiler message as `error`, the working form as `fix`).
+    it (`report_problem`, `stage: "gameplay"`, the compiler message as `error`, the working form as `fix`,
+    `what_detail: "will-not-build"`, `why_slow: "guessing"`).
 
 ## 5. Stages (use these names in `log_stage`)
 
@@ -119,7 +123,7 @@ human: a test with several people, a purchase, a sign-in, a device outside secti
   `finish_run`'s summary so the creator can change them.
 - Keep the scope the GDD gives. A jam game is one arena and one loop: finish that before adding anything.
 - If something in the GDD cannot be built in UEFN (the architecture says "Not supported"), build the nearest thing and
-  report it as a problem with `cause: "engine limit"`.
+  report it as a problem with `cause: "engine limit"` and `fix_where: "design-document"`.
 
 ## 7. Several sessions
 
@@ -159,4 +163,5 @@ separately to `call_tool`): most of the first build's failed calls were wrong pa
 | Anything else | `editor_toolset.toolsets.python_scripting.PythonScriptingTools` (execute_python; call_tool from Python chains calls) |
 
 Report a tool that fails in a way its schema does not explain with `report_problem` (stage, the tool name, the error,
-what worked instead): the next pack version learns from it.
+what worked instead, and `what_detail`: `command-wrong`, `did-not-stick` when it said yes and the game did not change, `too-slow` or
+`access-refused`): the next pack version learns from it.

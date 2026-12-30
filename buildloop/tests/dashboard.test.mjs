@@ -162,19 +162,19 @@ test('plain-English problems: the Coin Rush messages get readable names, grouped
 test('one row per game, with the game view combining its runs', async () => {
   const s = await start();
   const a = await mcp(s, 'start_run', { engine: 'uefn', game_name: 'Ben - Coin Rush', game_id: 'G-COINRUSH1' });
-  await mcp(s, 'report_problem', { build_code: a.build_code, error: 'Templates failed to compile: 3512', minutes: 5 });
+  await mcp(s, 'report_problem', { build_code: a.build_code, error: 'Templates failed to compile: 3512', minutes: 5, what_detail: 'will-not-build' });
   await mcp(s, 'finish_run', { build_code: a.build_code, outcome: 'partial' });
   const b = await mcp(s, 'start_run', { engine: 'uefn', game_name: 'Ben - Coin Rush', game_id: 'G-COINRUSH1' });
-  await mcp(s, 'report_problem', { build_code: b.build_code, error: 'Parameter error: Unable to import JSON', minutes: 1 });
+  await mcp(s, 'report_problem', { build_code: b.build_code, error: 'Parameter error: Unable to import JSON', minutes: 1, what_broke: 'editor', what_detail: 'command-wrong' });
   const o = (await s.call('/api/dash/overview', { bearer: TEAM })).json;
   assert.equal(o.game_rows.length, 1);
-  assert.equal(o.game_rows[0].runs, 2); assert.equal(o.game_rows[0].top_problem.title, 'Verse code broke an "effects" rule');
+  assert.equal(o.game_rows[0].runs, 2); assert.equal(o.game_rows[0].top_problem.title, 'Game code: code won\'t build');
   const gm = (await s.call(`/api/dash/game/${o.game_rows[0].id}`, { bearer: TEAM })).json;
-  assert.equal(gm.totals.runs, 2); assert.deepEqual(gm.problem_groups.map((x) => x.id), ['verse-effects', 'bad-tool-input']);
+  assert.equal(gm.totals.runs, 2); assert.deepEqual(gm.problem_groups.map((x) => x.id), ['will-not-build', 'command-wrong']);
   assert.equal((await s.call('/api/dash/game/G-NOSUCHGAME', { bearer: TEAM })).status, 404);
   assert.equal((await s.call(`/api/dash/game/${o.game_rows[0].id}`)).status, 401);
   const r = (await s.call(`/api/dash/run/${a.build_code}`, { bearer: TEAM })).json;
-  assert.equal(r.problem_groups[0].id, 'verse-effects');
+  assert.equal(r.problem_groups[0].id, 'will-not-build');
   await s.close();
 });
 
@@ -421,9 +421,9 @@ test('time split and the most-common-problems report obey the filters', async ()
   assert.ok(Math.abs(o.json.time_split.parts.reduce((n, p) => n + p.pct, 0) - 100) < 1);
   const p = await s.call('/api/dash/problems', { cookie });
   assert.equal(p.status, 200);
-  assert.ok(p.json.by_type.length > 0 && p.json.by_phase.length > 0);
-  assert.equal(p.json.by_type.reduce((n, g) => n + g.count, 0), p.json.total_problems);
-  assert.equal(p.json.by_phase.reduce((n, g) => n + g.count, 0), p.json.total_problems);
+  assert.ok(p.json.problems.length > 0 && p.json.tool_errors);
+  assert.equal(p.json.problems.length, p.json.total_problems, 'every problem is there, not the first three');
+  assert.equal(p.json.by_system.reduce((n, g) => n + g.total_problems, 0), p.json.total_problems);
   const g = o.json.games[0];
   const one = await s.call('/api/dash/problems?game=' + g.id, { cookie });
   assert.ok(one.json.total_problems <= p.json.total_problems);

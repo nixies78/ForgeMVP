@@ -3,13 +3,17 @@
  * `initialize` remembers the client's own name (clientInfo.name) under a session id, so the harness is read from the client,
  * never typed by the agent. Tools are listed here and run by service.mjs.
  */
+import { ACTIVITIES, FACTS, RUN_OUTCOMES } from './run-facts.mjs';
 import crypto from 'node:crypto';
 import { ToolError, TOOLS_VERSION } from './service.mjs';
 import { ZONE_WORDS, GENRE_WORDS, OUTCOMES, SOURCES } from './library.mjs';
 import { AREAS, STATUSES, REVIEW_KINDS } from './upgrades.mjs';
+import { LISTS, BROKE_IDS, DETAIL_IDS, SLOW_IDS, WHERE_IDS } from './problem-sort.mjs';
 
 const str = (description) => ({ type: 'string', description });
 const arr = (description) => ({ type: 'array', items: { type: 'string' }, description });
+/** One of a short list, with what each name means. Not required, and an answer that isn't on the list never loses the report. */
+const oneOf = (ids, list, first) => ({ type: 'string', enum: ids, description: `${first} ${list.map((x) => `${x.id}: ${x.help || x.title}`).join(' ')}` });
 const LIB_DETAILS = {
   kind: str('playset, playset-prop, static-mesh, material, niagara, sound, ...'),
   title: str('One line on what it looks like (the editor search caption is ideal).'),
@@ -22,6 +26,9 @@ const LIB_DETAILS = {
   memory_kb: { type: 'number', description: 'Memory cost once placed, from the editor memory tools, if you measured it.' },
   notes: str('How to use it well, for example "hide its purple underglow".')
 };
+
+const FACTS_IN = { type: 'object', description: 'Optional: what this run used, so runs can be told apart later. A short text for each, for example {"machine":"laptop 1","brief":"version 3a1f","design_document":"Forge, version 2b9c","assets":"none","tools":"editor MCP tools"}. Leave out what you do not know. Never a user name, a path or a key.', properties: Object.fromEntries(Object.keys(FACTS).map((k) => [k, { type: 'string' }])) };
+const TIME_IN = { type: 'object', description: 'Optional: minutes by activity, only if they were measured. Never estimate them.', properties: { activity: { type: 'object', properties: Object.fromEntries(ACTIVITIES.map((k) => [k, { type: 'number' }])) }, ...Object.fromEntries(['total', 'ai_writing', 'tools_running', 'start_up', 'final_check'].map((k) => [k, { type: 'number' }])) } };
 
 export const TOOL_DEFS = [
   {
@@ -41,7 +48,8 @@ export const TOOL_DEFS = [
         model: str('The AI model in use.'),
         versions: { type: 'object', description: 'Versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },
         revision_of: str('Build code of the earlier build this one carries on from. Optional: the last build of the same game is used.'),
-        change_reason: str('For a revision: what is being changed and why.')
+        change_reason: str('For a revision: what is being changed and why.'),
+        facts: FACTS_IN
       }
     }
   },
@@ -57,8 +65,13 @@ export const TOOL_DEFS = [
   },
   {
     name: 'report_problem',
-    description: 'Report every error or blocker you hit, with its cause and the fix that worked, even when you fixed it quickly. If a change to the pipeline (the pack, templates, kit, tools or process) would have prevented it, add suggested_upgrade (or upgrade_id from list_upgrades): that links the problem to the upgrades log.',
-    inputSchema: { type: 'object', required: ['build_code', 'error'], properties: { build_code: str('From start_run.'), stage: str('The stage it happened in.'), error: str('The error or what went wrong.'), cause: str('What caused it.'), fix: str('What fixed it.'), minutes: { type: 'number', description: 'About how many minutes it cost.' },
+    description: 'Report every error or blocker you hit, with its cause and the fix that worked, even when you fixed it quickly. One problem in each report: three problems are three reports. Say what broke, why it took so long and where the fix belongs, from the short lists; leave one out when you are not sure. A measurement or a note is not a problem. If a change to the pipeline (the pack, templates, kit, tools or process) would have prevented it, add suggested_upgrade (or upgrade_id from list_upgrades): that links the problem to the upgrades log.',
+    inputSchema: { type: 'object', required: ['build_code', 'error'], properties: { build_code: str('From start_run.'), stage: str('The stage it happened in.'), error: str('The error or what went wrong.'), cause: str('What caused it.'), fix: str('What fixed it.'), minutes: { type: 'number', description: 'About how many minutes it cost, finding and fixing together.' },
+      minutes_finding: { type: 'number', description: 'Of those, about how many went on finding out what was wrong.' }, minutes_fixing: { type: 'number', description: 'Of those, about how many went on putting it right.' },
+      what_broke: { type: 'string', enum: BROKE_IDS, description: `What broke, not how it was found. ${LISTS.what_broke.map((g) => `${g.id}: ${g.title}`).join('; ')}.` },
+      what_detail: oneOf(DETAIL_IDS, LISTS.what_broke.flatMap((g) => g.details), 'What exactly, inside that group.'),
+      why_slow: oneOf(SLOW_IDS, LISTS.why_slow, 'Why it took as long as it did.'),
+      fix_where: oneOf(WHERE_IDS, LISTS.fix_where, 'Where a change would stop this in the next build.'),
       suggested_upgrade: str('Optional: one line naming the pipeline upgrade that would have prevented this, e.g. "Analytic jump-reach check before any play test".'), suggested_solution: str('Optional: how that upgrade would work.'),
       upgrade_area: { type: 'string', enum: AREAS, description: 'Area of the suggested upgrade.' }, upgrade_id: str('Optional: an existing upgrade (from list_upgrades) this problem is more evidence for.') } }
   },
@@ -149,7 +162,7 @@ export const TOOL_DEFS = [
   {
     name: 'finish_run',
     description: 'Call when the session ends, with the outcome. Returns the feedback link: give it to the person you built the game for.',
-    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: ['shipped', 'partial', 'abandoned'] }, summary: str('Two or three sentences on what was built and what is left.'), tokens_in: { type: 'number', description: 'Total input tokens used this session, if your harness can tell you (not cached).' }, tokens_out: { type: 'number', description: 'Total output tokens used this session.' }, tokens_cache_read: { type: 'number', description: 'Total cached input tokens read, if your harness reports them.' }, tokens_cache_write: { type: 'number', description: 'Total cached input tokens written, if reported.' }, cost_usd: { type: 'number', description: 'What this session cost in US dollars, only if your harness reports a figure. Never estimate it.' } } }
+    inputSchema: { type: 'object', required: ['build_code', 'outcome'], properties: { build_code: str('From start_run.'), outcome: { type: 'string', enum: RUN_OUTCOMES, description: 'shipped: it does what was asked. partial: some of it. abandoned: it did not work out. stopped: somebody stopped it on purpose before it was done, so it is not counted as a failed build.' }, time: TIME_IN, facts: FACTS_IN, summary: str('Two or three sentences on what was built and what is left.'), tokens_in: { type: 'number', description: 'Total input tokens used this session, if your harness can tell you (not cached).' }, tokens_out: { type: 'number', description: 'Total output tokens used this session.' }, tokens_cache_read: { type: 'number', description: 'Total cached input tokens read, if your harness reports them.' }, tokens_cache_write: { type: 'number', description: 'Total cached input tokens written, if reported.' }, cost_usd: { type: 'number', description: 'What this session cost in US dollars, only if your harness reports a figure. Never estimate it.' } } }
   }
 ];
 

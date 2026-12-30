@@ -70,7 +70,7 @@ for (const [kind, open] of Object.entries(stores)) {
     const r = await dash.problems({}), by = Object.fromEntries(r.by_system.map((x) => [x.id, x]));
     assert.equal(r.total_problems, 4); assert.deepEqual(['uefn', 'unreal', 'ai-choice'].map((k) => [by[k].total_problems, by[k].runs, by[k].runs_with_problems]), [[1, 1, 1], [1, 1, 1], [2, 1, 1]]);
     assert.deepEqual(by['ai-choice'].built_with, ['Web: three.js']); assert.equal(by['ai-choice'].top.reduce((n, x) => n + x.count, 0), 2);
-    const f = await dash.problems({ system: 'ai-choice' }); assert.equal(f.total_problems, 2); assert.equal(f.runs, 1); assert.ok(f.by_type.every((x) => x.examples.every((y) => y.run === web))); assert.deepEqual(f.by_system, r.by_system, 'every system is still counted beside it');
+    const f = await dash.problems({ system: 'ai-choice' }); assert.equal(f.total_problems, 2); assert.equal(f.runs, 1); assert.ok(f.problems.every((x) => x.run === web)); assert.deepEqual(f.by_system, r.by_system, 'every system is still counted beside it');
     for (const [k, v] of [['kept', 200]]) { for (let i = 0; i < v; i++) await add(unreal, `n ${i}`).catch(() => {}); assert.equal((await store.list('problems', { build_code: unreal })).length, v, k); }
     await close();
   });

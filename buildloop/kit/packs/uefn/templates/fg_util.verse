@@ -1,4 +1,4 @@
-# fg_util - small helpers shared by Forge components (uefn-pack 0.2.0). New SpatialMath only.
+# fg_util - small helpers shared by Forge components (uefn-pack 0.2.1). New SpatialMath only.
 
 using { /Verse.org/Simulation }
 using { /Verse.org/SceneGraph }

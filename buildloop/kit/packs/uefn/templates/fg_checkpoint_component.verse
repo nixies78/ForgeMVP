@@ -1,4 +1,4 @@
-# fg_checkpoint_component - a checkpoint or the finish line of a course (uefn-pack 0.2.0, not compiled yet).
+# fg_checkpoint_component - a checkpoint or the finish line of a course (uefn-pack 0.2.1, not compiled yet).
 # Put it on an entity at the checkpoint (an arch, banner or pad from the asset list dresses it). When a player comes within
 # the box around it, it tells the game manager: ReachCheckpoint (Index 1, 2, 3... in course order) or, with IsFinish,
 # Finish, or with IsRestart a new run (open sessions). The game manager decides whether it counts (only a higher index than the player's last one does).

@@ -1,4 +1,4 @@
-# fg_hazard_component - touching this sends the player back to their last checkpoint (uefn-pack 0.2.0, not compiled yet).
+# fg_hazard_component - touching this sends the player back to their last checkpoint (uefn-pack 0.2.1, not compiled yet).
 # Put it on the same entity as the hazard's mesh (spikes, a sweeper arm, a lava strip). It follows the entity, so a hazard
 # that fg_mover_component moves still hurts where it is. The game manager decides what a hit means (back to the
 # checkpoint; out, for LastStanding games).

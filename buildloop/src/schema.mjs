@@ -43,6 +43,11 @@ export const TABLES = {
   screenshot_blobs: { pk: 'id', cols: ['id', 'data'], json: [] },
   /* 012_change_requests.sql */
   change_requests: { pk: 'id', cols: ['id', 'build_code', 'request_no', 'words', 'type', 'round', 'asked_at', 'status', 'status_at', 'status_note', 'created_at'], json: [] },
+  /* 013_problem_answers.sql */
+  problem_sorts: { pk: 'id', cols: ['id', 'problem_id', 'sorted_by', 'kind', 'broke', 'detail', 'slow', 'fix_where', 'minutes_finding', 'minutes_fixing', 'note', 'at'], json: [] },
+  problem_causes: { pk: 'id', cols: ['id', 'state', 'upgrade_id', 'cause', 'fix', 'fix_where', 'problem_ids', 'said_by', 'at', 'decided_at'], json: ['problem_ids'] },
+  problem_links: { pk: 'id', cols: ['id', 'problem_id', 'upgrade_id', 'state', 'at'], json: [] },
+  fix_marks: { pk: 'id', cols: ['id', 'upgrade_id', 'action', 'made_at', 'note', 'at'], json: [] },
   /* 011_group_override.sql */
   dash_settings: { pk: 'key', cols: ['key', 'value', 'updated_by', 'updated_at'], json: [] },
   auth_events: { pk: 'id', cols: ['id', 'at', 'ip', 'ok', 'note'], json: [] }

@@ -10,6 +10,7 @@
  *     a time through the PIN-only screenshots route. A run already here gets its missing pictures and nothing else;
  *   - ids are worked out from the run itself, so if a save is cut short, running it again fills in what is missing.
  */
+import { RUN_OUTCOMES, cleanFacts, cleanTime } from './run-facts.mjs';
 import crypto from 'node:crypto';
 import { cleanName } from './report-key.mjs';
 import { findModel } from './models.mjs';
@@ -42,7 +43,7 @@ export function createEarlierRuns(store, { now = () => new Date(), service }) {
     const names = [...new Set([r.model].flat().map((m) => str(m, 120)).filter(Boolean).map((m) => m.replace(/^anthropic\./, '')))];
     const model = names.find((m) => findModel(m)) || names[0] || null;
     const [passed, failed, unclear, na] = CHECKS.map((k) => num(k, 1000));
-    const outcome = ['shipped', 'partial', 'abandoned'].includes(r.outcome) ? r.outcome : /^(done|passed)$/i.test(String(r.result || '')) && !failed ? 'shipped' : 'partial';
+    const outcome = RUN_OUTCOMES.includes(r.outcome) ? r.outcome : /^stopped$/i.test(String(r.result || '')) ? 'stopped' : /^(done|passed)$/i.test(String(r.result || '')) && !failed ? 'shipped' : 'partial';
     const build = num('build_minutes', MAX_HOURS * 60);
     const tokens = Object.fromEntries(Object.entries(TOKENS).map(([k, from]) => [k, Math.round(num(from, 1e12) || 0)]));
     const id = hash('earlier', computer, run, start);
@@ -58,7 +59,7 @@ export function createEarlierRuns(store, { now = () => new Date(), service }) {
       return x.sha256;
     });
     if (pictures.length > LIMITS.per_target) bad(`has ${pictures.length} pictures. The limit is ${LIMITS.per_target}.`);
-    return { code: 'FB-' + id.slice(0, 10).toUpperCase(), id, on, pictures, from: i, run, group, game, computer, start, end, engine, engine_version: str(r.engine_version, 40), model, outcome, build, tokens, cost: num('cost_usd', 10000), cost_from: str(r.cost_from, 80),
+    return { code: 'FB-' + id.slice(0, 10).toUpperCase(), id, on, pictures, from: i, run, group, game, computer, start, end, engine, engine_version: str(r.engine_version, 40), model, outcome, build, tokens, facts: cleanFacts(r.facts), time: cleanTime(r.time), cost: num('cost_usd', 10000), cost_from: str(r.cost_from, 80),
       /* Checks that don't apply to this game are counted on their own: never in the total, never against the result. */
       checks: passed == null && failed == null && !unclear && !na ? null : { passed: passed || 0, failed: failed || 0, unclear: unclear || 0, not_applicable: na || 0, total: (passed || 0) + (failed || 0) + (unclear || 0) },
       failed: (Array.isArray(r.failed_checks) ? r.failed_checks : []).slice(0, 30).map((x) => str(x, 120)).filter(Boolean), note: str(r.note, 600) };
@@ -72,13 +73,14 @@ export function createEarlierRuns(store, { now = () => new Date(), service }) {
       const game = joined || await service.saveGame({ name: x.game, engine: x.engine });
       const before = (await store.list('builds', { game_id: game.game_id }, { limit: 5000 })).filter((b) => new Date(b.started_at).getTime() < x.start).sort((a, b) => new Date(a.started_at) - new Date(b.started_at)).pop();
       await store.insert('builds', { build_code: x.code, game_id: game.game_id, revision_of: before ? before.build_code : null, revision_no: before ? Number(before.revision_no || 0) + 1 : 0, harness: 'ForgeBench', agent: 'Claude Code', model: x.model, engine: x.engine, engine_version: x.engine_version,
-        reporter: x.computer, cohort: x.group, what_building: `A ForgeBench ${x.group} build of ${x.game} on ${x.computer}.${x.note ? ' ' + x.note : ''}`, started_at: iso(x.start), ended_at: iso(x.end), status: 'finished', outcome: x.outcome, summary: x.note, versions: { run: x.run, computer: x.computer, kind: 'ForgeBench', added_later: iso(now()), ...(x.checks ? { checks: x.checks } : {}) } });
+        reporter: x.computer, cohort: x.group, what_building: `A ForgeBench ${x.group} build of ${x.game} on ${x.computer}.${x.note ? ' ' + x.note : ''}`, started_at: iso(x.start), ended_at: iso(x.end), status: 'finished', outcome: x.outcome, summary: x.note, versions: { run: x.run, computer: x.computer, kind: 'ForgeBench', added_later: iso(now()), ...(x.facts ? { facts: x.facts } : {}), ...(x.checks ? { checks: x.checks } : {}) } });
     }
     if (x.build) {
       const mid = Math.min(x.end, x.start + x.build * 60000);
       await once('stages', x.id + '-build', { build_code: x.code, name: 'building', kind: 'building', status: 'done', started_at: iso(x.start), ended_at: iso(mid), note: 'Build minutes from the ForgeBench results file.' });
       if (x.end - mid >= 6000) await once('stages', x.id + '-check', { build_code: x.code, name: 'checking', kind: 'testing', status: 'done', started_at: iso(mid), ended_at: iso(x.end), note: 'The rest of the run: opening the project and checking the game.' });
     }
+    if (x.time) await once('problems', x.id + '-time', { build_code: x.code, stage: 'metrics', error: 'Time by activity from the ForgeBench results file', cause: JSON.stringify({ source: 'run', time: x.time }), created_at: iso(x.end) });
     if (x.cost || Object.values(x.tokens).some(Boolean)) await once('problems', x.id + '-metrics', { build_code: x.code, stage: 'metrics', error: 'Token totals and cost from the ForgeBench results file', cause: JSON.stringify({ source: 'agent', tokens: x.tokens, ...(x.cost ? { cost_usd: x.cost, cost_from: x.cost_from } : {}) }), created_at: iso(x.end) });
     if (x.checks) await once('reviews', x.id + '-checks', { build_code: x.code, kind: 'gate', reviewer: 'ForgeBench checks', gate_passed: x.checks.passed, gate_total: x.checks.total, gate_skipped: x.checks.unclear, scores: {}, note: [x.failed.length ? 'Failed: ' + x.failed.join('; ') + '.' : '', x.checks.unclear ? `${x.checks.unclear} unclear.` : '', x.checks.not_applicable ? `${x.checks.not_applicable} not applicable.` : '', x.note || ''].filter(Boolean).join(' ') || null, created_at: iso(x.end) });
   }

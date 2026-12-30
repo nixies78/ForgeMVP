@@ -3,6 +3,7 @@
  * since 1.2.0, see upgrades.mjs), the feedback page and the builds list do, on any store (memory-store.mjs or pg-store.mjs). No HTTP and no MCP in here. The server stamps every time itself
  * (`now`), so an agent never has to get one right. The asset library's own rules are in library.mjs.
  */
+import { keepBuilderAnswers } from './problem-desk.mjs';
 import crypto from 'node:crypto';
 import { GROUPS, cleanName } from './report-key.mjs';
 import { takenAt } from './screenshots.mjs';
@@ -11,9 +12,10 @@ import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
 import { systemOf } from './systems.mjs';
 import { scrub, scrubAll } from './scrub.mjs';
+import { RUN_OUTCOMES, cleanFacts, cleanTime } from './run-facts.mjs';
 
-export const TOOLS_VERSION = '1.2.0';
-export const KIT_VERSION = '1.3.0';
+export const TOOLS_VERSION = '1.3.0';
+export const KIT_VERSION = '1.4.0';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 /** An id with a readable prefix and 8 random characters (about 40 bits: not guessable, easy to read out). */
@@ -118,8 +120,9 @@ export function createService(store, { now = () => new Date() } = {}) {
       const versions = { ...(a.versions && typeof a.versions === 'object' ? Object.fromEntries(Object.entries(a.versions).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 80)])) : {}), tools: TOOLS_VERSION };
       /* Which reporting key started this run (a fingerprint, not the key), so only that key can add pictures to it. Never taken from the caller. */
       delete versions.reported_with; if (ctx.identity && ctx.identity.print) versions.reported_with = ctx.identity.print;
-      for (const k of ['unattended', 'title', 'settings', 'change_of', 'request', 'attempt', 'asset_usd', 'asleep_minutes', 'finished_at']) delete versions[k];
+      for (const k of ['facts', 'unattended', 'title', 'settings', 'change_of', 'request', 'attempt', 'asset_usd', 'asleep_minutes', 'finished_at']) delete versions[k];
       if (bench) Object.assign(versions, { unattended: true, ...(text(a.title, 80) ? { title: text(a.title, 80) } : {}), ...(cleanSettings(a.settings) ? { settings: cleanSettings(a.settings) } : {}), ...(root ? { change_of: root.build_code, request: text(a.request_no, 12), attempt: Math.max(1, Math.min(99, Math.round(Number(a.attempt) || 1))) } : {}) });
+      if (cleanFacts(a.facts)) versions.facts = cleanFacts(a.facts);
       const code = benchCode || newCode('FB');
       await insertOnce('builds', code, {
         build_code: code, game_id: game.game_id, revision_of: parent ? parent.build_code : null, revision_no: revisionNo,
@@ -168,6 +171,9 @@ export function createService(store, { now = () => new Date() } = {}) {
 
     async report_problem(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
+      /* Time finding it and time fixing it make up the whole when no whole was given. */
+      const half = [num(a.minutes_finding), num(a.minutes_fixing)], cost = num(a.minutes) ?? (half.some((x) => x !== null) ? num((half[0] || 0) + (half[1] || 0)) : null);
+      const answered = (r) => (r.ignored.length ? { ignored: r.ignored, note: 'Recorded, without the answers that are not on the list.' } : {});
       if (isBench(ctx, b)) {
         /* Add only: the same problem sent again changes nothing. 'metrics' is where a run's tokens are kept, so nothing else may go there. */
         const x = scrubAll({ stage: text(a.stage, 80), error: need(a.error, 'error', 4000), cause: text(a.cause, 2000), fix: text(a.fix, 2000) });
@@ -175,21 +181,22 @@ export function createService(store, { now = () => new Date() } = {}) {
         const pid = 'P-' + shortHash(b.build_code, 'problem', text(a.event_id, 200) || JSON.stringify([x.stage, x.error])).slice(0, 24);
         if (await store.get('problems', pid)) return { recorded: true, note: 'already recorded' };
         if ((await store.list('problems', { build_code: b.build_code }, { limit: 5000 })).length >= MOST_ADDED) throw new ToolError(`This run already has ${MOST_ADDED} problems. No more can be added.`);
-        await insertOnce('problems', pid, { id: pid, build_code: b.build_code, ...x, minutes_lost: num(a.minutes), created_at: timeOf(a.at) });
-        return { recorded: true };
+        await insertOnce('problems', pid, { id: pid, build_code: b.build_code, ...x, minutes_lost: cost, created_at: timeOf(a.at) });
+        return { recorded: true, ...answered(await keepBuilderAnswers(store, pid, a, stamp())) };
       }
-      const id = newId();
+      const id = newId(), t0 = stamp();
       await store.insert('problems', {
         id, build_code: b.build_code, stage: text(a.stage, 80), error: need(a.error, 'error', 4000),
-        cause: text(a.cause, 2000), fix: text(a.fix, 2000), minutes_lost: num(a.minutes), created_at: stamp()
+        cause: text(a.cause, 2000), fix: text(a.fix, 2000), minutes_lost: cost, created_at: t0
       });
+      const kept = answered(await keepBuilderAnswers(store, id, a, t0));
       /* A problem can point at the upgrade that would have prevented it: an existing one, or a new suggestion. */
       if (text(a.upgrade_id, 40) || text(a.suggested_upgrade, 200)) {
         const r = await upgrades.add({ upgrade_id: a.upgrade_id, title: a.suggested_upgrade, area: a.upgrade_area || 'other', problem: a.error, solution: a.suggested_solution, note: `Problem in ${text(a.stage, 80) || 'the build'}: ${text(a.error, 300)}` }, { by: 'agent', build: b, problemId: id });
-        if (r.error) return { recorded: true, upgrade_error: r.error };
-        return { recorded: true, upgrade_id: r.upgrade_id, upgrade_merged: r.merged };
+        if (r.error) return { recorded: true, ...kept, upgrade_error: r.error };
+        return { recorded: true, ...kept, upgrade_id: r.upgrade_id, upgrade_merged: r.merged };
       }
-      return { recorded: true };
+      return { recorded: true, ...kept };
     },
 
     /** Propose an upgrade to the pipeline (or back an existing one with this build as evidence). */
@@ -318,7 +325,7 @@ export function createService(store, { now = () => new Date() } = {}) {
     async finish_run(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
       const outcome = String(a.outcome || '').toLowerCase();
-      if (!['shipped', 'partial', 'abandoned'].includes(outcome)) throw new ToolError('outcome must be shipped, partial or abandoned');
+      if (!RUN_OUTCOMES.includes(outcome)) throw new ToolError('outcome must be shipped, partial, abandoned or stopped');
       const bench = isBench(ctx, b), t = b.status === 'finished' ? iso(b.ended_at || now()) : bench ? timeOf(a.at) : stamp();
       if (b.status !== 'finished') {
         /* The first report of a run can be a little out: the finished run's own start is right. */
@@ -329,6 +336,13 @@ export function createService(store, { now = () => new Date() } = {}) {
         if (start !== was) for (const s of await store.list('stages', { build_code: b.build_code })) if (new Date(s.started_at).getTime() === was) await store.update('stages', s.id, { started_at: iso(start) });
         await store.update('builds', b.build_code, { ...(start !== was ? { started_at: iso(start) } : {}), status: 'finished', outcome, summary: text(a.summary, 4000), ended_at: t,
           ...(bench && (num(a.asset_usd) || num(a.asleep_minutes)) ? { versions: { ...b.versions, ...(num(a.asset_usd) ? { asset_usd: num(a.asset_usd) } : {}), ...(num(a.asleep_minutes) ? { asleep_minutes: num(a.asleep_minutes) } : {}) } } : {}) });
+      }
+      /* What it used, and where its time went. Said once: a later report can fill in what was missing, never change what is there. */
+      const facts = cleanFacts(a.facts), time = cleanTime(a.time);
+      if (facts) { const b1 = await store.get('builds', b.build_code), v1 = b1.versions || {}, all = { ...facts, ...(v1.facts || {}) }; if (JSON.stringify(all) !== JSON.stringify(v1.facts)) await store.update('builds', b.build_code, { versions: { ...v1, facts: all } }); }
+      if (time) {
+        const tid = 'T-' + shortHash(b.build_code, 'time').slice(0, 24);
+        if (!await store.get('problems', tid)) await insertOnce('problems', tid, { id: tid, build_code: b.build_code, stage: 'metrics', error: 'Time by activity, as the run reported it', cause: JSON.stringify({ source: 'run', time }), fix: null, minutes_lost: null, created_at: t });
       }
       const tk = { input: Number(a.tokens_in) || 0, output: Number(a.tokens_out) || 0, cache_read: Number(a.tokens_cache_read) || 0, cache_write: Number(a.tokens_cache_write) || 0 };
       /* The harness's own cost figure (Claude's final report has one) beats an estimate from tokens. */
@@ -379,6 +393,7 @@ export function createService(store, { now = () => new Date() } = {}) {
   /** The plain builds list: one row per build with stage times, problem count and rating. */
   async function listBuilds({ limit = 200 } = {}) {
     const builds = await store.list('builds', {}, { orderBy: 'started_at', desc: true, limit });
+    const stopped = new Set((await store.list('dash_settings', { value: 'stopped' }, { limit: 5000 })).map((x) => x.key)); // the owner's word, kept apart from the run (dashboard.mjs)
     const upgradeOf = new Map();
     for (const u of await store.list('upgrades', {}, { limit: 5000 })) for (const pid of u.problem_ids || []) upgradeOf.set(pid, [...(upgradeOf.get(pid) || []), u.upgrade_id]);
     const out = [];
@@ -392,7 +407,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       out.push({
         build_code: b.build_code, game_id: b.game_id, game: (g && g.name) || null, revision_no: b.revision_no, revision_of: b.revision_of, change_reason: b.change_reason,
         harness: b.harness, model: b.model, engine: b.engine, engine_version: b.engine_version, system: systemOf(b).label, started_at: iso(b.started_at), ended_at: b.ended_at ? iso(b.ended_at) : null,
-        minutes: minutes(b.started_at, b.ended_at), status: b.status, outcome: b.outcome, versions: b.versions,
+        minutes: minutes(b.started_at, b.ended_at), status: b.status, outcome: stopped.has('outcome:' + b.build_code) ? 'stopped' : b.outcome, versions: b.versions,
         stages: stages.map((s) => ({ name: s.name, status: s.status, minutes: minutes(s.started_at, s.ended_at) })),
         problems: problems.map((p) => ({ id: p.id, stage: p.stage, error: p.error, cause: p.cause, fix: p.fix, minutes_lost: p.minutes_lost === null ? null : Number(p.minutes_lost), upgrades: upgradeOf.get(p.id) || [] })),
         rating: fb ? fb.rating : null, keep_going: fb ? fb.keep_going : null, went_wrong: fb ? fb.went_wrong : null,

@@ -1,4 +1,4 @@
-# fg_pickup_component - a thing players collect for points, then it comes back (uefn-pack 0.2.0).
+# fg_pickup_component - a thing players collect for points, then it comes back (uefn-pack 0.2.1).
 # Put it on a prefab with a mesh_component (for example fg_coin_prefab). It asks the game manager for the points
 # (a command that can be refused: outside a round, or by a player who is out).
 #

@@ -1,8 +1,11 @@
 /**
  * problem-words.mjs - turns the raw problem rows (error text, cause, fix) into plain English the team can read and count together
  * (2026-12-18). Rules only, no AI: the first matching rule names the problem and says what it usually means; anything unmatched is
- * "Something else went wrong" with a clipped line of the original. The raw text stays available under "technical detail".
+ * "Not sorted yet" with a clipped line of the original. The raw text stays available under "technical detail".
+ * Since 2026-12-30 a row that carries its three answers (problem-sort.mjs) is grouped by what broke instead of by these rules, so the game and run
+ * views say the same as the Problems page.
  */
+import { titleOf } from './problem-sort.mjs';
 const clip = (s, n) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, n);
 
 /* [id, test on the combined text, title, what it means]. Order matters: the first match wins. */
@@ -22,12 +25,25 @@ export const RULES = [
   ['tool-failure', (t) => /tool.*failed|tool-failure|failed:/i.test(t), 'A tool call failed', 'One of Claude\'s tools returned an error. The technical detail has the exact message.']
 ];
 
+/** The name for a row with its answers: what broke, or what sort of entry it is. */
+function sortedName(p) {
+  const a = p.answers;
+  if (a.kind === 'follow-up') return plainProblem({ cause: 'follow-up' });
+  if (a.kind === 'auto') return { id: 'auto', title: 'Tool errors logged automatically', what: 'A tool returned an error and it was logged by itself. No minutes are known.' };
+  if (a.kind === 'measurement') return { id: 'measurement', title: 'Measurements', what: 'Something was measured. Nothing went wrong.' };
+  if (!a.broke) return { id: 'other', title: 'Not sorted yet', what: clip(p.error, 140) };
+  return { id: a.detail || a.broke, title: a.detail ? `${titleOf(a.broke)}: ${titleOf(a.detail).toLowerCase()}` : titleOf(a.broke), what: clip(p.error, 140) };
+}
+
 /** Plain-English name for one problem row: { id, title, what }. */
 export function plainProblem(p) {
   const text = `${p.error || ''} ${p.cause || ''}`;
   for (const [id, test, title, what] of RULES) if (test.length && (id === 'follow-up' ? test(p) : test(text))) return { id, title, what };
-  return { id: 'other', title: 'Something else went wrong', what: clip(p.error, 140) || 'No description was sent.' };
+  return { id: 'other', title: 'Not sorted yet', what: clip(p.error, 140) || 'No description was sent.' };
 }
+
+/* Tool errors and measurements come after the problems, however many there are. */
+const aside = (g) => (['auto', 'measurement'].includes(g.id) ? 1 : 0);
 
 /**
  * Group problems (each tagged with run code and stage) into plain-English groups, worst first (minutes lost, then how often).
@@ -37,15 +53,15 @@ export function plainProblem(p) {
 export function groupProblems(rows, { followUps = false } = {}) {
   const groups = new Map();
   for (const p of rows) {
-    const w = plainProblem(p);
+    const w = p.answers ? sortedName(p) : plainProblem(p);
     if (w.id === 'follow-up' && !followUps) continue;
     const g = groups.get(w.id) || { id: w.id, title: w.title, what: w.what, count: 0, minutes_lost: 0, runs: new Set(), stages: new Set(), examples: [], fixes: new Map() };
     g.count++; g.minutes_lost += Number(p.minutes_lost) || 0; if (p.run) g.runs.add(p.run); if (p.stage) g.stages.add(p.stage);
     if (g.examples.length < 3) g.examples.push({ run: p.run || null, stage: p.stage || null, error: clip(p.error, 400), cause: clip(p.cause, 300), fix: clip(p.fix, 300), minutes_lost: p.minutes_lost == null ? null : Number(p.minutes_lost) });
     if (p.fix) g.fixes.set(clip(p.fix, 220), (g.fixes.get(clip(p.fix, 220)) || 0) + 1);
-    if (w.id === 'other' && g.count > 1) g.what = 'Problems that do not match a known type. See the technical detail for each.';
+    if (w.id === 'other' && g.count > 1) g.what = 'Nobody has said yet what broke. See the technical detail for each.';
     groups.set(w.id, g);
   }
   return [...groups.values()].map((g) => ({ id: g.id, title: g.title, what: g.what, count: g.count, minutes_lost: Math.round(g.minutes_lost * 10) / 10, runs: [...g.runs], stages: [...g.stages], examples: g.examples, usual_fix: [...g.fixes.entries()].sort((a, b) => b[1] - a[1]).map(([f]) => f)[0] || null }))
-    .sort((a, b) => b.minutes_lost - a.minutes_lost || b.count - a.count);
+    .sort((a, b) => aside(a) - aside(b) || b.minutes_lost - a.minutes_lost || b.count - a.count);
 }
