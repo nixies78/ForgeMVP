@@ -48,8 +48,9 @@ export function placeFrom(text) {
     if (BREAKS.has(w) && kept.length) break;
     if (BREAKS.has(w)) continue;
     kept.push(w);
-    if (kept.length === 3) break;
   }
+  /* The noun is at the end ("a giant's overgrown back garden"), so a long place loses its first words. */
+  while (kept.length > 3) kept.shift();
   /* A long place keeps its last words ("Sweet Factory"), which carry the noun. */
   while (kept.length > 1 && kept.join(' ').length > 26) kept.shift();
   const place = kept.map(titleWord).join(' ').trim();
@@ -81,8 +82,9 @@ export function namePools(banks, record = {}) {
       for (const n of entry[tone] || []) add(tone, n);
       pairs((entry.words || {})[tone], type && type[tone]).forEach((n) => add(tone, n));
     } else if (place) {
-      for (const t of (banks.own || {})[tone] || []) add(tone, t.replace(/\{place\}/g, place));
-      for (const n of (banks.generic || {})[tone] || []) add(tone, n);
+      /* "The Nell's Old House" is not English. */
+      const owned = /^\S+'s\b/.test(place);
+      for (const t of (banks.own || {})[tone] || []) if (!owned || !/\bthe \{place\}/i.test(t)) add(tone, t.replace(/\{place\}/g, place));
     } else {
       for (const n of (banks.generic || {})[tone] || []) add(tone, n);
       pairs((banks.genericWords || {})[tone], type && type[tone]).forEach((n) => add(tone, n));

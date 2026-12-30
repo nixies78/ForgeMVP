@@ -113,7 +113,8 @@ test('the review has the gameplay tiles, none that says "No", and nothing about 
     const rv = reviewAnswers(arch, a);
     for (const t of rv.main) {
       assert.ok(t.answer && t.answer.length <= 60, `${like} ${t.key}: ${t.answer}`);
-      assert.doesNotMatch(t.answer, /^(no\b|none|nothing)/i, `${like} ${t.key}`);
+      /* Who you play, and the story, are shown whatever they are: "No character" takes a box off "Set the scene". */
+      if (!['hero', 'story'].includes(t.key)) assert.doesNotMatch(t.answer, /^(no\b|none|nothing)/i, `${like} ${t.key}`);
     }
     for (const r of rv.groups.flatMap((g) => g.rows)) assert.ok(!ASKED_LATER.has(r.key), `${like}: ${r.key} under See all answers`);
   }

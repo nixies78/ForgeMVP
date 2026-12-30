@@ -1,0 +1,113 @@
+/**
+ * The look pages of the design walk (2026-12-30): age and feeling first, colours, menus, and the title and logo last. No test here calls a
+ * picture service: the logo studio is a stand-in.
+ *
+ * Run:  node tests/look-pages.test.mjs
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { access, readFile } from 'node:fs/promises';
+
+const readJson = async (p) => JSON.parse(await readFile(new URL(`../${p}`, import.meta.url), 'utf8'));
+const { loadLibrary } = await import('../public/js/gdd-library.js');
+const W = await import('../public/js/guide/walk.js');
+const M = await import('../public/js/look/model.js');
+const L = await import('../public/js/look/lists.js');
+const { LOGO } = await import('../public/js/look/logo.js');
+const { FOES, FOE_DIR } = await import('../public/js/look/foes.js');
+const words = await import('../server/logo-words.mjs');
+const D = await import('../server/logo-draw.mjs');
+/* The lettering only asks the page for its fonts and a canvas to measure on. */
+if (!globalThis.document) globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (t) => ({ width: String(t).length * 60, actualBoundingBoxAscent: 70, actualBoundingBoxDescent: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(t).length * 60 }) }) }), fonts: { load: async () => [], check: () => true } };
+const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
+
+test('the pages stand in this order, and the title and logo are last', () => {
+  assert.deepEqual([W.ORDER[0], ...W.ORDER.slice(-3)], ['age', 'idea', 'menus', 'name']);
+  assert.ok(!W.ORDER.includes('feel'), 'the feeling is on the age page');
+});
+
+test('every range of colours has palettes, and a pick stays while the suggestion moves', () => {
+  for (const range of Object.keys(L.RANGES)) {
+    const all = M.palettesOf(lib, range);
+    assert.ok(all.length >= 6, range);
+    assert.equal(new Set(all.map((p) => p.id)).size, all.length, range);
+    for (const p of all) { assert.ok(p.name && p.c.length >= 3 && p.c.every((h) => /^#[0-9a-f]{6}$/i.test(h)), `${range} ${p.id}`); assert.equal(M.eightRoles(p.c, range) && Object.values(M.eightRoles(p.c, range)).every((h) => /^#[0-9a-f]{6}$/i.test(h)), true, p.id); }
+  }
+  assert.equal(M.rangeOf({ pal: { range: 'single' } }, 'photoreal'), 'single');
+  assert.equal(M.rangeOf({ pal: { range: 'nonsense' } }, 'photoreal'), M.usualRange('photoreal'));
+});
+
+test('the menus: a layout for any kind of game, and every skin has its set of parts', async () => {
+  for (const [kind, pack] of [['', ''], ['nope', 'nope'], ['', 'racing'], ['', 'solo-shooter']]) assert.ok(L.LAYOUTS[L.layoutFor(kind, pack)], `${kind} ${pack}`);
+  for (const s of Object.values(L.SKINS)) assert.ok(s.kit);
+});
+
+test('the lettered logos: nine different ones that spell the name and carry no markup from it', () => {
+  const roles = { main: '#C9A800', second: '#D9431E', dark: '#14120C', light: '#F4EFD2', accent: '#D9431E', background: '#14120C', panel: '#14120C', text: '#F4EFD2', success: '#22AA55', warning: '#FFB020' };
+  const nine = LOGO.nine({ name: 'Ash <b> & Co', roles, fonts: ['Bangers', 'Oswald', 'Cinzel', 'Orbitron'], emblem: 'star', skin: 'clean', turn: 0 });
+  assert.equal(nine.length, 9);
+  assert.equal(new Set(nine.map((x) => x.svg)).size, 9);
+  for (const x of nine) assert.ok(!/<b>/i.test(x.svg), 'the name is text, never markup');
+});
+
+test('the pictures the pages show are in the project', async () => {
+  for (const f of FOES) await access(new URL(`../public/${/\//.test(f.pic) ? f.pic : `${FOE_DIR}/${f.pic}${/\./.test(f.pic) ? '' : '.webp'}`}`, import.meta.url));
+});
+
+/* ------------------------------- the nine drawn ones ------------------------------- */
+
+const FACTS = { kind: 'cosy farming game', line: 'a game where you grow huge vegetables', fans: 'put on mugs', mood: 'warm, funny, proud', colours: 'cream letters, leaf green, orange', light: 'cream', accent: 'orange', voice: 'Warm and round',
+  pictures: ['A giant pumpkin', 'A muddy spade', 'A proud snail', 'A greenhouse'], shapes: ['They are heavy and round. They lean on each other.', 'They are tall and thin. They end in leaves.'],
+  traditions: [{ name: '1950s seed packets', how: 'seed packets of the 1950s were lettered, round and sunny.' }, { name: 'Village show signs', how: 'signs at a village show were painted, by hand and proud.' }] };
+
+test('nine logos: five finished products, two traditions, two of letter shapes, and each spells the name out', () => {
+  const nine = words.nineFor(words.cleanFacts(FACTS, 'Big Veg'));
+  const count = (way) => nine.filter((x) => x.way === way).length;
+  assert.deepEqual([nine.length, count('product'), count('tradition'), count('letters')], [9, 5, 2, 2]);
+  assert.ok(nine.every((x) => x.ask.includes('B-I-G, then V-E-G') && x.idea));
+  assert.equal(words.cleanFacts({ ...FACTS, pictures: ['one'] }, 'Big Veg'), null);
+  assert.equal(words.cleanFacts(null, 'x'), null);
+});
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.alloc(80)]);
+const env = { GENMEDIA_API_KEY: 'test', GENMEDIA_BASE_URL: 'https://example.test/api', FORGE_LOGOS: 'on' };
+function studio({ facts = FACTS, reads = () => 'BIG VEG', fail = () => false } = {}) {
+  const seen = { asks: [], reads: 0 };
+  return { seen, async text(model, prompt) { if (prompt === words.READ_PROMPT) return { read: reads(seen.reads++) }; return facts; }, async image(ask) { seen.asks.push(ask); if (fail(seen.asks.length)) throw new Error('no'); return PNG; }, async upload() { return 'x'; } };
+}
+const make = async (s, body = {}, more = {}) => { const said = []; const last = await D.createLogoDraw({ env, studio: s, ...more }).make({ step: 'nine', name: 'Big Veg', ...body }, 'me', (x) => said.push(x)); return { said, last }; };
+
+test('a press draws nine, a misspelt one is drawn again, and the page hears each as it is ready', async () => {
+  const s = studio({ reads: (n) => (n === 0 ? 'BIG VEGG' : 'BIG VEG') });
+  const { said, last } = await make(s);
+  assert.equal(last.done, true);
+  assert.equal(said[0].ideas.length, 9);
+  assert.equal(said.filter((x) => x.wrong).length, 1);
+  assert.equal(s.seen.asks.length, 10);
+  assert.equal(new Set(said.filter((x) => x.image).map((x) => x.i)).size, 9);
+});
+
+test('nothing is drawn without a name, for a hateful one, when it is off, or past the limit for a day', async () => {
+  const s = studio();
+  assert.equal((await make(s, { name: ' ' })).last.reason, 'empty');
+  assert.equal((await make(s, { step: 'finish' })).last.reason, 'empty', 'finishing needs the picture they picked');
+  assert.equal((await make(s, {}, { env: { ...env, FORGE_LOGOS: 'off' } })).last.reason, 'off');
+  assert.equal((await make(studio({ facts: { no: true } }))).last.reason, 'unsafe');
+  assert.equal(s.seen.asks.length, 0);
+  const one = D.createLogoDraw({ env: { ...env, FORGE_LOGO_VISITOR: '1' }, studio: s });
+  assert.equal((await one.make({ step: 'nine', name: 'Big Veg' }, 'a', () => {})).done, true);
+  assert.equal((await one.make({ step: 'nine', name: 'Big Veg' }, 'a', () => {})).reason, 'visitor');
+});
+
+test('the live site never offers to draw: on only when it says so, or on a local copy', () => {
+  assert.equal(D.logosOn({}, false), false);
+  assert.equal(D.logosOn({ K_SERVICE: 'forge' }, true), false);
+  assert.equal(D.logosOn({}, true), true);
+  assert.equal(D.logosOn({ FORGE_LOGOS: 'off' }, true), false);
+});
+
+test('a total failure says so in plain words, and never where the service is', async () => {
+  const { said, last } = await make(studio({ fail: () => true }));
+  assert.deepEqual(last, { ok: false, reason: 'failed' });
+  assert.ok(!JSON.stringify(said).includes('example.test'));
+});

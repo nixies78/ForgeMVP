@@ -273,19 +273,31 @@ function askV2(ctx, key) {
     guess: guessed && cur.includes(o.id),
     off: Boolean(atMax && !cur.includes(o.id)),
     onPick: () => {
+      /* "A rule of my own" stays on the page: the rule has to be written down. */
+      if (!q.multi && o.id === 'rule' && key === 'win') { actions.routeChange((r) => { v2Of(r).answers[key] = o.id; unguess(r, key); }); return toOwnRule(); }
       if (!q.multi) return actions.routeAnswer(key, (r) => { v2Of(r).answers[key] = o.id; });
       const next = new Set(cur);
       if (next.has(o.id)) next.delete(o.id);
       else if (EXCLUSIVE.has(o.id)) { next.clear(); next.add(o.id); }
       else { next.add(o.id); for (const x of EXCLUSIVE) next.delete(x); }
       if (!next.size) return undefined;
-      return actions.routeChange((r) => { v2Of(r).answers[key] = [...next]; unguess(r, key); });
+      actions.routeChange((r) => { v2Of(r).answers[key] = [...next]; unguess(r, key); });
+      if (key === 'win' && o.id === 'rule' && next.has('rule')) toOwnRule();
+      return undefined;
     }
   }));
-  const page = askPage(ctx, { key, title: SHORT_ASK[key] || q.prompt.replace(/\?.*$/, '?'), options, multi: Boolean(q.multi), max: q.max || 0 });
+  const page = askPage(ctx, { key, title: SHORT_ASK[key] || q.prompt.replace(/\?.*$/, '?'), options, multi: Boolean(q.multi), max: q.max || 0, extra: key === 'win' && cur.includes('rule') ? [ownRule(ctx)] : [] });
   /* Next on an answer nobody gave yet saves what is highlighted. */
   const commit = () => actions.routeAnswer(key, (r) => { if (v2Of(r).answers[key] === undefined && best.length) v2Of(r).answers[key] = q.multi ? [...best] : best[0]; });
   return { ...page, commit, ...(asking && best.length ? { footer: [notSure(commit)] } : {}) };
+}
+
+/** The box is under a long list: go to it once it is there. */
+const toOwnRule = () => { setTimeout(() => { const box = document.getElementById('route-own-win'); if (box) { box.scrollIntoView({ block: 'center' }); box.focus({ preventScroll: true }); } }, 0); };
+/** The box for "A rule of my own" (2026-12-30: there was none, so nobody could say what the rule was). */
+function ownRule({ a, actions }) {
+  const box = h('textarea', { id: 'route-own-win', class: 'g-input', rows: '2', maxlength: '300', placeholder: 'For example: the first to guess three words wins', on: { input: () => actions.routeQuiet((r) => { const v = v2Of(r); v.own = { ...(v.own || {}), win: box.value.slice(0, 300) }; }) } }, (v2Of(a).own || {}).win || '');
+  return h('div', { class: 'g-field g-own-rule' }, h('label', { class: 'g-field-label', for: 'route-own-win' }, 'Your rule, in your own words'), box);
 }
 
 const EXCLUSIVE = new Set(['nothing', 'none']);

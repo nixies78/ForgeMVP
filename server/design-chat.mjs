@@ -376,6 +376,8 @@ export function sanitizeRecord(context, record, { devMode = false } = {}) {
   checked.sure = Object.fromEntries(Object.entries(source.sure || {}).filter(([k, v]) => v === true && /^[A-Za-z]{2,24}$/.test(k)));
   checked.brandRulesAccepted = Boolean(source.brandRulesAccepted);
   if (looksLikeRoute(source.route)) checked.route = source.route;
+  /* What they wrote about the world and the people, for the drafts of the document (2026-12-29: until then it never reached them). */
+  for (const [k, max] of [['worldText', 600], ['playText', 400], ['castText', 300], ['lookText', 400], ['heroText', 400]]) if (typeof source[k] === 'string' && source[k].trim() && !checked[k]) checked[k] = source[k].replace(/[<>]/g, ' ').trim().slice(0, max);
   /* Business cards that were already accepted or edited keep their source and flags. */
   if (checked.business && source.business) {
     const b = cleanBusiness(source.business, context.lib);

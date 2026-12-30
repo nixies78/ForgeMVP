@@ -8,7 +8,8 @@
  */
 import { cleanStr } from './genmedia.mjs';
 import { JOBS, jobOf } from '../public/js/enemy-jobs.js';
-import { MILD_DOES, REAL_PERSON, SUBJECTS, breaksHistory, forPicture, historyLines, milder, periodLines, placeLine, plainCloth, ratingLines, isVillain, safePose, swapped, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
+import { BODY_SAYS, cleanBody } from '../public/js/cast-list.js';
+import { MILD_DOES, REAL_PERSON, SUBJECTS, breaksHistory, forPicture, historyLines, lookAsked, looksLine, milder, periodLines, placeLine, plainCloth, ratingLines, isVillain, safePose, swapped, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
 
 const jobs = () => Object.entries(JOBS).map(([id, j]) => `${id} = ${j.label.toLowerCase()}`).join('; ');
 
@@ -23,7 +24,8 @@ const gameLines = (ask) => [
   ask.cast ? `Who else the creator said is in the game: <<<${ask.cast}>>> If a big villain is among them, these are the ordinary ones who work for it. Friends in it are not enemies.` : '',
   ask.like ? `The game named as closest: <<<${ask.like}>>>` : '',
   ask.desc ? `How the game plays: <<<${ask.desc}>>>` : '',
-  ask.words ? `What it should look like: <<<${ask.words}>>>` : '',
+  lookAsked(ask) ? `What it should look like: <<<${lookAsked(ask)}>>>` : '',
+  looksLine(ask),
   ask.setting ? `${ask.place ? 'Nearest place on our list, only a hint' : 'Set in'}: ${ask.setting.label}` : '',
   ask.themes.length ? `About: ${ask.themes.map((t) => t.label).join(' and ')}` : '',
   ask.tone ? `Feeling: ${ask.tone.label}` : '',
@@ -103,7 +105,7 @@ export function cleanMobIdeas(read, ask = {}, last = false) {
 
 export function cleanKinds(list) {
   const words = (v, max) => plain(v, max);
-  return (Array.isArray(list) ? list : []).slice(0, 3).map((k) => ({ name: words(k && k.name, 60), look: words(k && k.look, 400), does: words(k && k.does, 140), job: jobOf(k && k.job) ? k.job : null })).filter((k) => k.look.length >= 3 || k.name);
+  return (Array.isArray(list) ? list : []).slice(0, 4).map((k) => ({ body: cleanBody(k && k.body), name: words(k && k.name, 60), look: words(k && k.look, 400), does: words(k && k.does, 140), job: jobOf(k && k.job) ? k.job : null })).filter((k) => k.look.length >= 3 || k.name);
 }
 
 /** Which chosen enemy each square shows; 0 is another kind on the same side. One chosen: two takes on it, then the rest of its side. */
@@ -153,7 +155,7 @@ export function buildMobPlanPrompt(ask, count = 6, more = false) {
     '',
     placeLine(ask),
     ...historyLines(ask, true),
-    'kind: what the chosen enemies are. PEOPLE STAY PEOPLE, an animal stays that animal, a machine stays that machine, in all the squares. The squares marked "of 0" are more of the very same sort: other soldiers of that army, other wolves of that pack.',
+    'kind: what the chosen enemies are. PEOPLE STAY PEOPLE, an animal stays that animal, a machine stays that machine, in all the squares. When the chosen ones are of different kinds (a wasp and a dog), kind is that of the first, each keeps its own, and the family is only a shared colour or mark. The squares marked "of 0" are more of the very same sort: other soldiers of that army, other wolves of that pack.',
     'family: what every one of them shares, so they are plainly one side. made: what they are made of or what kind of creature they are. colours: two main colours and one bright accent, by their names. mark: one simple thing on all of them you could draw in three lines, such as a round orange eye lamp or a striped tail; never a letter, a number or a real badge. For people made is who they are and their outfit ("Roman foot soldiers in red tunics"), and mark is a thing they all wear, such as the same helmet: never an armband or a badge. Take them from what is written about the chosen enemies, else from the world.',
     '',
     `THEN EXACTLY ${count} SQUARES, in this order:`,
@@ -170,7 +172,7 @@ export function buildMobPlanPrompt(ask, count = 6, more = false) {
     VILLAIN_LINE,
     'For "unsafe" leave the rest empty.',
     '',
-    ...ask.kinds.map((k, i) => `Enemy ${i + 1}: <<<${[k.name, k.look].filter(Boolean).join(': ')}>>>${k.does ? ` What it does: <<<${k.does}>>>` : ''}`),
+    ...ask.kinds.map((k, i) => `Enemy ${i + 1}: <<<${[k.name, k.look].filter(Boolean).join(': ')}>>>${k.body && BODY_SAYS[k.body] ? ` It is ${BODY_SAYS[k.body]}.` : ''}${k.does ? ` What it does: <<<${k.does}>>>` : ''}`),
     ...gameLines({ ...ask, cast: '' })
   ].filter(Boolean).join('\n');
 }
@@ -198,20 +200,20 @@ export function cleanMobPlan(read, kinds, count = 6, ask = {}) {
 }
 
 const NUMBER = { 4: 'four', 6: 'six' };
-export function buildMobSheetPrompt(plan, looks, { pencil, count = 6, where }) {
+export function buildMobSheetPrompt(plan, looks, { pencil, finish = null, count = 6, where }) {
   const n = NUMBER[count] || String(count);
   const { colours, mark } = plan.family;
   const made = forPicture(plan.family.made);
   return [
-    `${pencil} Plain pure white background, no scenery.`,
+    `${finish ? finish.lead : pencil} Plain pure white background, no scenery.`,
     `A page of exactly ${n} ${plan.people ? 'simple video game enemies, all of them ordinary human beings' : 'small, simple video game enemies'}, two rows of ${count / 2}, evenly spaced with wide empty white space between them and a wide white margin all round, nothing touching another or the edge. They are the ordinary ones players meet again and again, one single ${plan.people ? 'person' : 'creature or machine'} in each place, whole body.`,
     `ONE FAMILY, by the same artist: all ${n} are ${made}, in ${colours}${mark ? `, and every one has ${mark}` : ''}. But ${n} clearly different shapes and sizes, told apart from the black shadow alone.`,
     ...plan.directions.map((d, i) => `${where(i, count)}: ${forPicture(d.look)}.`),
     plan.plainCloth || '',
     ...(plan.period || []),
     'Each is one bold, clear outline with a few big parts and two or three flat colours, simple enough to build as a small 3D model. No capes, crowns, robes, gold trim or fancy armour, nobody important.',
-    looks.length ? `Mood: ${looks.map((x) => x.traits).join(' ')} Take only the mood from that, never the finish or any scenery.` : '',
+    looks.length && !finish ? `Mood: ${looks.map((x) => x.traits).join(' ')} Take only the mood from that, never the finish or any scenery.` : '',
     'Original designs: not like any existing character, mascot or brand. No text, letters, numbers, labels, logos, frames, grid lines, shadows on the ground or objects on the ground.',
-    'Keep it a rough first pass: dark, firm pencil searching lines showing everywhere, patchy marker, bare white paper. If it starts to look finished, stop earlier.'
+    finish ? finish.last : 'Keep it a rough first pass: dark, firm pencil searching lines showing everywhere, patchy marker, bare white paper. If it starts to look finished, stop earlier.'
   ].filter(Boolean).join('\n');
 }

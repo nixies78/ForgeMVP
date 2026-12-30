@@ -275,7 +275,7 @@ test('the review screen: each main answer is a picture to click, guesses are mar
     const out = draw('review');
     const nodes = allNodes(out), text = textOf(out);
     const tiles = nodes.filter((n) => n.attrs && n.attrs['data-tile']);
-    assert.ok(tiles.length >= 8 && tiles.length <= 13, `${tiles.length} tiles`);
+    assert.ok(tiles.length >= 8 && tiles.length <= 15, `${tiles.length} tiles`);
     assert.ok(tiles.every((t) => t.tagName === 'BUTTON'));
     assert.match(textOf(tiles.find((t) => t.attrs['data-tile'] === 'pack')), /Single-player shooter/);
     assert.doesNotMatch(textOf(tiles.find((t) => t.attrs['data-tile'] === 'view')), /Guess/, 'known from Doom');
@@ -313,24 +313,19 @@ test('the design walk: every page draws, the rating starts on 12, and Next waits
     const written = (out) => allNodes(out).map((n) => n.textContent || '').join(' ');
     state.walkStep = 'age';
     let out = draw('design');
-    /* The rating slider of 10 December (2026-12-28): how many players each rating gives up. It starts on 12, never blank, and is theirs on Next. */
-    assert.match(textOf(out), /What age rating is it aiming for/);
-    assert.match(written(out), /For 12 and over/);
-    assert.match(written(out), /About 20% of players are too young for it/);
-    assert.ok(!('disabled' in next(out).attrs));
+    /* The age and the feeling on one page (2026-12-30). The rating starts on 12, never blank, and is theirs on Next; the feeling has to be picked. */
+    assert.match(textOf(out), /What age is it for\?/);
+    assert.match(textOf(out), /About 20% of players are too young for it/);
+    assert.match(textOf(out), /How should it feel\?[^]*Suggested/);
+    assert.ok('disabled' in next(out).attrs);
     assert.ok(!state.design.walk || !state.design.walk.age, 'showing it chooses nothing');
     state.design.route.age = 'pegi16';
-    state.design.walk.age = true;
-    out = draw('design');
-    assert.match(written(out), /About 40% of players are too young for it/);
-    assert.ok(!('disabled' in next(out).attrs));
-    state.walkStep = 'feel';
-    out = draw('design');
-    assert.match(textOf(out), /Suggested/);
-    assert.ok('disabled' in next(out).attrs);
+    Object.assign(state.design.walk, { age: true, feel: true });
     state.design.tone = 'full-of-wonder';
-    state.design.walk.feel = true;
-    for (const [step, says] of [['world', /Where is it set\?[\s\S]*Who do you play as\?[\s\S]*What should it look like\?/], ['found', /Working out your world/], ['colour', /Pick your colours/], ['hero', /What does your character look like/], ['mobs', /What do you fight\?[\s\S]*Add a boss/]]) {
+    out = draw('design');
+    assert.match(textOf(out), /About 40% of players are too young for it/);
+    assert.ok(!('disabled' in next(out).attrs));
+    for (const [step, says] of [['world', /Where is it set\?[\s\S]*Who do you play as\?[\s\S]*What should it look like\?/], ['found', /Working out your world/], ['colour', /Your colours[\s\S]*Limited/], ['hero', /What does your character look like/], ['mobs', /Who you fight[\s\S]*Add a boss/], ['menus', /Menus and HUD[\s\S]*Title screen/], ['name', /Title and logo[\s\S]*Your game is called/]]) {
       state.walkStep = step;
       if (step === 'found') state.design.walk.world = true;
       if (step === 'hero') Object.assign(state.design, { palette: 'dark-one-glow', confirmed: { ...state.design.confirmed, palette: true } });
@@ -342,8 +337,23 @@ test('the design walk: every page draws, the rating starts on 12, and Next waits
     state.design.worldText = 'A bedroom at night. You are a beetle';
     applyWorld(state.design, ctx.lib, { setting: 'home-and-interiors', place: 'A bedroom at night', themes: ['wildlife-and-nature'], hero: 'A beetle', style: 'clay', light: 'moonlit-night', palette: 'dark-one-glow', refs: ['Toy Story'], said: { setting: true, style: true } });
     state.design.walk.read = { key: readKey(state.design), ai: 'ok', said: { setting: true, style: true }, place: 'A bedroom at night', setting: 'home-and-interiors', settings: ['home-and-interiors'], themes: [], ranked: [] };
+    state.design.walk.match = { key: '', ids: ['018', '030'], ranked: [], seen: [] };
     state.walkStep = 'found';
-    assert.match(textOf(draw('design')), /Here's your world[\s\S]*A bedroom at night[\s\S]*You: A beetle[\s\S]*Which of these looks right[\s\S]*not pictures of your game/);
+    assert.match(textOf(draw('design')), /Your art style[\s\S]*A bedroom at night[\s\S]*You: A beetle[\s\S]*An example of this style/);
+    /* A look they gave: no stock pictures. Their own place is drawn where Forge can draw, and where it cannot there is nothing. */
+    state.design.lookText = 'Clay, like a stop-motion film';
+    state.design.walk.read.key = readKey(state.design);
+    state.sketches = { on: false, count: 6 };
+    let own = textOf(draw('design'));
+    assert.doesNotMatch(own, /Which of these looks right|imagined|picture/i);
+    assert.match(own, /Next/);
+    state.sketches = { on: true, count: 6 };
+    own = textOf(draw('design'));
+    assert.match(own, /A picture of your world[\s\S]*Draw it/);
+    assert.ok(!('disabled' in next(draw('design')).attrs), 'nothing waits for the picture');
+    state.sketches = null;
+    state.design.lookText = '';
+    state.design.walk.read.key = readKey(state.design);
     for (const [step, says] of [['edit-setting', /Where is it set/], ['edit-subject', /What is it about/], ['edit-cast', /Who else is in it/], ['edit-artStyle', /What is the art style/], ['edit-light', /Moonlit night/], ['edit-fog', /How much fog/], ['edit-finish', /What finish/], ['edit-characters', /kind of characters/]]) {
       state.walkStep = step;
       const page = textOf(draw('design'));

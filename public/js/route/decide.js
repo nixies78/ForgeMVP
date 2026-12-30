@@ -22,7 +22,8 @@
 /** How much the design changes with the answer. Anything not named here is 0: it is never asked. */
 export const IMPACT = {
   pack: 9, players: 8, sides: 7, activity: 5, worldShape: 4, win: 4, view: 4, control: 4, time: 4, failure: 3,
-  session: 2, business: 2, difficulty: 1, save: 1
+  /* Who the player plays, and how much story: asked only when the AI itself could not tell (v2-route.js doubtOf). */
+  hero: 3, story: 3, session: 2, business: 2, difficulty: 1, save: 1
 };
 /** The first question a kind of game brings ("Who do you play against?") decides what sort of that kind it is. */
 export const OWN_IMPACT = 4;
@@ -69,11 +70,16 @@ export function kindIsClear(text, { games = 0, scores = [], kind = null, unsure 
   return said >= ENOUGH_WORDS || agreed >= 3 || (said > 1 && agreed > 1);
 }
 
-/** "Race other players", "play with my brother": more than one, whatever number. */
-export const saysOthers = (text) => /\b(other|real|against|versus|vs) (human |real )?(players?|people|humans)\b|\b(each other|one another|opponents?)\b|\bwith (my |the |some )?(whole )?(brothers?|sisters?|family|mates?|friends?|mum|mom|dad|kids|class|colleagues?)\b/i.test(String(text || ''));
+const PALS = '(?:mates?|friends?|pals?|buddies|brothers?|sisters?|siblings|famil(?:y|ies)|mum|mom|dad|kids|children|class|classmates|colleagues?|housemates|flatmates|partner|wife|husband|grand\w+)';
+/** "Race other players", "play with my brother", "me and my mates": more than one, whatever number. */
+export const saysOthers = (text) => new RegExp(`\\b(other|real|against|versus|vs) (human |real )?(players?|people|humans)\\b|\\b(each other|one another|opponents?)\\b|\\bwith (my |our |the |some |a |a few |your )?(whole )?${PALS}\\b|\\b(?:me|us) (?:and|n|&) (?:my |our |the |some |a few |a couple of |\\w+ )?(?:\\w+ )?${PALS}\\b|\\b(?:my|our) (?:\\w+ )?${PALS} and (?:me|i|us)\\b`, 'i').test(String(text || ''));
 
-/** The creator's words say how many play, or who with. */
-export const saysPlayers = (text) => saysOthers(text) || /\b(solo|single[- ]?player|multi[- ]?player|co-?op|online|friends?|together|everyone|versus|vs|pvp|team|teams|squads?|alone|by yourself|\d+ ?(v|vs) ?\d+|(\d+|two|three|four|five|six|eight|ten|twelve|sixteen|hundred)[ -](other )?(players?|people|friends))\b/i.test(String(text || ''));
+/** On your own, in so many words; not sharks that "leave you alone". */
+export const saysAlone = (text) => /\b(solo|single[- ]?player|(?:play|playing|survive|all|you'?re|you are) alone|by (?:yourself|myself|themselves)|on your own|(?:one|1) player|just (?:me|you)(?! and)|only (?:for )?(?:one|1) player)\b/i.test(String(text || '')) && !/\b(?:not|or|and) (?:solo|single[- ]?player)\b/i.test(String(text || ''));
+
+/** The words say how many play, or who with. "Keep the band together" and a team in the story do not. */
+export const saysPlayers = (text) => saysOthers(text) || saysAlone(text) || playerNumber(text) !== null
+  || /\b(multi[- ]?player|co-?op|cooperative|online|versus|vs|pvp|(?:two|three|four|both|rival|opposing|\d+) teams|teams? (?:vs|versus|against|game|shooter|sport)|teams of|squads of|(?:other|my|your) team|\d+ ?(v|vs) ?\d+|(?:for|play\w*|invite|bring|between|\d|two|three|four|five|six|eight) (?:\w+ )?friends?|friends? (?:play|join|can|together|against|vs|race)|(?:play|playing|played|playable|online|team up|work|fight|build|explore|survive|escape|cook) (?:\w+ ){0,2}together|everyone (?:plays|races|against|for themselves)|(\d+|two|three|four|five|six|eight|ten|twelve|sixteen|hundred)[ -](other )?(players?|people|friends|mates))\b/i.test(String(text || ''));
 
 const NUMBER = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, sixteen: 16, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
 const N = `(\\d{1,3}|${Object.keys(NUMBER).join('|')})`;
@@ -85,9 +91,14 @@ export function playerNumber(text) {
   if (m) return num(m[1]) * num(m[2]);
   m = t.match(/\b(\d{1,2}) ?(?:v|vs|versus) ?(\d{1,2})\b/);
   if (m) return Number(m[1]) + Number(m[2]);
-  m = t.match(new RegExp(`\\b(?:you|me|yourself) and ${N} (?:other )?(?:friends|players|people|mates)\\b`));
+  m = t.match(new RegExp(`\\b(?:you|me|yourself) (?:and|with|plus) (?:my |your )?${N} (?:other )?(?:\\w+ )?${PALS.replace('mates?', '(?:mates?|players?|people)')}\\b`));
   if (m) return num(m[1]) + 1;
-  m = t.match(new RegExp(`(?<!\\b(?:teams|squads|crews|groups|sides) of )\\b${N} (?:players?|people)\\b(?! (?:per|on each|on a|in each|a) (?:team|side|squad))`));
+  /* "4 of us", "2 to 4 of us": the most there are. Not "one of us is the killer". */
+  m = t.match(new RegExp(`\\b(?:${N} ?(?:-|to|or) ?)?${N} of us\\b(?! (?:is|are|was|were|has|have|will|must|secretly)\\b)`));
+  if (m && num(m[2]) > 1) return num(m[2]);
+  m = t.match(new RegExp(`\\bup to ${N} (?:\\w+ )?(?:friends|mates)\\b`));
+  if (m) return num(m[1]);
+  m = t.match(new RegExp(`(?<!\\b(?:teams|squads|crews|groups|sides) of )\\b${N} (?:play\\w{0,2}rs?|people)\\b(?! (?:per|on each|on a|in each|a) (?:team|side|squad))`));
   return m && num(m[1]) ? num(m[1]) : null;
 }
 

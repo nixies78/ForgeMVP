@@ -11,6 +11,9 @@
  * Pure: no DOM, no network. The server reads EXTRA_FACTS to ask the AI (server/describe-answers.mjs); the guide reads the rest.
  */
 
+import { KIND_BY_ID } from './kinds.js';
+import { playsRomance } from '../grown-ups.js';
+
 /** Facts the AI also answers. They live beside the v2 answers as route.v2.facts, never in questions.json (the build does not read them). */
 export const EXTRA_FACTS = [
   { id: 'age', label: 'Age rating', prompt: 'What age rating suits it?', answers: [['pegi3', 'PEGI 3'], ['pegi7', 'PEGI 7'], ['pegi12', 'PEGI 12'], ['pegi16', 'PEGI 16'], ['pegi18', 'PEGI 18']] },
@@ -86,7 +89,7 @@ export function ruleGuess(q, ctx) {
   const has = (v) => (q.options || []).some((o) => o.value === v);
   const pick = (...wanted) => wanted.find((v) => v && has(v));
   switch (q.id) {
-    case 'arrange': return ctx.typeId === 'f_pve' ? pick(arrangeFor('f_pve', ans)) : pick(facts.arrange, arrangeFor(ctx.typeId, ans));
+    case 'arrange': return ctx.typeId === 'f_pve' ? pick(arrangeFor('f_pve', ans)) : pick(ctx.kindArrange, facts.arrange, arrangeFor(ctx.typeId, ans));
     case 'loop_earn': return q.multi ? (() => { const l = spendFor(ans).filter(has); return l.length ? l : undefined; })() : pick(earnFor(ans));
     case 'loop_win': return pick(...(ctx.winWanted || []));
     case 'respawns': return pick(...(ctx.respawnsWanted || []));
@@ -118,6 +121,8 @@ export function ruleGuess(q, ctx) {
 /* Answers that cannot both be true                                                                  */
 /* ------------------------------------------------------------------------------------------------ */
 
+/** Worlds of more than one place to be. */
+export const PLACES = ['scenes', 'branching', 'connected', 'hub', 'open'];
 const PVP = ['ffa', 'teams', 'duel', 'asymmetric', 'secret'];
 
 /**
@@ -132,6 +137,12 @@ export const CONTRADICTIONS = [
   { id: 'solo-ally', say: 'Nobody is there to pick up a knocked-down player who is alone', on: ['failure'], bad: (a, c) => c.solo && any(a.failure, 'knocked'), fix: () => ({ failure: 'checkpoint' }) },
   { id: 'coop-pvp-win', say: 'Players on the same side do not win by outlasting each other', on: ['win'], bad: (a, c) => !c.solo && any(a.sides, 'coop') && any(a.win, 'last', 'last-team'), fix: (a) => { const l = list(a.win).filter((x) => !['last', 'last-team'].includes(x)); return { win: l.length ? l : ['objectives'] }; } },
   { id: 'versus-story', say: 'Players against each other do not win by finishing a story', on: ['win'], bad: (a, c) => !c.solo && any(a.sides, ...PVP) && list(a.win).length === 1 && any(a.win, 'finish'), fix: (a) => ({ win: any(a.sides, 'teams') ? ['target'] : ['last'] }) },
+  { id: 'story-ends', say: 'A story told in order has an end to reach', on: ['win'], bad: (a, c) => Boolean(c.told) && (any(a.story, 'set') || (any(a.story, 'main') && c.usual('win') !== 'none')) && list(a.win).length === 1 && any(a.win, 'none'), fix: () => ({ win: ['finish'] }) },
+  { id: 'endless-story', say: 'A game that never ends has no story told from start to finish', on: ['story'], bad: (a) => any(a.story, 'set') && list(a.win).length === 1 && any(a.win, 'none'), fix: () => ({ story: 'some' }) },
+  { id: 'one-screen-view', say: 'You go to several places, so it is not all on one screen', on: ['view', 'camera'], bad: (a, c) => any(a.view, 'fixed-screen') && any(a.worldShape, ...PLACES) && Boolean(c.usual) && c.usual('view') !== 'fixed-screen', fix: (a, c) => ({ view: c.usual('view') || 'third-person', camera: c.usual('camera') || 'follow' }) },
+  { id: 'one-screen-world', say: 'It is all on one screen', on: ['worldShape'], bad: (a, c) => any(a.view, 'fixed-screen') && any(a.worldShape, ...PLACES) && Boolean(c.usual) && c.usual('view') !== 'fixed-screen', fix: () => ({ worldShape: 'screen' }) },
+  { id: 'meet-nobody', say: 'A place to meet other players needs other players', on: [], bad: (a, c) => c.solo && ['shared-world', 'roleplay-town'].includes(c.kind), fix: () => ({}) },
+  { id: 'romance-talk', say: 'Romance is talking and choosing', on: ['activity'], adds: true, bad: (a, c) => Boolean(c.romance) && list(a.activity).length < 3 && !any(a.activity, 'talk'), fix: (a) => ({ activity: ['talk', ...list(a.activity)] }) },
   { id: 'none-with-others', say: '"No winning" cannot sit beside a way to win', on: ['win'], bad: (a) => list(a.win).length > 1 && any(a.win, 'none'), fix: (a) => ({ win: list(a.win).filter((x) => x !== 'none') }) },
   { id: 'waves-without', say: 'Beating every wave needs enemies that come in waves', on: ['arrivals', 'enemies'], bad: (a) => any(a.win, 'waves') && !(any(a.arrivals, 'waves', 'endless') && !any(a.enemies, 'none')), fix: (a) => ({ enemies: any(a.enemies, 'none') || !list(a.enemies).length ? ['chase'] : list(a.enemies), arrivals: [...new Set([...list(a.arrivals).filter((x) => x !== 'placed'), 'waves'])] }) },
   { id: 'arena-fights', say: 'Arenas that lock until every wave is beaten need enemies in waves', on: ['arrivals'], bad: (a) => any(a['solo-shooter.fights'], 'arenas') && !any(a.arrivals, 'waves', 'endless'), fix: (a) => ({ arrivals: [...new Set([...list(a.arrivals), 'waves'])] }) },
@@ -148,6 +159,17 @@ export const CONTRADICTIONS = [
 ];
 
 /** The contradictions these answers hold: [{ id, say }]. `solo` says the game is for one player. */
-export function contradictionsIn(answers, { solo = false } = {}) {
-  return CONTRADICTIONS.filter((c) => c.bad(answers, { solo })).map((c) => ({ id: c.id, say: c.say }));
+export function contradictionsIn(answers, { solo = false, kind = null, words = '' } = {}) {
+  const ctx = contextFor(kind, words, solo);
+  return CONTRADICTIONS.filter((c) => c.bad(answers, ctx)).map((c) => ({ id: c.id, say: c.say }));
+}
+
+/** Words of a story with somewhere to get to. */
+const STORY_WORDS = /\b(story|stories|plot|chapters?|endings?|mystery|quests?)\b/i;
+/** What the rules above look at beside the answers: how many play, what is usual for the kind of game, and what the words are about. */
+export function contextFor(kindId, words, solo) {
+  const sheet = (KIND_BY_ID.get(kindId) || {}).sheet || '';
+  const usual = (key) => (sheet.match(new RegExp(`(?:^|; *)${key}=([a-z+-]+)`)) || [])[1] || null;
+  const romance = playsRomance(words);
+  return { solo, kind: kindId || null, usual, romance, told: usual('story') === 'set' || romance || STORY_WORDS.test(words) };
 }

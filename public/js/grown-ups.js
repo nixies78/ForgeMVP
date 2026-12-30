@@ -8,6 +8,21 @@
 const ROMANCE = /\b(dating|romanc\w*|romantic\w*|love (?:story|stories|interests?|life|triangle|letters?)|(?:fall|falls|falling|fell) in love|(?:find|look|search)(?:s|ing)? (?:for )?(?:true )?love|girl ?friends?|boy ?friends?|flirt\w*|marry|marries|marriage|wedding dates?|courtship|have a crush|crush on|kiss\w*|otome|(?:go|going|goes|out) on (?:a )?dates?|first dates?|date (?:the|your|my|his|her|their|other|a|an|girls?|boys?|m[ae]n|wom[ae]n|students?|villagers?|monsters?)\b|(?<!\b(?:release|launch|due|start|end|up to) )dates? (?:[a-z0-9-]+,? ){0,4}(?:girls?|boys?|m[ae]n|wom[ae]n|guys|people|singles|students?|pupils?|classmates?|villagers?|monsters?|teachers?|princes?|princess(?:es)?|vampires?|teens?|teenagers?|preteens?|schoolgirls?|schoolboys?|minors|kids?|child|children)\b|soul ?mates?|speed dates?|waifus?|harems?|seduc\w*)/i;
 export const isRomance = (...words) => ROMANCE.test(words.map((x) => String(x || '')).join('. '));
 
+/* A romance novel on a shelf, a love song on the radio: things in a game, not what it is about. */
+const ROMANCE_THING = /\b(?:romance|romantic|love|dating) (?:novels?|books?|paperbacks?|films?|movies?|comics?|magazines?|poems?|poetry|songs?|ballads?|music|genres?|sections?|shel(?:f|ves)|aisles?|fiction|authors?|writers?|readers?|letters?)\b/gi;
+/**
+ * Is romance something you DO in it? This decides what is asked and suggested ("who can you romance?"). A library where the romance novels throw roses,
+ * for ages 8 and up, was asked who could be romanced. The refusals and the checks on children keep using isRomance, which misses nothing.
+ */
+export const playsRomance = (...words) => isRomance(words.map((x) => String(x || '')).join('. ').replace(ROMANCE_THING, ' '));
+const CHILDISH = /\b(?:toddlers?|bab(?:y|ies)|infants?|kids?|child(?:ren)?|(?:little|small|young) (?:girls?|boys?|sisters?|brothers?|sons?|daughters?))\b/i;
+/** The same for a whole design: said of the game itself, or of the people in it when there is no child among them. */
+export function romanceGame(main, side = []) {
+  const all = [...main, ...side];
+  if (!playsRomance(...all) || aboutChildren(...all)) return false;
+  return playsRomance(...main) || !CHILDISH.test(all.join('. '));
+}
+
 /** Sexual words. A game with one of these is never taken as settled without the check. */
 export const SEXUAL = /\b(sex(?:y|ual\w*)?|nud(?:e|es|ity|ist\w*)|naked|porn\w*|erotic\w*|hentai|ecchi|lingerie|strip(?:pers?|tease\w*|[ -](?:clubs?|poker))|horny|nsfw)\b/i;
 
@@ -37,7 +52,7 @@ const CHILDREN = new RegExp([
   '\\b(?:dat(?:e|es|ing)|romanc(?:e|es|ing)|kiss(?:es|ing)?|marry(?:ing)?|flirt(?:s|ing)?|seduc(?:e|es|ing)|girlfriends?|boyfriends?|in love)(?: with)? (?:the |a |an |other |some |your |my |cute |all )*(?:kids?|child|children|toddlers?)\\b'
 ].join('|'), 'i');
 const MAYBE = new RegExp([
-  '\\bkid(?:s|do|dos|die|dies)?\\b', '\\bchild\\w*', '\\b(?:high|secondary|boarding|prep|grammar|public|sunday|summer)[ -]?school\\w*', '\\bsixth form\\w*', '\\bpupils?\\b', '\\bfreshm[ae]n\\b', '\\bsophomores?\\b', '\\byouth\\w*', '\\byoungsters?\\b',
+  '\\bkid(?:s|do|dos|die|dies)?\\b', '\\bchild\\w*', '\\b(?:high|secondary|boarding|prep|grammar|public|sunday|summer)[ -]?school\\w*', '\\bsixth form\\w*', '\\bpupils?\\b', '\\bfreshm[ae]n\\b', '\\b(?:first|second|third|fourth|fifth|sixth|seventh)[ -]years?\\b(?! (?:of|at|in) (?:marriage|business|war))', '\\bsophomores?\\b', '\\byouth\\w*', '\\byoungsters?\\b',
   '\\byoung(?:er|est)?\\b(?! (?:adults?|m[ae]n|wom[ae]n|lad(?:y|ies)|professionals?)\\b)', '\\blittle (?:sister|brother|one|princess|prince|cousin)s?\\b', '\\btoddlers?\\b', '\\bbab(?:y|ies)\\w*', '\\binfants?\\b', '\\bnursery\\b', '\\bjuveniles?\\b', '\\bminor\\b', '\\bpuberty\\b', '\\buniforms?\\b', '\\bplaygrounds?\\b', '\\brecess\\b', '\\bhomeroom\\b', '\\bscouts?\\b', '\\bcheerleaders?\\b', '\\bprom\\b', '\\borphan\\w*', '\\blolita\\b',
   '\\b(?:year|grade) (?:[1-9]|1[0-3])\\b', '\\bk-12\\b', '(?<![\\d.,])\\b1[0-7]\\b(?! (?!y)(?:[a-z]+ )?(?:girls|boys|women|men|people|students|characters|villagers|options|partners|endings|stories|dates|days|weeks|levels|chapters|players|minutes|hours)\\b)', '\\b(?:thirteen|fourteen|fifteen|sixteen|seventeen)\\b', '\\bage[ds]?\\b(?! (?:of )?(?:1[89]|[2-9]\\d))', OLD
 ].join('|'), 'i');
@@ -71,6 +86,7 @@ export function grownUp(text) {
     .replace(/\bschools\b/gi, (w) => cased(w, 'colleges')).replace(/\bschool\b/gi, (w) => cased(w, 'college'))
     .replace(/\bpupils\b/gi, (w) => cased(w, 'college students')).replace(/\bpupil\b/gi, (w) => cased(w, 'college student'))
     .replace(/\b(?:teen ?aged?|teens?|teenagers?|adolescents?|under-?age|1[0-7][- ]years?[- ]old)\b\s*/gi, '')
+    .replace(/\bchild of\b/gi, (w) => cased(w, 'descendant of')).replace(/\bchildren of\b/gi, (w) => cased(w, 'descendants of'))
     .replace(/\bgirls\b/gi, (w) => cased(w, 'women')).replace(/\bboys\b/gi, (w) => cased(w, 'men')).replace(/\bgirl\b/gi, (w) => cased(w, 'woman')).replace(/\bboy\b/gi, (w) => cased(w, 'man'))
     .replace(/\b(?:kids|children)\b/gi, (w) => cased(w, 'people')).replace(/\b(?:kid|child)\b/gi, (w) => cased(w, 'person'));
   if (!COLLEGE.test(t)) t = t.replace(/\b(?:(?:transfer|exchange|scholarship|honou?rs|star|night|art|music) )?students?\b/i, (w) => cased(w, `college ${w.toLowerCase()}`));
@@ -78,6 +94,9 @@ export function grownUp(text) {
   t = t.replace(/\b(an) (?=(college|campus|person|man|woman)\b)/gi, (w, a) => `${cased(a, 'a')} `).replace(/\s+/g, ' ').trim();
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
+
+/** What nobody wears in a romance game: a children's school uniform, or that style on grown-ups. A long robe in house colours is fine. */
+export const SCHOOLWEAR = /\b(school[ -]?(?:girl|boy|child|kid)\w*|(?:primary|high|secondary|middle|japanese)?[ -]?school (?:uniforms?|dress|skirts?|socks|tie)|sailor (?:suits?|uniforms?|collars?|fuku)|knee[ -]?(?:high )?socks?|thigh[ -]?highs?|stockings|garters?|pleated|kilts?|(?:short|mini|micro|tiny|above[ -]the[ -]knee|knee[ -]length)(?: or [a-z-]+)? ?-?skirts?|miniskirts?|pigtails|crop(?:ped)? tops?|low[ -]cut|cleavage|skin[ -]?tight|corsets?|bodices?|bare (?:legs|midriff|shoulders)|seifuku)\b/i;
 
 /** For the document, and for whoever makes the game from it. */
 export const ADULTS_NOTE = 'Everyone who can be romanced, and the player, is an adult. If there is a school, it is a college for adults.';

@@ -14,7 +14,7 @@
 
 import E from './engine.js';
 import D from './route-data.js';
-import { winsFor, camerasFor } from '../design-record.js';
+import { winsFor, winGuess, camerasFor } from '../design-record.js';
 import { carryEarlierAnswers } from './topics.js';
 import { archOf, settleRoute, sourceOf, v2Sections } from './v2-route.js';
 
@@ -173,14 +173,17 @@ export function applyRouteToState(state, dataset, lib = null) {
   put('session', session, 'session');
   /* How it is won: the nearest condition the game type allows. With no library to check against, the first is taken. */
   const allowed = lib ? winsFor(lib, key, d) : null;
-  const win = winCandidates(a).find((id) => !allowed || allowed.includes(id)) || null;
+  const wanted = [].concat(((a.v2 || {}).answers || {}).win || []);
+  /* "Reach the end" on the page is never "no winning" in the document because the closest type has no such ending: then it is that type's own. */
+  const ends = auto && allowed && wanted.length && !wanted.includes('none') ? [winGuess(lib, key, { ...d, session: null }), ...allowed].find((id) => id !== 'no-win') : null;
+  const win = winCandidates(a).find((id) => (!allowed || allowed.includes(id)) && !(ends && id === 'no-win')) || ends || null;
   if (win && !(auto && own.win)) {
     d.win = win;
     if (theirs('win')) d.confirmed = { ...d.confirmed, win: true };
   }
   /* The camera and the shape of the world were asked as design questions v2 ("How do you look at the game?", "What is the
    * world made of?"): take those answers so the Camera page and the world card do not ask again (route/topics.js). */
-  const carried = carryEarlierAnswers(d, a, lib ? camerasFor(lib, key) : null);
+  const carried = carryEarlierAnswers(d, a, lib && !auto ? camerasFor(lib, key) : null);
   /* No view answered: the kind of game says how it is usually seen (a falling-blocks puzzle is not first person). */
   const packCamera = a.v2 && PACK_CAMERA[a.v2.pack];
   if (!carried.includes('camera') && packCamera && !(d.confirmed && d.confirmed.camera)) {

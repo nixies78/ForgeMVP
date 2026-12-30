@@ -63,11 +63,11 @@ test('old age groups still load, as their nearest rating', () => {
   assert.equal(RATING_GUESS, 'pegi12');
 });
 
-test('the age page is a slider with the rating box, the market share and the rules table, and it waits for Next', async () => {
-  /* One drawing for the design walk's first page and the route's own (2026-12-28). */
+test('the age page of the route is a slider with the rating box, the market share and the rules table, and it waits for Next', async () => {
+  /* The design walk's first page has its own drawing since 30 December (screens/walk-look.js). */
   const read = (p) => readFile(new URL(`../public/js/guide/${p}`, import.meta.url), 'utf8');
   const src = await read('render/age-slider.js');
-  for (const p of ['screens/route.js', 'screens/design-walk.js']) assert.match(await read(p), /ageSlider\(\{/, p);
+  assert.match(await read('screens/route.js'), /ageSlider\(\{/);
   const route = await read('screens/route.js');
   assert.match(src, /type: 'range', id: 'g-rating-slider'/);
   assert.match(src, /g-rating-box/);

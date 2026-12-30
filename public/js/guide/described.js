@@ -99,6 +99,9 @@ export function forgetDescribedLook(design, route = null) {
   for (const field of ['feelText', 'keep', 'never']) if (from[field] && !isTheirs(design, field)) design[field] = '';
   if (Array.isArray(design.refs)) design.refs = design.refs.filter((r) => r.from !== 'description');
   design.lookHints = {};
+  design.lookBrief = null;
+  design.artText = null;
+  design.lookNot = [];
   design.fromDesc = {};
   return design;
 }

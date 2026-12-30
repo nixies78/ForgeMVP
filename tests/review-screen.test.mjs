@@ -177,6 +177,7 @@ test('Doom as Edward typed it is the Doom sheet, the AI\'s "Doom" finds it too, 
 });
 
 test('every review tile has a picture: setups, kinds of game and every core answer', async () => {
+  const { v2AnswerIconPath } = await import('../public/js/guide/choice-icon.js');
   const fs = await import('node:fs');
   const here = (p) => new URL(`../public/${p}`, import.meta.url);
   for (const ids of Object.values(V.PACK_SETUPS)) for (const id of ids) {
@@ -184,7 +185,7 @@ test('every review tile has a picture: setups, kinds of game and every core answ
     assert.ok(fs.existsSync(here(`concepts/_media/gametype-icons/types/t-${s.t.maps[0]}.webp`)), `setup ${id}`);
   }
   for (const p of arch.qdata.packs) assert.ok(fs.existsSync(here(`concepts/_media/choice-icons/route/q-${p.id}.webp`)), `pack ${p.id}`);
-  for (const q of arch.qdata.questions) for (const x of q.answers) assert.ok(fs.existsSync(here(`concepts/_media/choice-icons/route/u-${q.id}-${x.id}.webp`)), `${q.id}-${x.id}`);
+  for (const q of arch.qdata.questions) for (const x of q.answers) assert.ok(fs.existsSync(here(v2AnswerIconPath(q.id, x.id))), `${q.id}-${x.id}`);
   const a = RouteEngine.newState();
   a.band = 'solo';
   V.v2Of(a);

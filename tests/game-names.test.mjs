@@ -67,7 +67,7 @@ test('the AI is given the right name, and its reply is not needed to know it', (
     assert.deepEqual(a.v2.games, ['Mario Kart']);
     assert.equal(V.kindOf(a).id, 'kart-racing');
     assert.notEqual(a.band, 'solo', '"other players" is more than one');
-    assert.equal(V.sourceOf(a, 'players'), 'said');
+    assert.ok(V.isFirm(a, 'players'), 'how many comes from the game they named, and is not a guess');
   }
   assert.deepEqual(V.askList(arch, settled('mario cart', 'race other players')), [], 'nor with the AI off');
   assert.equal(settled('mario cart', '').playsLike, 'mario cart', 'what they typed is kept');

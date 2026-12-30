@@ -27,11 +27,16 @@ import { FEEDBACK_PATH, createFeedbackHandler } from './server/feedback.mjs';
 import { BUSINESS_PATH, createBusinessHandler } from './server/business-fill.mjs';
 import { GDD_WRITE_PATH, createGddWriteHandler } from './server/gdd-write.mjs';
 import { GDD_FRONT_PATH, createGddFrontHandler } from './server/gdd-front.mjs';
+import { GDD_CHECK_PATH, createGddCheckHandler } from './server/gdd-sheet.mjs';
 import { GDD_EDIT_PATH, createGddEditHandler } from './server/gdd-edit.mjs';
 import { DESCRIBE_ANSWERS_PATH, createDescribeAnswersHandler } from './server/describe-answers.mjs';
 import { CHARACTER_SKETCH_PATH, createCharacterSketchHandler } from './server/character-sketch.mjs';
+import { LOGO_PATH, createLogoHandler } from './server/logo-draw.mjs';
 import { WORLD_READ_PATH, createWorldReadHandler } from './server/world-read.mjs';
 import { SCENE_IDEAS_PATH, createSceneIdeasHandler } from './server/scene-ideas.mjs';
+import { TITLE_PICTURES_PATH, createTitlePicturesHandler } from './server/title-pictures.mjs';
+import { CAST_READ_PATH, createCastReadHandler } from './server/cast-read.mjs';
+import { IDEA_QUESTIONS_PATH, createIdeaQuestionsHandler } from './server/idea-questions.mjs';
 import { CHARACTER_IDEAS_PATH, createCharacterIdeasHandler } from './server/character-ideas.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
 import { createPinGate } from './server/pin-gate.mjs';
@@ -41,17 +46,35 @@ import { shouldCompress, pickEncoding, compressed, cacheControlFor } from './ser
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * One question to one of the handlers below. What goes wrong in it is that question's answer and a line in the log, never the end of the server:
+ * on 30 December one bad line in the drawing stopped it for everybody, and the page of somebody else said that the AI did not answer.
+ */
+export function answered(handler, req, res) {
+  return Promise.resolve().then(() => handler(req, res)).catch((e) => {
+    console.error(`[server] ${String(req.url || '').split('?')[0]} failed:`, (e && e.stack) || e);
+    if (res.headersSent) { res.end(); return; }
+    res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: false, reason: 'failed' }));
+  });
+}
+
 /** The design chat's handler, made on the first chat request (see createServer). */
 let chatHandler = null;
 let businessHandler = null;
 let gddWriteHandler = null;
 let gddFrontHandler = null;
+let gddCheckHandler = null;
 let gddEditHandler = null;
 let describeAnswersHandler = null;
 let worldReadHandler = null;
 let sceneIdeasHandler = null;
 let characterIdeasHandler = null;
+let castReadHandler = null;
+let ideaQuestionsHandler = null;
 let characterSketchHandler = null;
+let logoHandler = null;
+let titlePicturesHandler = null;
 /** The feedback list's handler (server/feedback.mjs), made on first use. */
 let feedbackHandler = null;
 let testRunsHandler = null;
@@ -350,69 +373,99 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     /* The admin's Test runs report (server/test-runs.mjs): answers this computer only. */
     if (pathname === TEST_RUNS_PATH || pathname.startsWith(`${TEST_RUNS_PATH}/`)) {
       testRunsHandler = testRunsHandler || createTestRunsHandler();
-      testRunsHandler(req, res);
+      answered(testRunsHandler, req, res);
       return;
     }
     if (pathname === FEEDBACK_PATH || pathname.startsWith(`${FEEDBACK_PATH}/`)) {
       feedbackHandler = feedbackHandler || createFeedbackHandler();
-      feedbackHandler(req, res);
+      answered(feedbackHandler, req, res);
       return;
     }
     /* The AI business case and the AI-drafted design document (server/business-fill.mjs, server/gdd-write.mjs): text through
      * GenMedia, the key held by this process only, results cached under .local/cache. */
     if (pathname === BUSINESS_PATH) {
       businessHandler = businessHandler || createBusinessHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'business-fill.json') });
-      businessHandler(req, res);
+      answered(businessHandler, req, res);
       return;
     }
     if (pathname === GDD_EDIT_PATH) {
       gddEditHandler = gddEditHandler || createGddEditHandler();
-      gddEditHandler(req, res);
+      answered(gddEditHandler, req, res);
       return;
     }
     if (pathname === DESCRIBE_ANSWERS_PATH) {
       describeAnswersHandler = describeAnswersHandler || createDescribeAnswersHandler();
-      describeAnswersHandler(req, res);
+      answered(describeAnswersHandler, req, res);
       return;
     }
     /* The place, the people and the look, read from the two boxes of the design walk (server/world-read.mjs). */
     if (pathname === WORLD_READ_PATH) {
       worldReadHandler = worldReadHandler || createWorldReadHandler();
-      worldReadHandler(req, res);
+      answered(worldReadHandler, req, res);
       return;
     }
     /* Four suggestions under each box of "Set the scene" (server/scene-ideas.mjs). Text only. */
     if (pathname === SCENE_IDEAS_PATH) {
       sceneIdeasHandler = sceneIdeasHandler || createSceneIdeasHandler();
-      sceneIdeasHandler(req, res);
+      answered(sceneIdeasHandler, req, res);
       return;
     }
     /* Four ideas for a character or an enemy, to click (server/character-ideas.mjs). Text only. */
     if (pathname === CHARACTER_IDEAS_PATH) {
       characterIdeasHandler = characterIdeasHandler || createCharacterIdeasHandler();
-      characterIdeasHandler(req, res);
+      answered(characterIdeasHandler, req, res);
+      return;
+    }
+    /* Who is who in one sentence of characters (server/cast-read.mjs). Text only. */
+    if (pathname === CAST_READ_PATH) {
+      castReadHandler = castReadHandler || createCastReadHandler();
+      answered(castReadHandler, req, res);
+      return;
+    }
+    /* One or two questions about how this game's special idea works (server/idea-questions.mjs). Text only. */
+    if (pathname === IDEA_QUESTIONS_PATH) {
+      ideaQuestionsHandler = ideaQuestionsHandler || createIdeaQuestionsHandler();
+      answered(ideaQuestionsHandler, req, res);
       return;
     }
     /* Six quick sketches of the creator's character (server/character-sketch.mjs). It costs money: off unless FORGE_SKETCHES=on, or --live. */
     if (pathname === CHARACTER_SKETCH_PATH) {
       characterSketchHandler = characterSketchHandler || createCharacterSketchHandler({ local: live });
-      characterSketchHandler(req, res);
+      answered(characterSketchHandler, req, res);
+      return;
+    }
+    /* Nine logos, more like one of them, and the finished one (server/logo-draw.mjs). It costs money: off unless FORGE_LOGOS=on, or --live. */
+    if (pathname === LOGO_PATH) {
+      logoHandler = logoHandler || createLogoHandler({ local: live });
+      answered(logoHandler, req, res);
+      return;
+    }
+    /* May the page show a title's Wikipedia picture? Off unless FORGE_TITLE_PICTURES=on, or --live (server/title-pictures.mjs). */
+    if (pathname === TITLE_PICTURES_PATH) {
+      titlePicturesHandler = titlePicturesHandler || createTitlePicturesHandler({ local: live });
+      answered(titlePicturesHandler, req, res);
+      return;
+    }
+    /* The finished document read once against what the creator said (server/gdd-sheet.mjs). */
+    if (pathname === GDD_CHECK_PATH) {
+      gddCheckHandler = gddCheckHandler || createGddCheckHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'gdd-check.json') });
+      answered(gddCheckHandler, req, res);
       return;
     }
     /* The document's front page in the game's own terms (server/gdd-front.mjs): one short AI call at the end. */
     if (pathname === GDD_FRONT_PATH) {
       gddFrontHandler = gddFrontHandler || createGddFrontHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'gdd-front.json') });
-      gddFrontHandler(req, res);
+      answered(gddFrontHandler, req, res);
       return;
     }
     if (pathname === GDD_WRITE_PATH) {
       gddWriteHandler = gddWriteHandler || createGddWriteHandler({ cacheFile: path.join(__dirname, '.local', 'cache', 'gdd-write.json') });
-      gddWriteHandler(req, res);
+      answered(gddWriteHandler, req, res);
       return;
     }
     if (pathname === CHAT_PATH) {
       chatHandler = chatHandler || createDesignChatHandler();
-      chatHandler(req, res);
+      answered(chatHandler, req, res);
       return;
     }
 

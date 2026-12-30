@@ -8,15 +8,20 @@
  *
  * The everyday enemies of a level (who: 'mobs') have their own words, in enemy-kinds.mjs: four different jobs on one side, never a boss.
  *
- * POST /api/character-ideas  { hero, who: 'hero' | 'enemy' | 'other' | 'mobs', player, cast, foes, like, desc, place, words, setting, themes: [], tone, age, style, more: [titles seen] }
+ * POST /api/character-ideas  { hero, who: 'hero' | 'enemy' | 'other' | 'mobs' | 'people' | 'crowd', crowd, mine, them, does, player, cast, foes, like, desc, place, words, setting, themes: [], tone, age, style, more: [titles seen] }
  *   ->  { ok: true, ideas: [{ title, text } x 4], original, tidy: their words with the spelling put right, when it was wrong }   (for 'mobs' each idea also has does and job)
  *    |  { ok: false, reason: 'off' | 'busy' | 'person' | 'unsure' | 'unsafe' | 'unlike' | 'failed' }   (place: where, when and the story, in the creator's own words; toned: what is milder for the rating, see real-history.js)
  */
 import { callGenMedia, cleanStr, clientAddress, createLimiter, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { cleanAsk, loadWorldLists } from './world-read.mjs';
 import { fixSpelling } from '../public/js/world-words.js';
-import { REAL_PERSON, SUBJECTS, adultsLine, breaksHistory, cleanPlace, historyLines, milder, personRefused, placeLine, plainlyRefused, ratingLines, reallyUnsafe, tonedOf, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
+import { REAL_PERSON, SUBJECTS, adultsLine, agesSettled, breaksHistory, cleanPlace, historyLines, lookAsked, milder, personRefused, placeLine, plainlyRefused, ratingLines, reallyUnsafe, tonedOf, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
+import { courtedAs, genderId, genderLine } from '../public/js/who-plays.js';
 import { buildMobIdeasPrompt, cleanMobIdeas } from './enemy-kinds.mjs';
+import { buildCrowdIdeasPrompt, cleanCrowdIdeas, cleanGroup } from './crowd-kinds.mjs';
+import { buildPeopleIdeasPrompt, cleanPeopleIdeas } from './people-kinds.mjs';
+import { PEOPLE_MODEL } from './scene-ideas.mjs';
+import { playsRomance } from '../public/js/grown-ups.js';
 
 export const CHARACTER_IDEAS_PATH = '/api/character-ideas';
 export const IDEA_COUNT = 4;
@@ -34,6 +39,7 @@ export function buildIdeasPrompt(ask) {
     SUBJECTS,
     ratingLines(ask.age || 12),
     adultsLine(ask),
+    genderLine(ask.gender, 'All four'),
     REAL_PERSON,
     'existing: true if they name, or clearly describe, a character from a game, film, show, comic, book, toy or brand.',
     'signature: when existing is true, the things people know that character by, a few words each: job, body, face and facial hair, headgear, each piece of clothing and its colour, what they carry. Otherwise an empty list.',
@@ -59,7 +65,7 @@ export function buildIdeasPrompt(ask) {
     ask.foes && ask.who === 'enemy' ? `The creator's word for the enemy's side: <<<${ask.foes}>>>` : '',
     ask.like ? `The game named as closest: <<<${ask.like}>>>` : '',
     ask.desc ? `How the game plays: <<<${ask.desc}>>>` : '',
-    ask.words ? `What it should look like: <<<${ask.words}>>>` : '',
+    lookAsked(ask) ? `What it should look like: <<<${lookAsked(ask)}>>>` : '',
     ask.setting ? `${ask.place ? 'Nearest place on our list, only a hint' : 'Set in'}: ${ask.setting.label}` : '',
     ask.themes.length ? `About: ${ask.themes.map((t) => t.label).join(' and ')}` : '',
     ask.tone ? `Feeling: ${ask.tone.label}` : '',
@@ -94,26 +100,34 @@ export function createCharacterIdeas({ env = process.env, fetchImpl = fetch, pol
     const b = body && typeof body === 'object' ? body : {};
     const words = (v, max) => cleanStr(typeof v === 'string' ? v : '', max).replace(/[<>]/g, ' ').trim();
     const ask = {
-      ...cleanAsk(b, l), who: b.who === 'mobs' || Object.hasOwn(WHO, String(b.who)) ? b.who : 'hero', hero: words(b.hero, 400), player: words(b.player, 400), cast: words(b.cast, 400), foes: words(b.foes, 400),
+      ...cleanAsk(b, l), who: ['mobs', 'people', 'crowd'].includes(b.who) || Object.hasOwn(WHO, String(b.who)) ? b.who : 'hero', hero: words(b.hero, 400), player: words(b.player, 400), cast: words(b.cast, 400), foes: words(b.foes, 400),
       style: typeof b.style === 'string' && Object.hasOwn(l.styles, b.style) ? l.styles[b.style] : null,
       more: (Array.isArray(b.more) ? b.more : []).slice(0, 12).map((x) => words(x, 48)).filter(Boolean)
     };
     ask.desc = words(ask.desc, 600);
     ask.place = cleanPlace(b.place);
     ask.words = words(ask.words, 400);
+    /* How it is drawn, without the titles, once those are described (public/js/look-words.js lookForWriters). */
+    if (typeof b.drawn === 'string' && b.drawn.trim()) ask.saidWords = `${words(b.drawn, 1100)}. That is how it is drawn and nothing else: it puts no war, time, clothes or gear into the game`;
     ask.like = words(b.like, 200);
+    ask.gender = ask.who === 'hero' ? genderId(b.gender) : null;
+    if (ask.who === 'people') Object.assign(ask, { them: ['female', 'male'].includes(b.them) ? b.them : null, does: words(b.does, 60), love: playsRomance(ask.like, ask.desc, ask.place, ask.cast, ask.hero, ask.words), wanted: courtedAs(ask.desc, ask.like).slice(0, 80), crowd: words(b.crowd, 60), dress: words(b.dress, 400) });
+    if (ask.who === 'crowd') Object.assign(ask, { crowd: words(b.crowd, 60), mine: b.mine === true && words(b.crowd, 60).length > 2 });
+    if (ask.who === 'crowd') ask.love = playsRomance(ask.like, ask.desc, ask.place, ask.cast, ask.crowd, ask.hero, ask.words);
     const early = personRefused(ask, ask.who);
     if (early) return { ok: false, reason: early };
     const plainly = plainlyRefused(ask, ask.who);
     if (plainly === 'no' || (plainly && await reallyUnsafe(ask, { model: cfg.model, env, fetchImpl, pollMs }))) return { ok: false, reason: 'unsafe' };
-    const [prompt, clean] = ask.who === 'mobs' ? [buildMobIdeasPrompt(ask), cleanMobIdeas] : [buildIdeasPrompt(ask), cleanIdeas];
+    const [prompt, clean] = ask.who === 'crowd' ? [buildCrowdIdeasPrompt(ask), cleanCrowdIdeas] : ask.who === 'people' ? [buildPeopleIdeasPrompt(ask), cleanPeopleIdeas] : ask.who === 'mobs' ? [buildMobIdeasPrompt(ask), cleanMobIdeas] : [buildIdeasPrompt(ask), cleanIdeas];
+    const model = (ask.who === 'people' || ask.who === 'crowd') && cfg.provider === 'genmedia' && !env.FORGE_AI_READ_MODEL ? env.FORGE_AI_PEOPLE_MODEL || PEOPLE_MODEL : cfg.model;
     const until = Date.now() + 24000;
     let unlike = false;
-    let more = '';
+    const settled = agesSettled(ask);
+    let more = settled;
     /* A small model now and then sends a reply that is not JSON, or three ideas; asked again once. */
     for (let attempt = 0; ; attempt += 1) {
       try {
-        const read = parseJsonReply(await callGenMedia({ model: cfg.model, prompt: `${prompt}${more}`, env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.9, timeoutMs: Math.min(20000, until - Date.now()), reasoning: 'off', application: 'ForgeMVP character ideas' }));
+        const read = parseJsonReply(await callGenMedia({ model, prompt: `${prompt}${more}`, env, fetchImpl, pollMs, maxTokens: 1400, temperature: 0.9, timeoutMs: Math.min(20000, until - Date.now()), reasoning: 'off', application: 'ForgeMVP character ideas' }));
         const real = personRefused(ask, ask.who, read);
         if (real) return { ok: false, reason: real };
         if (read.verdict === 'unsafe') {
@@ -123,10 +137,10 @@ export function createCharacterIdeas({ env = process.env, fetchImpl = fetch, pol
         }
         const ideas = clean(read, ask, attempt > 0);
         if (ideas) {
-          const tidy = ask.who === 'mobs' ? ask.hero : fixSpelling(ask.hero, read.spelling);
-          return { ok: true, ideas, original: read.existing === true, toned: tonedOf(ask, read), ...(tidy !== ask.hero ? { tidy } : {}) };
+          const tidy = ['mobs', 'people', 'crowd'].includes(ask.who) ? ask.hero : fixSpelling(ask.hero, read.spelling);
+          return { ok: true, ideas, ...(ask.who === 'crowd' ? { group: ask.mine ? ask.crowd : cleanGroup(read.group, ask) || ask.crowd } : {}), original: read.existing === true, toned: tonedOf(ask, read), ...(tidy !== ask.hero ? { tidy } : {}) };
         }
-        more = (ask.age || 12) < 16 ? `\nLast time it was too strong for the rating. ${(ask.age || 12) < 12 ? 'Nobody has a gun, by any name: give each a net, whistle, lamp, stick or bucket. ' : ''}No blood on anybody.` : '';
+        more = settled + ((ask.age || 12) < 16 ? `\nLast time it was too strong for the rating. ${(ask.age || 12) < 12 ? 'Nobody has a gun, by any name: give each a net, whistle, lamp, stick or bucket. ' : ''}No blood on anybody.` : '');
         unlike = Array.isArray(read.ideas) && read.ideas.length >= IDEA_COUNT;
         throw new Error(unlike ? 'four ideas, but not of what was asked' : 'not four ideas');
       } catch (e) {
@@ -143,7 +157,7 @@ export function createCharacterIdeasHandler(options = {}) {
   return async (req, res) => {
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST.' });
     if (!limiter(clientAddress(req))) return sendJson(res, 200, { ok: false, reason: 'busy' });
-    const { body, error, status } = await readJsonBody(req, 8 * 1024);
+    const { body, error, status } = await readJsonBody(req, 12 * 1024);
     if (error) return sendJson(res, status, { ok: false, error });
     return sendJson(res, 200, await answer(body || {}));
   };

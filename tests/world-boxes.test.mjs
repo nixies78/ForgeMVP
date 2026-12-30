@@ -58,7 +58,7 @@ test('the AI is told what each box is for, and gets them labelled', () => {
 
 test('only real ids and the creator\'s own words come back', () => {
   const got = accept({ ...reply, setting: ['atlantis', 'home-and-interiors'], themes: ['nope'], style: 'x', palette: 'own', pictures: ['999', '018', '018'] }, BEETLE);
-  assert.deepEqual([got.setting, got.themes, got.style, got.palette, got.pictures], ['home-and-interiors', [], null, null, ['018']]);
+  assert.deepEqual([got.setting, got.themes, got.style, got.palette, got.pictures], ['home-and-interiors', [], 'clay', null, ['018']]);
   assert.deepEqual([got.hero, got.cast, got.place], ['A beetle', 'Toys that have come alive', 'A child\'s bedroom at night']);
   assert.equal(accept('nonsense', BEETLE).setting, null);
 });
@@ -120,7 +120,7 @@ test('a tile opens its own page; a pick is theirs, goes back, and outlives going
   g.actions.walkNext();
   assert.equal(tile(g, 'subject').source, 'guess', 'accepted by going on, not picked');
   assert.equal(g.d.confirmed.theme, true);
-  assert.equal(g.calls.length, 1);
+  assert.equal(g.calls.filter((c) => !/cast-read/.test(JSON.stringify(c))).length, 1);
 });
 
 test('new words in one box are read again and let go only of what was picked for that box', async () => {

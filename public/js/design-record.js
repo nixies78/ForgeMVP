@@ -10,6 +10,7 @@
  */
 
 import { looksLikeRoute } from './route/apply.js';
+import { cameraForView } from './route/topics.js';
 import { RATINGS, ratingId, ratingLabel } from './age-rating.js';
 import { PURPOSES, TIMELINES, DEPTHS, skipsScreen, timelineOf } from './project-scope.js';
 import { BASE_IDS, SOURCE_IDS } from './assets-plan.js';
@@ -101,6 +102,10 @@ export function emptyRecord() {
     never: '',
     fromDesc: {},
     lookHints: {},
+    /** How the titles they named really look (look-brief.js), or null. */
+    lookBrief: null,
+    /** Their own version of it, written on the world page (art-style.js), or null. */
+    artText: null,
     name: '',
     experienceLevel: null,
     /** The project scope, asked first (2026-12-10, project-scope.js): why it is being made, how long there is, and the
@@ -247,6 +252,15 @@ export function fitCamera(camera, guess = null, lib = null, gameTypeKey = null) 
   const suit = camerasFor(lib, gameTypeKey);
   if (suit.includes(camera)) return camera;
   return suit.includes(guess) ? guess : suit[0];
+}
+
+/**
+ * Is this the view on "Here's your game"? The game type behind a design is only the closest one (2026-12-29): a dating game told in still
+ * pictures is not seen over the shoulder because the nearest type is.
+ */
+function seenThatWay(record) {
+  const view = (((record.route || {}).v2 || {}).answers || {}).view;
+  return Boolean(record.camera) && cameraForView(Array.isArray(view) ? view[0] : view) === record.camera;
 }
 
 /** Keep the controls fitting the camera: the value if it fits, else the best guess if that fits, else the first. */
@@ -423,7 +437,7 @@ export function applyDefaults(record, lib) {
   for (const field of SHAPE_FIELDS) if (!record[field] && d[field]) record[field] = d[field];
   if (!record.tone && d.tone) record.tone = d.tone;
   /* A camera or controls that do not suit the game type (one switched since) give way to ones that do. */
-  if (record.camera || d.camera) record.camera = fitCamera(record.camera || d.camera, d.camera, lib, record.gameTypeKey);
+  if ((record.camera || d.camera) && !seenThatWay(record)) record.camera = fitCamera(record.camera || d.camera, d.camera, lib, record.gameTypeKey);
   if (record.camera) record.controls = fitControls(record.camera, record.controls, d.controls, lib, record.gameTypeKey);
   /* How it is won suits the type and the players (one player has no one to beat). */
   if (winRule(lib, record.gameTypeKey)) record.win = fitWin(record.win, lib, record.gameTypeKey, record);
@@ -736,16 +750,6 @@ export function recordFromQuery(search, { dataset, lib }) {
     ignored.push(`win=${record.win}`);
     record.win = null;
   }
-  /* The camera has to suit the game type, and the controls the camera and the game type. */
-  if (record.camera && !camerasFor(lib, record.gameTypeKey).includes(record.camera)) {
-    ignored.push(`camera=${record.camera}`);
-    record.camera = null;
-  }
-  if (record.controls && !controlsFor(record.camera, lib, record.gameTypeKey).includes(record.controls)) {
-    ignored.push(`controls=${record.controls}`);
-    record.controls = null;
-  }
-  record.brandRulesAccepted = params.get('brandRulesAccepted') === '1';
   /* The route's answers: kept only as a plain object that names a real activity; the route itself drops any answer that no longer fits. */
   const routeText = params.get('route');
   if (routeText) {
@@ -758,6 +762,16 @@ export function recordFromQuery(search, { dataset, lib }) {
     if (looksLikeRoute(parsed)) record.route = parsed;
     else ignored.push('route');
   }
+  /* The camera has to suit the game type or be the view the route settled, and the controls the camera and the game type. */
+  if (record.camera && !camerasFor(lib, record.gameTypeKey).includes(record.camera) && !seenThatWay(record)) {
+    ignored.push(`camera=${record.camera}`);
+    record.camera = null;
+  }
+  if (record.controls && !controlsFor(record.camera, lib, record.gameTypeKey).includes(record.controls)) {
+    ignored.push(`controls=${record.controls}`);
+    record.controls = null;
+  }
+  record.brandRulesAccepted = params.get('brandRulesAccepted') === '1';
   const confirmedKeys = (params.get('confirmed') || '').split(',');
   for (const key of confirmedKeys) if (key in record.confirmed) record.confirmed[key] = true;
   for (const key of (params.get('sure') || '').split(',')) if (key && /^[A-Za-z]+$/.test(key)) record.sure[key] = true;

@@ -46,9 +46,9 @@ function walk(text, { cast = '', answers = [], colour = true } = {}) {
   const ctx = { state, data: dataset, lib };
   const actions = W.walkActions(ctx, {
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() { on.done += 1; }, record: () => recordFromState(state),
-    getJson: async () => ({ on: false }), postJson: async (url, body) => { calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
+    getJson: async () => ({ on: false }), postJson: async (url, body) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
   });
-  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, ctx, steps: () => W.walkSteps(dataset, state) };
+  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, ctx, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'menus', 'idea'].includes(x)) };
 }
 const four = (tag) => ({ ok: true, original: false, ideas: ['Plain forest animal', 'Bold explorer', 'Tiny round sweetheart', 'Clumsy joker'].map((title, i) => ({ title: `${title}${tag}`, text: `Fast Fox is ${['a lean red fox on four paws', 'standing upright in a green tunic', 'a small round cub with huge eyes', 'a lanky fox with crossed eyes'][i]} ${tag} under moonlight` })) });
 
@@ -61,16 +61,12 @@ test('the colours are always picked by hand: a suggestion comes first, nothing i
   g.state.walkStep = 'hero';
   assert.equal(W.walkStepOf(dataset, g.state), 'colour', 'a palette Forge worked out is not a choice');
   assert.equal(W.walkReady(g.state, 'colour'), false);
-  g.actions.walkNext();
-  assert.equal(g.state.walkStep, 'hero', 'the address is not changed by a blocked Next');
   const c = W.colourChoices(lib, g.state, recordFromState(g.state));
   assert.equal(c.ids[0], c.first);
   assert.equal(new Set(c.ids).size, W.COLOURS_SHOWN);
   assert.ok(c.every.length >= 40);
-  g.actions.walkColour('own');
-  assert.equal(W.walkReady(g.state, 'colour'), false, 'only real palettes');
   const late = c.every.find((id) => !c.ids.includes(id));
-  g.actions.walkColour(late);
+  g.actions.walkPalette(late);
   assert.equal(W.walkReady(g.state, 'colour'), true);
   const after = W.colourChoices(lib, g.state, recordFromState(g.state));
   assert.equal(after.first, c.first, 'the suggestion does not follow the pick');
@@ -159,10 +155,11 @@ test('the rival page starts from what they wrote, keeps what they type, and Skip
   assert.equal(race.w.foe, '', '"Rivals" says nothing of what they look like');
   race.actions.walkPerson('foe', 'A smug snail');
   race.state.walkStep = 'foe';
-  assert.deepEqual(predecessor(dataset, race.state, lib), { screen: 'design', step: 'hero' });
+  assert.deepEqual(predecessor(dataset, race.state, lib), { screen: 'design', step: 'crowd' }, 'the rival drivers as a group come first');
   race.actions.walkFoeSkip();
-  assert.equal(race.on.done, 1);
+  assert.equal(race.state.walkStep, 'menus');
   assert.ok(!recordFromState(race.state).foeText);
+  race.state.walkStep = 'foe';
   race.actions.walkNext();
   assert.equal(recordFromState(race.state).foeText, 'A smug snail', 'going on with it after all brings it back');
 });

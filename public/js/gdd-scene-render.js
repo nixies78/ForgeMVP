@@ -27,14 +27,6 @@ const FIG = {
   iso: { h: 0.26, left: null, mid: true }
 };
 const KIT_CAMERA = { 'first-person': 'first', 'over-the-shoulder': 'third', 'top-down': 'top', 'side-on': 'side', isometric: 'top', fixed: 'top', 'no-character': 'none' };
-const QUEST = {
-  grim: 'Another soul sent to die for scraps. Bring the key, or do not come back.',
-  heroic: 'Brave traveller, the island needs you! Find the iron key and return.',
-  warm: 'Oh, how lovely to see you! Could you fetch the little iron key for me?',
-  funny: 'Psst. Key. Iron. Tower. Do not ask why. There is cake involved. Probably a goose.'
-};
-const QUEST_BY_FAMILY = { 'dark-and-tense': 'grim', 'fast-and-testing': 'heroic', 'funny-and-wild': 'funny', 'calm-and-friendly': 'warm', 'big-and-curious': 'heroic' };
-
 const images = new Map();
 const loadImage = (src) => {
   if (!images.has(src)) {
@@ -71,11 +63,6 @@ function letteringFaces(pair) {
   return faces.get(pair.id);
 }
 
-const toneFamilyId = (lib, tone) => {
-  const f = (lib.toneFamilies || []).find((x) => (x.tones || []).includes(tone));
-  return f ? f.id : null;
-};
-
 /** The elements a HUD shows when the creator ticked few or none: enough to look like a real game screen. */
 const baseEls = (els) => (els.length ? els : ['health', 'objective', 'timer', 'prompts']);
 
@@ -105,6 +92,23 @@ function serialise(htmlString) {
      valid XML, so drop them (the real stage ignores them too: its font-family simply ends at the first comma). */
   box.querySelectorAll('*').forEach((el) => [...el.attributes].forEach((a) => { if (!/^[A-Za-z_][\w.-]*$/.test(a.name)) el.removeAttribute(a.name); }));
   return new XMLSerializer().serializeToString(box);
+}
+
+/** The creator's own world picture, whole and as it was drawn: it is in their look already, so it is not graded again. No picture: their colours. */
+async function paintOwn(ctx, m, own, scale) {
+  const w = MOCK_W * scale;
+  const h = MOCK_H * scale;
+  const img = own.picture ? await loadImage(own.picture) : null;
+  if (img) {
+    const k = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    ctx.drawImage(img, (w - img.naturalWidth * k) / 2, (h - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+    return;
+  }
+  const t = ctx.createLinearGradient(0, 0, 0, h);
+  t.addColorStop(0, m.roles.panel);
+  t.addColorStop(1, m.roles.background);
+  ctx.fillStyle = t;
+  ctx.fillRect(0, 0, w, h);
 }
 
 async function paintBackdrop(ctx, m, scale) {
@@ -191,7 +195,7 @@ function chipsHtml(lib, kit, model, ids, KitView) {
  * One screen as a canvas. `id` is 'hud' | 'title' | 'popup'. Resolves { canvas, marks: [{ n, x, y }] } or null when there is
  * no style data. Never throws for a missing picture: the scene falls back to the nearest one the Style stage would use.
  */
-export async function renderMock({ lib, record, name = 'Your Game', id, scale = 1, callouts = [] }) {
+export async function renderMock({ lib, record, name = 'Your Game', id, scale = 1, callouts = [], own = null }) {
   const [{ KitView, KitLib }, manifest, css] = await Promise.all([loadKits(), loadManifest(), loadKitCss()]);
   const m = sceneModel(lib, placedRecord(lib, record), manifest);
   const pair = letteringById(record.lettering);
@@ -202,20 +206,22 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   canvas.width = MOCK_W * scale;
   canvas.height = MOCK_H * scale;
   const ctx = canvas.getContext('2d');
-  await paintBackdrop(ctx, m, scale);
-  paintWash(ctx, m, scale);
-  if (id === 'hud') await paintFigure(ctx, m, scale);
+  if (own) await paintOwn(ctx, m, own, scale);
+  else {
+    await paintBackdrop(ctx, m, scale);
+    paintWash(ctx, m, scale);
+    if (id === 'hud') await paintFigure(ctx, m, scale);
+  }
 
-  const quest = QUEST[QUEST_BY_FAMILY[toneFamilyId(lib, record.tone)] || 'warm'];
   const els = baseEls(m.els);
   const mm = m.minimap === 'none' ? 'none' : m.minimap;
-  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, questText: quest, gameName: name, ...(pair && fontCss ? { lettering: letteringStyle(pair), inks: inksOf(m.roles), paperInks: paperInksOf(m.roles) } : {}) };
-  let layerHtml = KitView.html(kit, model);
+  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, gameName: name, ...(own ? { own: own.words.mute ? own.hud.map((x) => ({ ...x, label: '' })) : own.hud, ownGoal: own.words.goal, popup: own.words.popup } : {}), ...(pair && fontCss ? { lettering: letteringStyle(pair), inks: inksOf(m.roles), paperInks: paperInksOf(m.roles) } : {}) };
+  let layerHtml = KitView.html(kit, own && id === 'popup' && !own.words.popup ? { ...model, view: 'play' } : model);
   const extra = [];
-  if (id === 'hud' && m.stats.length) extra.push(chipsHtml(lib, kit, model, m.stats, KitView));
-  if (id === 'popup') {
+  if (id === 'hud' && !own && m.stats.length) extra.push(chipsHtml(lib, kit, model, m.stats, KitView));
+  if (id === 'popup' && (!own || own.words.toast)) {
     /* the kit's own toast, taken from its gameplay layer, so the notification looks like the kit's */
-    const t = KitView.html(kit, { ...model, view: 'play', els: [], mm: 'none', toast: { text: 'New item: Iron key', role: 'success', icon: '✓' } });
+    const t = KitView.html(kit, { ...model, view: 'play', els: [], mm: 'none', own: null, toast: { text: own ? own.words.toast : 'Goal done', role: 'success', icon: '✓', top: own ? 118 : 96 } });
     const cut = t.indexOf('<div class="kv-hud"></div>');
     if (cut >= 0) extra.push(`<div class="fx-toast" style="position:absolute;inset:0">${t.slice(cut + '<div class="kv-hud"></div>'.length, t.lastIndexOf('</div>'))}</div>`);
   }
@@ -231,10 +237,10 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   const marks = [];
   const sel = SELECTORS[id] || {};
   for (const c of callouts) {
-    const node = findNode(probe, sel[c.id]);
+    const node = findNode(probe, own && id === 'hud' ? [`.kv-${c.id}`] : sel[c.id]);
     const r = node ? node.getBoundingClientRect() : null;
     if (r && r.width > 2) marks.push({ n: c.n, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
-    else if (kit.native && id === 'hud' && NATIVE_HUD[c.id]) { const [x, y, w, h] = NATIVE_HUD[c.id]; marks.push({ n: c.n, x, y, w, h }); }
+    else if (kit.native && !own && id === 'hud' && NATIVE_HUD[c.id]) { const [x, y, w, h] = NATIVE_HUD[c.id]; marks.push({ n: c.n, x, y, w, h }); }
   }
   probe.remove();
 
@@ -284,12 +290,12 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
 }
 
 /** All three screens for a game. { hud, title, popup } each { canvas, marks } (or missing when it could not be drawn). */
-export async function renderMockups({ lib, record, name, scale = 1 }) {
-  const spec = mockSpec(lib, record);
+export async function renderMockups({ lib, record, name, scale = 1, own = null }) {
+  const spec = mockSpec(lib, record, own);
   const out = {};
   for (const s of spec.screens) {
     try {
-      const r = await renderMock({ lib, record, name, id: s.id, scale, callouts: s.callouts });
+      const r = await renderMock({ lib, record, name, id: s.id, scale, callouts: s.callouts, own });
       if (r) out[s.id] = r;
     } catch (e) { /* the page keeps the framed placeholder for this screen */ }
   }
@@ -297,8 +303,8 @@ export async function renderMockups({ lib, record, name, scale = 1 }) {
 }
 
 /** JPEG bytes for the PDF: { Mockhud: { width, height, data }, ... } at 2x (2560 x 1440). */
-export async function mockJpegs({ lib, record, name }) {
-  const shots = await renderMockups({ lib, record, name, scale: 2 });
+export async function mockJpegs({ lib, record, name, own = null }) {
+  const shots = await renderMockups({ lib, record, name, scale: 2, own });
   const out = {};
   for (const [id, r] of Object.entries(shots)) {
     try {

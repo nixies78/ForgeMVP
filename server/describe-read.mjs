@@ -19,9 +19,10 @@ import { FAMILIES, KIND_BY_ID, defaultKindOf } from '../public/js/route/kinds.js
 import { PACK_SETUPS, setupOf } from '../public/js/route/v2-route.js';
 import { EXTRA_FACTS } from '../public/js/route/facts.js';
 import { saysPlayers } from '../public/js/route/decide.js';
+import { saysAnswer } from '../public/js/route/said-about.js';
 import { bothBoxes, boxesForAi, boxesOf } from '../public/js/two-boxes.js';
 import { everyday, fixNames, gamesTyped, isNamed, sameGame } from '../public/js/route/game-names.js';
-import { carriedWords, fixSpelling, worldPartOf } from '../public/js/world-words.js';
+import { carriedLook, carriedWords, fixSpelling, isSomebody, lookPartOf, worldPartOf } from '../public/js/world-words.js';
 
 export { isNamed };
 
@@ -29,7 +30,7 @@ export { isNamed };
 export const SKIP = new Set(['platform', 'controls', 'orientation', 'playSpace']);
 const NONE = /^(none|nothing)$/;
 /** The questions whose answer shapes the whole design: the only ones an AI's doubt counts for. */
-export const BIG = new Set(['players', 'sides', 'view', 'control', 'activity', 'time', 'worldShape', 'win', 'failure', 'session']);
+export const BIG = new Set(['players', 'sides', 'view', 'control', 'activity', 'time', 'worldShape', 'win', 'failure', 'session', 'hero', 'story']);
 
 /**
  * What a question means where an AI reads it wrongly. Each was found by comparing its answers for 100 well-known games with their keys:
@@ -60,6 +61,8 @@ export const NOTES = {
   powers: 'Abilities with a cooldown or a meter.',
   areas: 'Places with rules of their own: a safe room, a goal, a shop, a no-build zone.',
   characters: 'People to talk to in the game. Not other players, and not announcers.',
+  hero: 'Who the player IS. "set" = one character the game gives everybody (Mario, Geralt). "pick" = players choose one of several before playing (fighters, racers, heroes with powers). "team" = one player has several and swaps between them (a party, a football team). "make" = players make or name their own (Skyrim, Minecraft, Stardew Valley, a school of magic you join as yourself). "none" = nobody: a puzzle, a card table, a city from above, a car on its own.',
+  story: 'How set the story is, whoever the player is. "none" = whatever players do is the story (building, matches, puzzles, sport). "some" = characters and a world with a past, but no main story to follow. "main" = one main story, and players choose when and how to reach it (open worlds). "set" = told in order from start to end. A dating or romance game has at least "main".',
   rewards: 'What is handed out when a match, level or mission ends.',
   business: 'How the real game earns money: a paid game is "premium"; most free phone games are "energy", "gacha" or "cosmetics".',
   players: 'Every way it is usually played, the most usual first.',
@@ -108,14 +111,15 @@ export function buildReadPrompt(input, qdata) {
     ...(like ? [`6. BOX 1 names games for how they PLAY. Take the mechanics from them: what players do, the view, the fights, getting stronger, how it ends.${both ? ' BOX 2 is the creator\'s own game. Where the two disagree, BOX 2 wins, and every other answer must then agree with it.' : ''}`] : []),
     ...(both ? ['In "changed", list the question ids (and "kind") where BOX 2 makes the answer different from the game named in BOX 1; at most 8, usually none to four. When it is no longer that kind of game, ["kind"] is enough. Saying more about what that game does already changes nothing. A game with nothing changed: [].'] : []), // with one box the AI listed changes that were none (28 December)
     '',
-    'Be honest about what you do not know. "unsure" may hold ONLY these: kind, players, sides, view, control, activity, time, worldShape, win, failure, session, and the first question of the kind\'s group; at most three, the most important first. List one only when the words and the games named truly leave two answers about as likely, with the other answer and a reason of at most 10 words. A well-known game with a small change leaves nothing unsure: send {}. A vague description ("a shooting game", "something with friends") leaves the kind and the players unsure.',
+    'Be honest about what you do not know. "unsure" may hold ONLY these: kind, players, sides, view, control, activity, time, worldShape, win, failure, session, hero, story, and the first question of the kind\'s group; at most three, the most important first. List one only when the words and the games named truly leave two answers about as likely, with the other answer and a reason of at most 10 words. A well-known game with a small change leaves nothing unsure: send {}. A vague description ("a shooting game", "something with friends") leaves the kind and the players unsure.',
     'In "said", give the exact words (at most 8, copied from the description) for each question the description itself answers. The name of a game is not an answer to a question: leave those out.',
     'In "place", copy word for word, from either box, every part that says WHERE the creator\'s own game is set, such as "a kids bedroom", "a town run by cats" or, from "steal a painting from a museum in Paris", "a museum in Paris" (BOX 1 can say it too: "a racing game set in a volcano"). In "you", copy the words that say WHO THE PLAYER is, such as "a bug" or "a tired night guard with a robot dog". Give [] and "" when they do not say: rooms, levels, what players do, and the people they meet, fight, date or protect are not that, and neither is the name of a game or the world of a game that is only named.',
-    'In "spelling", give every plainly misspelt word in "place" and "you" with the right one, such as {"scool":"school"}. {} when there are none.',
+    'In "look", copy word for word every part that says what the creator\'s own game LOOKS like: its art style, colours, light or how real it is, such as "pixel art", "neon lights everywhere", "muddy, grim, realistic", "like a watercolour picture book", "golden autumn light". Keep each part whole, with the "like ..." after it. Leave out the camera view, sounds, what players do and how it feels to play. [] when they do not say.',
+    'In "spelling", give every plainly misspelt word in both boxes with the right one, such as {"scool":"school","corse":"course"}. {} when there are none.',
     'In "otherKinds", give three other kinds of game the creator could just as well mean, the likeliest first.',
     '',
     'Reply with one JSON object only, no prose, in this shape:',
-    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}"place":["<their exact words>"],"you":"<their exact words, or empty>","spelling":{},"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
+    `{"games":[{"name":"<title of a real, published game>","quote":"<the words that name it>"}],"kind":"<kind id>","base":"<only when one thing is borrowed from a second game: the title it mainly plays like>","otherKinds":["<kind id>","<kind id>","<kind id>"],${both ? '"changed":["<question id, or kind>"],' : ''}"place":["<their exact words>"],"you":"<their exact words, or empty>","look":["<their exact words>"],"spelling":{},"setup":"<setup id>","answers":{"<question id>":"<answer id>","<question id (list)>":["<answer id>","<answer id>"]},"said":{"<question id>":"<exact words>"},"unsure":{"<question id, or kind>":{"or":"<the other answer id>","why":"<short reason>"}}}`,
     '',
     boxesForAi(input),
     '',
@@ -156,6 +160,9 @@ function tidy(q, value) {
   return q.max ? picked.slice(0, q.max) : picked;
 }
 
+/** The group was given in place of a kind: the first other kind it thought of in that group says more than the group's usual one. */
+const inGroup = (pack, others) => (Array.isArray(others) ? others : []).map((id) => KIND_BY_ID.get(id)).find((k) => k && k.pack === pack) || null;
+
 /**
  * The AI's reply, checked: { answers, conf, alt, why, facts, kind, pack, kindConf, kindAlt, otherKinds, setup, arrange, games, game }.
  *   base       the game it mainly plays like, when only one thing is borrowed from another; changed: the ids the creator's words change
@@ -168,7 +175,7 @@ export function acceptRead(reply, qdata, input = '') {
   const text = bothBoxes(input);
   const boxes = boxesOf(input);
   const both = Boolean(boxes.like && boxes.text);
-  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '', who: '' };
+  const out = { base: null, changed: [], answers: {}, conf: {}, alt: {}, why: {}, facts: {}, kind: null, pack: null, kindConf: null, kindAlt: null, otherKinds: [], setup: null, arrange: null, games: [], game: null, world: '', who: '', look: '' };
   if (!reply || typeof reply !== 'object' || Array.isArray(reply)) return out;
   /* The AI read the names spelled out, so its quotes may be from either. */
   const hay = `${plain(text)}|${plain(bothBoxes(fixNames(input)))}`;
@@ -182,6 +189,10 @@ export function acceptRead(reply, qdata, input = '') {
   const you = mine(reply.you);
   const before = you ? text.slice(0, Math.max(0, text.toLowerCase().indexOf(you.toLowerCase()))) : '';
   out.who = /^(my|your|our)\s/i.test(you) || /\b(keep\w*|protect\w*|sav(e|es|ing)|rescu\w*|help\w*|find\w*|feed\w*|defend\w*|guard\w*|romanc\w*|dat(e|es|ing)|marry|meet\w*|fight\w*|kill\w*|hunt\w*|chas\w*|escap\w*|with|against|from|of|for|by)(\s+(the|a|an|my|your|some))?\s*$/i.test(before) ? '' : fixSpelling(you, reply.spelling);
+  /* "The British" and "up to 4 friends together" are a side and a head count, not somebody. */
+  if (!isSomebody(out.who) || /\b(?:the )?other (?:team|side|players)\b/i.test(out.who)) out.who = '';
+  out.spelling = Object.fromEntries(Object.entries(obj(reply.spelling)).filter(([x, y]) => typeof y === 'string' && fixSpelling(x, { [x]: y }) !== x).slice(0, 12));
+  out.look = fixSpelling(carriedLook(reply.look, text) || lookPartOf(text), reply.spelling);
   for (const g of (Array.isArray(reply.games) ? reply.games : []).slice(0, 3)) {
     const name = short(typeof g === 'string' ? g : g && g.name, 60);
     if (!name) continue;
@@ -198,7 +209,7 @@ export function acceptRead(reply, qdata, input = '') {
   out.game = out.games.length === 1 ? out.games[0] : null;
   if (out.games.length > 1 && typeof reply.base === 'string') out.base = out.games.find((g) => plain(g) === plain(short(reply.base, 60)) || sameGame(short(reply.base, 60), g)) || null;
   /* A small model sometimes gives the group instead of the kind. */
-  const k = KIND_BY_ID.get(reply.kind) || (PACK_SETUPS[reply.kind] ? defaultKindOf(reply.kind) : null);
+  const k = KIND_BY_ID.get(reply.kind) || (PACK_SETUPS[reply.kind] ? inGroup(reply.kind, reply.otherKinds) || defaultKindOf(reply.kind) : null);
   if (k) { out.kind = k.id; out.pack = k.pack; }
   out.otherKinds = [...new Set((Array.isArray(reply.otherKinds) ? reply.otherKinds : []).filter((id) => KIND_BY_ID.has(id) && id !== out.kind))].slice(0, 3);
 
@@ -258,6 +269,8 @@ export function acceptRead(reply, qdata, input = '') {
     if (uses.get(plain(w)) > 2 || out.conf[key] === 'unsure') continue;
     /* "A shooting game" does not say how many play. */
     if (key === 'players' && !saysPlayers(w)) continue;
+    /* Words that are there, but about something else: "comic book look" is not a side view. */
+    if (key !== 'players' && !saysAnswer(key, out.answers[key], w, Object.fromEntries((byKey.get(key) || { answers: [] }).answers.map((x) => [x.id, x.label])))) continue;
     out.conf[key] = 'said';
     out.why[key] = `You wrote "${short(w, 60)}"`;
   }

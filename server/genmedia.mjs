@@ -133,6 +133,21 @@ export async function callGenMedia({ model, prompt, env = process.env, fetchImpl
  * The first JSON object in a model's text. Tolerates a code fence, a sentence before or after it, and a reply that was cut off
  * part-way (the last complete values are kept). Throws an Error whose message says what was wrong in plain words.
  */
+function mendJson(t) {
+  let out = '', inStr = false, esc = false;
+  for (let k = 0; k < t.length; k += 1) {
+    const c = t[k];
+    if (inStr) {
+      if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false;
+      out += c === '\n' || c === '\r' || c === '\t' ? ' ' : c;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    if (c === ',' && /^\s*[\]},]/.test(t.slice(k + 1))) continue;
+    out += c;
+  }
+  return out;
+}
 export function parseJsonReply(text) {
   const t = String(text || '').replace(/```(?:json)?/gi, ' ').trim();
   if (!t) throw new Error('the AI sent an empty reply');
@@ -148,7 +163,8 @@ export function parseJsonReply(text) {
     else if (c === ',' && depth === 1) lastComma = k;
   }
   if (end >= 0) {
-    try { return JSON.parse(t.slice(a, end + 1)); } catch { throw new Error('the AI sent data that could not be read'); }
+    try { return JSON.parse(t.slice(a, end + 1)); } catch { /* a small slip, perhaps */ }
+    try { return JSON.parse(mendJson(t.slice(a, end + 1))); } catch { throw new Error('the AI sent data that could not be read'); }
   }
   // Cut off: keep everything up to the last complete top-level value.
   if (lastComma > a) {

@@ -30,6 +30,7 @@ import {
   offeredIds,
   recordToQuery
 } from './design-record.js';
+import { cleanArtText, cleanLookBrief } from './look-brief.js';
 import { tidyRefs } from './look-direction.js';
 import { settingName } from './gdd-library.js';
 import { LOOK_FIELDS, familiesFor, stylesIn } from './design-looks.js';
@@ -81,6 +82,8 @@ export function normaliseRecord(raw) {
     else if (['name', 'settingText', 'themes', 'starterSwaps', 'desc', 'playsLike', 'worldText', 'playText', 'castText', 'feelText', 'signature', 'lookText', 'keep', 'never'].includes(key)) record[key] = typeof value === 'string' ? value : '';
     else if (key === 'refs') record[key] = tidyRefs(value);
     else if (key === 'fromDesc' || key === 'lookHints') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'string')) : {};
+    else if (key === 'lookBrief') record[key] = cleanLookBrief(value);
+    else if (key === 'artText') record[key] = cleanArtText(value);
     else if (key === 'sure') record[key] = isPlainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, v]) => v === true)) : {};
     else if (key === 'business') record[key] = isPlainObject(value) ? value : null;
     else if (key === 'route') record[key] = isPlainObject(value) ? value : null;

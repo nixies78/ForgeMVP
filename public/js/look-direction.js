@@ -18,6 +18,9 @@
  * Pure module: no DOM, no fetch, so it is unit-testable in plain node.
  */
 
+import { agreesWith, colourLine, coloursSaid, lookSaid, saysHowMade, saysLight } from './look-words.js';
+import { briefText, ledName, pickedByHand, promptBrief, touchLine } from './look-brief.js';
+
 /** The record fields this module owns. */
 export const DIRECTION_FIELDS = ['feelText', 'refs', 'signature', 'lookText', 'keep', 'never', 'fromDesc'];
 
@@ -83,9 +86,16 @@ const STYLE_WORDS = [
   [/\bneon|synthwave|vaporwave|cyberpunk|outrun/i, 'neon-night', ['a dark world', 'glowing pinks and blues', 'wet reflective streets']],
   [/\bminimal(ist)?\b|clean shapes|abstract shapes/i, 'clean-minimal', ['plain shapes', 'no texture', 'strong contrast']],
   [/\bflat (vector|design|shapes)|vector art|cut[- ]?out shapes/i, 'flat-shapes', ['clean cut-out shapes in layers']],
+  [/\b(?<!dark |creepy |gothic |spooky )(?:story ?book|picture ?book)/i, 'storybook-watercolour', ['soft painted pages', 'gentle edges', 'simple, friendly shapes']],
   [/\bstorybook|fairy ?tale|gothic|tim burton|creepy cute/i, 'dark-storybook', ['pushed, crooked shapes', 'worn surfaces', 'moody colour']],
   [/\bcosy|cozy|snug|wholesome/i, 'cosy-toy-box', ['soft, rounded shapes', 'warm low light', 'a little diorama feel']]
 ];
+
+/** "Antique tin toys" and "painted miniature figures" are not plastic, whatever a toy is made of today. */
+export const notPlastic = (text) => /\b(?:tin|metal|iron|steel|wood|wooden|glass|felt|felted|wool|woollen|knitted|crochet|painted|paper|porcelain|china|clay|clockwork)\b/i.test(String(text || '')) && !/\b(?:plastic|lego)\b/i.test(String(text || ''));
+const suitsWords = (text) => (rule) => rule[1] !== 'toy-plastic' || !notPlastic(text);
+/** Every art style the words name, the surest first. A mood word (cosy, gothic) is not the name of one. */
+export const stylesNamed = (text) => [...new Set(STYLE_WORDS.filter(suitsWords(text)).filter(([re, id]) => !['cosy-toy-box', 'dark-storybook'].includes(id) && re.test(String(text || ''))).map((x) => x[1]))];
 
 /** Feeling words to tones. First match wins. */
 const TONE_WORDS = [
@@ -155,7 +165,8 @@ export function guessKind(name) {
 
 /** The traits a reference name brings by word rules alone (no AI): the style's words when one matches, else none. */
 export function traitsFor(name) {
-  const rule = firstMatch(STYLE_WORDS, String(name || ''));
+  const rule = firstMatch(STYLE_WORDS.filter(suitsWords(name)), String(name || ''));
+  if (!rule && /\b(?:miniatures?|diorama)\b/i.test(String(name || ''))) return ['a miniature world'];
   return rule ? rule[2].slice() : [];
 }
 
@@ -231,7 +242,7 @@ export function readLookWords(text) {
   const t = String(text || '');
   const out = {};
   if (!t.trim()) return out;
-  const style = firstMatch(STYLE_WORDS, t);
+  const style = firstMatch(STYLE_WORDS.filter(suitsWords(t)), t);
   if (style) out.artStyle = { value: style[1], how: 'said' };
   const tone = firstMatch(TONE_WORDS, t);
   if (tone) out.tone = { value: tone[1], how: 'guess' };
@@ -427,13 +438,28 @@ export function styleGuide(record, parts = {}) {
   const fromOf = (field) => (c[field] ? 'yours' : fromDesc[field] ? 'description' : 'guess');
   const refs = tidyRefs(record.refs);
   const tone = parts.tone || null;
+  /* How what they named really looks (look-brief.js), and which answers it still speaks for. */
+  const brief = parts.brief || null;
+  /* The same without a name in it, for the prompts. */
+  const drawn = promptBrief(brief);
+  /* In their own version, what they left out is left out: Forge's guess does not fill it in. */
+  const ownWay = (field) => Boolean(brief && brief.edited && !pickedByHand(record, field));
+  const led = parts.led || {};
+  /* Their own words lead; Forge's nearest style, light and colours fill what they left open (look-words.js). */
+  const said = lookSaid(record);
+  const byHand = (field) => pickedByHand(record, field);
+  const described = (r) => Boolean(brief && r.from === 'world' && brief.titles.some((t) => t.toLowerCase() === String(r.name || '').toLowerCase()));
 
   const feel = [tone ? tone.label : '', record.feelText ? `In your words: “${record.feelText}”` : ''].filter(Boolean).join('. ');
   if (feel) sections.push({ id: 'feel', title: 'How it should feel', text: endDot(feel), from: fromOf(record.feelText ? 'feelText' : 'tone') });
 
   if (refs.length) {
     const lines = refs.map((r) => {
-      const borrow = r.keepTraits.length ? r.keepTraits.join(', ') : r.borrow.map((b) => lower((BORROW.find((x) => x.id === b) || {}).label || b)).join(', ');
+      if (described(r)) return `${r.name}: borrow how it is made, its colours, its light and its shapes; leave its characters, places and story.`;
+      /* What they wrote beside the name is what they like about it. */
+      const kept = r.keepTraits.filter((x) => !said || agreesWith(said, x));
+      if (!kept.length && said && !r.leave && String(record.lookText).toLowerCase().includes(String(r.name).toLowerCase())) return `${r.name}: borrow the look only, as you wrote it: ${endDot(said).replace(/\.$/, '')}.`;
+      const borrow = kept.length ? kept.join(', ') : r.borrow.map((b) => lower((BORROW.find((x) => x.id === b) || {}).label || b)).join(', ');
       return `${r.name || 'Your picture'}: borrow ${borrow || 'the mood'}${r.leave ? `; leave ${r.leave}` : ''}.`;
     });
     sections.push({ id: 'refs', title: 'References', text: lines.join(' '), from: fromOf('refs') });
@@ -441,33 +467,48 @@ export function styleGuide(record, parts = {}) {
   if (record.signature) sections.push({ id: 'signature', title: 'What makes it yours', text: endDot(record.signature), from: 'yours' });
 
   const style = parts.style;
-  if (style) sections.push({ id: 'style', title: 'Art style', text: `${style.label}${parts.family ? ` (${parts.family.label})` : ''}. ${endDot(style.line)}${record.lookText ? ` In your words: “${record.lookText}”.` : ''}`, from: fromOf('artStyle') });
+  if (led.style) sections.push({ id: 'style', title: 'Art style', text: `${ledName(led.style) ? `${endDot(ledName(led.style))} ` : ''}${led.style.line} ${endDot(brief.shapes)}${touchLine(brief) ? ` Touches: ${endDot(touchLine(brief))}` : ''}${record.lookText ? ` In your words: “${record.lookText}”.` : ''}`, from: fromOf('artStyle') });
+  else if (style) sections.push({ id: 'style', title: 'Art style', text: `${style.label}${parts.family ? ` (${parts.family.label})` : ''}. ${endDot(style.line)}${record.lookText ? ` In your words: “${record.lookText}”.` : ''}`, from: fromOf('artStyle') });
   if (parts.placePhrase || parts.world) sections.push({ id: 'world', title: 'The world', text: endDot([parts.placePhrase ? `A place ${parts.placePhrase}` : '', parts.world ? parts.world.label : ''].filter(Boolean).join('. ')), from: fromOf('setting') });
-  if (parts.light) sections.push({ id: 'light', title: 'Light', text: endDot(`${parts.light.label}${parts.fog && parts.fog.id !== 'none' ? `, ${lower(parts.fog.label)}` : ''}. ${parts.light.line || ''}`), from: fromOf('light') });
+  if (led.light) sections.push({ id: 'light', title: 'Light', text: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line].filter(Boolean).join(' '), from: fromOf('light') });
+  else if (parts.light) sections.push({ id: 'light', title: 'Light', text: endDot(`${parts.light.label}${parts.fog && parts.fog.id !== 'none' ? `, ${lower(parts.fog.label)}` : ''}. ${parts.light.line || ''}`), from: fromOf('light') });
   const colours = parts.colours || [];
-  if (colours.length) sections.push({ id: 'colours', title: 'Colours', text: colours.map((x) => `${x.name} ${x.hex} (${x.role})`).join(', ') + '.', from: fromOf('palette') });
+  if (colours.length) sections.push({ id: 'colours', title: 'Colours', text: (led.palette ? `${led.palette.line} The nearest set to start from: ` : '') + colours.map((x) => `${x.name} ${x.hex} (${x.role})`).join(', ') + '.', from: fromOf('palette') });
   const cast = [parts.outfit ? parts.outfit.label : '', parts.characters ? `Characters you add: ${lower(parts.characters.label)}` : ''].filter(Boolean).join('. ');
   if (cast) sections.push({ id: 'characters', title: 'Characters', text: endDot(cast), from: fromOf('characters') });
-  if (parts.finish && parts.finish.id !== 'clean') sections.push({ id: 'finish', title: 'Finish', text: endDot(`${parts.finish.label}. ${parts.finish.line || ''}`), from: fromOf('finish') });
+  if (led.finish) sections.push({ id: 'finish', title: 'Finish', text: led.finish.line, from: fromOf('finish') });
+  else if (parts.finish && parts.finish.id !== 'clean') sections.push({ id: 'finish', title: 'Finish', text: endDot(`${parts.finish.label}. ${parts.finish.line || ''}`), from: fromOf('finish') });
   if (record.keep) sections.push({ id: 'keep', title: 'Must keep', text: endDot(record.keep), from: fromOf('keep') });
   if (record.never) sections.push({ id: 'never', title: 'Never', text: endDot(record.never), from: fromOf('never') });
 
   /* The fixed block: traits, never names. Colour names, not hex codes (image models misread hex). */
-  const traits = [...new Set(refs.flatMap((r) => r.keepTraits))];
+  const traits = [...new Set(refs.filter((r) => !described(r)).flatMap((r) => r.keepTraits))];
   const byRole = Object.fromEntries(colours.map((x) => [x.role, x]));
+  /* Some sets have only the job for a name ("ground", "light"), which tells a picture model nothing: then the colour itself is named. */
+  const wordFor = (x) => (lower(x.name) === x.role ? plainColour(x.hex) : lower(x.name));
+  const saidWords = new Set();
   const colourWords = ['ground', 'structure', 'light', 'objective', 'danger']
-    .map((role) => byRole[role] && `${lower(byRole[role].name)}${role === 'objective' ? ' for what the player is after' : role === 'danger' ? ' for danger only' : role === 'light' ? ' for the lights' : ''}`)
+    /* Two jobs in one colour are said once. */
+    .filter((role) => byRole[role] && (!['ground', 'structure'].includes(role) || !saidWords.has(wordFor(byRole[role]))) && saidWords.add(wordFor(byRole[role])))
+    .map((role) => byRole[role] && `${wordFor(byRole[role])}${role === 'objective' ? ' for what the player is after' : role === 'danger' ? ' for danger only' : role === 'light' ? ' for the lights' : ''}`)
     .filter(Boolean);
+  const word = (role) => (byRole[role] ? wordFor(byRole[role]) : '');
+  const usualColours = led.palette ? `colours: ${drawn.colours}` : colourWords.length ? `colours: ${colourWords.join(', ')}` : '';
+  /* A style they picked by hand still says how it is made, without the parts that go against their words. */
+  const madeAs = led.style ? drawn.made : !style ? '' : !said ? style.look : byHand('artStyle') || !saysHowMade(said) ? agreesWith(said, style.look) : '';
+  const fits = (t) => (said ? agreesWith(said, t) : t);
   const blockParts = [
-    style ? style.look : '',
-    traits.length ? traits.join(', ') : '',
-    record.lookText ? clean(record.lookText, 200) : '',
-    parts.light ? parts.light.words : '',
-    parts.fog && parts.fog.id !== 'none' ? parts.fog.words : '',
-    colourWords.length ? `colours: ${colourWords.join(', ')}` : '',
-    parts.finish && parts.finish.id !== 'clean' ? parts.finish.words : '',
+    said,
+    madeAs,
+    brief ? drawn.shapes : '',
+    traits.length ? fits(traits.filter((x) => !said.toLowerCase().includes(x.toLowerCase())).join(', ')) : '',
+    led.light ? drawn.light : ownWay('light') && saysLight(briefText(brief)) ? '' : parts.light && (!said || byHand('light') || !saysLight(said)) ? parts.light.words : '',
+    led.fog ? drawn.air : ownWay('fog') ? '' : parts.fog && parts.fog.id !== 'none' ? parts.fog.words : '',
+    said ? colourLine(coloursSaid(said), { ground: word('ground'), light: word('light'), objective: word('objective') }, usualColours) : usualColours,
+    led.finish ? [drawn.surfaces, drawn.materials].filter(Boolean).join('. ') : ownWay('finish') ? '' : parts.finish && parts.finish.id !== 'clean' && (!said || byHand('finish') || byHand('artStyle')) ? fits(parts.finish.words) : '',
+    brief ? touchLine(drawn) : '',
     record.keep ? `always: ${clean(record.keep, 200)}` : ''
-  ].filter(Boolean);
+  ].filter(Boolean).map((x) => x.replace(/[.\s]+$/, ''));
   const block = blockParts.join('; ');
   const negatives = ['text', 'logos', 'watermarks', 'existing game characters', record.never ? clean(record.never, 200) : ''].filter(Boolean).join(', ');
   const view = parts.view || 'Wide view';
@@ -478,4 +519,21 @@ export function styleGuide(record, parts = {}) {
     character: `A character the creator adds to this game (not the player's own Fortnite outfit), three-quarter view on a plain warm-grey background. ${block}. Avoid: ${negatives}.`
   };
   return { sections, block, negatives, prompts };
+}
+
+const HUES = [[14, 'red'], [40, 'orange'], [64, 'yellow'], [90, 'lime green'], [160, 'green'], [195, 'teal'], [215, 'sky blue'], [250, 'blue'], [285, 'purple'], [325, 'pink'], [346, 'rose'], [361, 'red']];
+/** "#1B2748" as a person would say it: "dark blue". Picture models read words, not codes. */
+export function plainColour(hex) {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || ''));
+  if (!m) return 'grey';
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, c = max - min;
+  const sat = c === 0 ? 0 : c / (1 - Math.abs(2 * l - 1));
+  if (l > 0.95) return 'white';
+  if (l < 0.07) return 'black';
+  if (sat < 0.1) return l > 0.75 ? 'pale grey' : l < 0.3 ? 'dark grey' : 'grey';
+  const hue = ((max === r ? (g - b) / c : max === g ? 2 + (b - r) / c : 4 + (r - g) / c) * 60 + 360) % 360;
+  const name = HUES.find(([to]) => hue < to)[1];
+  if (name === 'orange' && l < 0.45) return l < 0.25 ? 'dark brown' : 'brown';
+  return `${l > 0.8 ? 'pale ' : l < 0.25 ? 'very dark ' : l < 0.4 ? 'dark ' : sat < 0.35 ? 'soft ' : ''}${name}`;
 }

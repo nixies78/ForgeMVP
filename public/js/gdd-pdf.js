@@ -770,7 +770,7 @@ function renderBlock(flow, b) {
     case 'pictures': {
       /* Up to three across, each its own shape, its name under it. */
       const items = b.items || [];
-      const n = Math.max(b.plain ? 2 : 1, Math.min(3, items.length));
+      const n = Math.max(b.plain && !b.wide ? 2 : 1, Math.min(3, items.length));
       const w = (CW - 10 * (n - 1)) / n;
       const pic = (x) => { const im = IMAGES[x.key]; return im ? Math.round((w * im.height) / im.width) : 40; };
       const cap = (x) => lines([{ text: x.label, face: 'bold', size: 8.8, colour: C.ink, lead: 1.4 }, ...(x.line ? [{ text: x.line, size: 7.8, colour: C.body, lead: 1.35 }] : [])], w);
@@ -1246,7 +1246,11 @@ function proCover(doc) {
   }
   let y = 512;
   R(p, PAGE_W / 2 - 24, y - 20, 48, 3, darkenForInk(col.a) ? rgbOfHex(col.a) : C.accent);
-  ls.slice(0, 2).forEach((l) => { centre(l, y, { face, size: size1, colour: ink }); y += size1 * 1.12; });
+  if (IMAGES.CoverLogo) {
+    const k = Math.min(300 / IMAGES.CoverLogo.width, 106 / IMAGES.CoverLogo.height), w = IMAGES.CoverLogo.width * k, h = IMAGES.CoverLogo.height * k;
+    IM(p, 'CoverLogo', (PAGE_W - w) / 2, y - 6, w, h);
+    y += h + 8;
+  } else ls.slice(0, 2).forEach((l) => { centre(l, y, { face, size: size1, colour: ink }); y += size1 * 1.12; });
   y += 14;
   centre(caps(cover.title), y, { face: 'bold', size: 11, cs: 3, colour: rgbOfHex(col.c) || ink });
   y += 28;

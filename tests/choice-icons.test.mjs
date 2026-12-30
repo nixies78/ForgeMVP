@@ -180,7 +180,7 @@ test('a missing picture takes the box away instead of breaking the card', async 
 test('every answer of every core design question v2 has its picture and its three masks on disk', async () => {
   const { v2AnswerIconPath } = await import('../public/js/guide/choice-icon.js');
   const q = await readJson('public/data/architecture/questions.json');
-  assert.equal(q.questions.length, 60);
+  assert.equal(q.questions.length, 62);
   let count = 0;
   for (const question of q.questions) {
     for (const a of question.answers) {
@@ -188,7 +188,7 @@ test('every answer of every core design question v2 has its picture and its thre
       count += 1;
     }
   }
-  assert.equal(count, 310);
+  assert.equal(count, 319);
   const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
   assert.match(route, /icon: v2AnswerIcon\(key, o\.id\)/, 'the v2 answer cards show their picture');
 });

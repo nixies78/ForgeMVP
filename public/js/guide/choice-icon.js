@@ -185,12 +185,21 @@ export function packIcon(id, className) {
  * the others no path is built and no box shows.
  */
 const BORROWED = {
+  'hero-set': ['u', 'control-one'],
+  'hero-pick': ['q', 'hero-shooter'],
+  'hero-team': ['u', 'control-party'],
+  'hero-make': ['u', 'control-household'],
+  'hero-none': ['u', 'control-pieces'],
+  'story-none': ['q', 'build-sandbox'],
+  'story-some': ['u', 'characters-talk'],
+  'story-main': ['q', 'open-world-rpg'],
+  'story-set': ['k', 'story'],
   'solo-shooter.fights-arenas': ['u', 'arrivals-waves'],
   'solo-shooter.fights-corridors': ['q', 'dungeon-crawler'],
   'solo-shooter.secrets-keys': ['k', 'puzzles'],
   'solo-shooter.secrets-none': ['u', 'worldShape-levels']
 };
-export const v2AnswerIconPath = (qKey, answerId) => routeIconPath('u', `${qKey}-${answerId}`);
+export const v2AnswerIconPath = (qKey, answerId) => routeIconPath(...(BORROWED[`${qKey}-${answerId}`] || ['u', `${qKey}-${answerId}`]));
 
 export function v2AnswerIcon(qKey, answerId, className) {
   const other = BORROWED[`${qKey}-${answerId}`];

@@ -18,6 +18,7 @@ import { createState, recordFromState, routeAnswers, routeSteps, routeNextStep }
 import { applyRouteToState, looksLikeRoute, routeSummary, RouteEngine as E, RouteData as D, connectRoute } from '../public/js/route/apply.js';
 import { recordToQuery, recordFromQuery } from '../public/js/design-record.js';
 import * as V from '../public/js/route/v2-route.js';
+import { setupsForKind } from '../public/js/route/kind-setups.js';
 import { MOST_ASKED } from '../public/js/route/decide.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -114,7 +115,7 @@ test('every kind of game reaches a game type, for one player and for a lobby', (
       const r = applyRouteToState(state, dataset, null);
       assert.equal(r.ok, true, `${p.id} / ${band}`);
       const a = state.design.route;
-      if ((V.PACK_SETUPS[p.id] || []).some((id) => E.typeBandOk(V.setupOf(id).t, band))) assert.ok(V.PACK_SETUPS[p.id].includes(a.type), `${p.id} / ${band}: a setup of the pack (${a.type})`);
+      if ((V.PACK_SETUPS[p.id] || []).some((id) => E.typeBandOk(V.setupOf(id).t, band))) assert.ok(V.PACK_SETUPS[p.id].includes(a.type) || setupsForKind((V.kindOf(a) || {}).id).some((x) => x.id === a.type), `${p.id} / ${band}: a setup of the pack (${a.type})`);
     }
   }
 });

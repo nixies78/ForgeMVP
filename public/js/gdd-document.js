@@ -34,10 +34,15 @@ import { rebuildDevices } from './guide/resolve.js';
 import { effectiveCoreLoop, effectiveLayoutTip } from './guide/data.js';
 import { guideAnswers, isRealBrand, profileDefaults, valueLabel, winFromAnswers } from './design-record.js';
 import { artDirection, lookEntry } from './design-looks.js';
+import { briefOf, briefSource, pickedByHand } from './look-brief.js';
 import { routeSummary } from './route/apply.js';
 import { dropsSection } from './project-scope.js';
 import { worldDocLines } from './world-lists.js';
 import { businessSummary } from './business/engine.js';
+import { ownGame } from './own-game.js';
+import { sentences } from './own-words.js';
+import { castPrompts, colourUses, ownSections, ruleRows, typeOf, whoRow } from './gdd-own.js';
+import { fitSheet } from './gdd-check.js';
 
 /** Device roles in the order a build happens (the same grouping as tools/gdds/model.mjs). */
 const BUILD_PHASES = [
@@ -108,27 +113,33 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   const brand = isRealBrand(record.brandKey) ? dataset.brands.find((b) => b.id === record.brandKey) || null : null;
   const libType = (lib.gameType || {})[record.gameTypeKey] || null;
   const asm = assembleGdd(lib, record);
-  const s = asm.sections;
+  /* A game somebody described is told as that game (own-game.js), never as the nearest Fortnite setup. */
+  const own = ownGame(record, dataset);
+  const sheet = own ? fitSheet(front, own) : null;
+  const s = own ? ownSections(asm.sections, record, own, sheet) : asm.sections;
   const answers = guideAnswers(dataset, record);
   const plan = rebuildDevices(dataset, record.gameTypeKey, answers);
-  const setupLoop = effectiveCoreLoop(dataset, record.gameTypeKey, answers);
+  const setupLoop = own ? null : effectiveCoreLoop(dataset, record.gameTypeKey, answers);
   /* The front page in the game's own terms (server/gdd-front.mjs, 2026-12-21): the AI's loop steps and how it is won and lost,
    * over the setup's own; with none, the setup's loop stands. */
-  const fr = front && typeof front === 'object' ? front : null;
+  const fr = sheet || (front && typeof front === 'object' ? front : null);
   const frSteps = fr && Array.isArray(fr.loopSteps) && fr.loopSteps.length >= 3 ? fr.loopSteps : null;
-  const frOut = fr && fr.win ? [{ label: 'WIN', detail: fr.win }, ...(fr.lose ? [{ label: 'LOSE', detail: fr.lose }] : [])] : null;
+  const frOut = fr && fr.win ? [{ label: own && own.noWin ? 'HOW IT ENDS' : 'WIN', detail: fr.win }, ...(fr.lose ? [{ label: 'LOSE', detail: fr.lose }] : [])] : null;
   const loop = setupLoop && fr && (frSteps || frOut)
     ? { ...setupLoop, ...(frSteps ? { entry: frSteps[0], loop: frSteps.slice(1) } : {}), ...(frOut ? { outcomes: frOut } : {}), aiDraft: true }
     : setupLoop || (frSteps ? { entry: frSteps[0], loop: frSteps.slice(1), outcomes: frOut || [], aiDraft: true } : null);
-  const layoutTip = effectiveLayoutTip(dataset, record.gameTypeKey);
+  const layoutTip = own ? null : effectiveLayoutTip(dataset, record.gameTypeKey);
 
   const edited = (id, text) => (typeof edits[id] === 'string' && edits[id].trim() ? { text: edits[id].trim(), edited: true } : { text, edited: false });
   const para = (text, editId) => (editId ? { type: 'para', editId, ...edited(editId, text) } : { type: 'para', text });
   const question = (fieldId) => ({ type: 'question', fieldId, prompt: AUTHORED_QUESTIONS[fieldId], text: String(authored[fieldId] || '').trim() });
 
-  const typeLabel = (libType && libType.parts.noun) || type.label;
+  const typeLabel = own ? typeOf(own, sheet) : (libType && libType.parts.noun) || type.label;
   const verb = libType && libType.parts.defaults ? valueLabel('verb', libType.parts.defaults.verb) : '';
-  const facts = [
+  const facts = own ? [
+    { label: 'Game type', value: typeLabel }, { label: 'Players', value: own.players }, { label: 'How long', value: own.session },
+    { label: 'View', value: own.view }, { label: 'World', value: own.levels.one ? own.levels.what : own.levels.n ? `${own.levels.n} ${own.levels.what}` : '' }
+  ].filter((f) => f.value) : [
     { label: 'Game type', value: typeLabel },
     { label: 'Players', value: valueLabel('players', record.players) },
     { label: 'Player count', value: valueLabel('playerCount', record.playerCount) },
@@ -167,7 +178,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   const sections = [];
   const add = (id, title, lead, blocks) => sections.push({ id, number: sections.length + 1, title, lead, blocks: blocks.filter(Boolean) });
 
-  add('summary', 'Summary', type.description || '', [
+  add('summary', 'Summary', own ? own.kindLine : type.description || '', [
     s.hook ? para(s.hook, 'hook') : null,
     { type: 'facts', items: facts },
     loop ? { type: 'loop', entry: loop.entry, steps: loop.loop || [], outcomes } : null,
@@ -203,27 +214,29 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
    * A record with no look choices (an older link, a library without looks) keeps the two sections it had before. */
   const settingPlace = (lib.setting || {})[record.setting];
   const direction = s.art && lib.looks && !(record.artStyle === undefined && record.hudAmount === undefined)
-    ? artDirection(lib, record, { place: { colours: s.typeAndColour ? s.typeAndColour.palette : [], phrase: !brand && settingPlace ? settingPlace.parts.phrase : '' }, brandLabel: brand ? brand.label : '' })
+    ? artDirection(lib, record, { place: { colours: s.typeAndColour ? s.typeAndColour.palette : [], phrase: own ? (record.worldText ? `described as: ${sentences(record.worldText, 200)}` : '') : !brand && settingPlace ? settingPlace.parts.phrase : '' }, brandLabel: brand ? brand.label : '' })
     : null;
   if (direction) {
+    /* The set line for the place and the feeling has a light of its own in it; what they named has another, and leads. */
+    const lead = brand ? null : briefOf(record);
     add('art', 'Art direction', null, [
-      para(s.art.lead, 'artLead'),
+      para(own ? [s.art.lead, lead ? `It looks ${briefSource(lead)}: ${lead.made.charAt(0).toLowerCase()}${lead.made.slice(1)}.` : ''].filter(Boolean).join(' ') : lead && !pickedByHand(record, 'artStyle') ? `It looks ${briefSource(lead)}: ${lead.made.charAt(0).toLowerCase()}${lead.made.slice(1)}.` : s.art.lead, 'artLead'),
       /* The creator's own direction (2026-12-14, the design council): their feeling, references, what makes it theirs,
        * what it must keep and never be. Only what they gave; nothing is made up for an empty field. */
       direction.guide && direction.guide.sections.some((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id))
         ? { type: 'titled', title: 'Your direction', items: direction.guide.sections.filter((x) => ['feel', 'refs', 'signature', 'keep', 'never'].includes(x.id)).map((x) => ({ title: x.title, line: x.text })) }
         : null,
       /* The world and the starter pack (2026-12-21, world-lists.js): setting, theme, asset base, gameplay kit, the pack's pieces. */
-      !brand && worldDocLines(lib, record).length ? { type: 'titled', title: 'World and starter pack', items: worldDocLines(lib, record) } : null,
-      { type: 'titled', title: 'The look, one choice at a time', items: direction.rows },
-      { type: 'swatches', items: direction.colours },
-      s.typeAndColour ? para(s.typeAndColour.colourRule, 'colourRule') : null,
+      !brand && !own && worldDocLines(lib, record).length ? { type: 'titled', title: 'World and starter pack', items: worldDocLines(lib, record) } : null,
+      { type: 'titled', title: 'The look, one choice at a time', items: own ? direction.rows.filter((x) => x.title !== 'HUD').map((x) => (x.title === 'Characters' ? { ...x, line: whoRow(record, own, x.line) } : x.title === 'UI style' ? { ...x, line: `${sentences(x.line, 60).split('. ')[0].replace(/\.$/, '')}. What is on the screen is under Screens and mock-ups.` } : x)) : direction.rows },
+      { type: 'swatches', items: own ? colourUses(own, sheet, direction.colours) : direction.colours },
+      s.typeAndColour && s.typeAndColour.colourRule ? para(s.typeAndColour.colourRule, 'colourRule') : null,
       s.typeAndColour ? { type: 'fonts', items: s.typeAndColour.fonts } : null,
-      { type: 'titled', title: 'Inspirations', items: s.art.inspirations },
-      { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) },
+      s.art.inspirations.length ? { type: 'titled', title: 'Inspirations', items: s.art.inspirations } : null,
+      s.art.awayFromDefault.length ? { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) } : null,
       { type: 'para', title: 'Image prompt', text: direction.prompt },
       direction.guide && direction.guide.block ? { type: 'para', title: 'Style block (starts every image prompt)', text: `${direction.guide.block}. Avoid: ${direction.guide.negatives}.` } : null,
-      direction.guide ? { type: 'titled', title: 'Image prompts for the cast', items: [{ title: 'Common enemy', line: direction.guide.prompts.enemy }, { title: 'A character you add', line: direction.guide.prompts.character }] } : null,
+      direction.guide && (!own || castPrompts(record, own, direction.guide.prompts).length) ? { type: 'titled', title: 'Image prompts for the cast', items: own ? castPrompts(record, own, direction.guide.prompts) : [{ title: 'Common enemy', line: direction.guide.prompts.enemy }, { title: 'A character you add', line: direction.guide.prompts.character }] } : null,
       brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
     ]);
   } else {
@@ -257,7 +270,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       type: 'table',
       title: 'Rules of play',
       head: ['Rule', 'This game'],
-      rows: [
+      rows: own ? ruleRows(own, sheet) : [
         ['Players', `${valueLabel('playerCount', record.playerCount)}, ${valueLabel('players', record.players).toLowerCase()}`],
         ['Session', valueLabel('session', record.session)],
         /* Camera and controls (2026-12-06), asked after the game type's questions. */
@@ -316,7 +329,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
   ]);
 
   const editedCount = Object.keys(EDITABLE).filter((id) => typeof edits[id] === 'string' && edits[id].trim()).length;
-  const strapline = asm.strapline;
+  const strapline = own ? s.strapline : asm.strapline;
 
   return {
     meta: {
@@ -335,9 +348,9 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       missing: asm.missing,
       provenance: asm.sources
     },
-    cover: { name: String(record.name || '').trim() || 'Untitled game', strapline, facts, eyebrow: [category ? category.label : '', typeLabel].filter(Boolean).join(' › ') },
+    cover: { name: String(record.name || '').trim() || 'Untitled game', strapline, facts, eyebrow: [category && !own ? category.label : '', typeLabel].filter(Boolean).join(' › ') },
     brief: {
-      whatItIs: type.description || '',
+      whatItIs: own ? s.hook : type.description || '',
       hook: (edits.hook && edits.hook.trim()) || s.hook || '',
       loop: loop ? { entry: loop.entry, steps: loop.loop || [], outcomes } : null,
       pillars: s.pillars || [],

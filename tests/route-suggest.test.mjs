@@ -26,7 +26,7 @@ export const HORROR = 'A scary horror game where a monster hunts you through a h
 test('every core question has a suggestion rule (the four the guide never asks through askV2 aside)', () => {
   const missing = core.filter((q) => !SUGGESTED_QUESTION_IDS.has(q.id) && !NOT_ASKED.has(q.id)).map((q) => q.id);
   assert.deepEqual(missing, []);
-  assert.equal(core.length, 60);
+  assert.equal(core.length, 62);
 });
 
 test('every sheet answer is a real answer of a real question', () => {

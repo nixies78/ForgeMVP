@@ -45,6 +45,12 @@ const OVERRIDES = [
   [/\bno (money|shops?)\b/, { money: ['none'] }, 'you said no money'],
   /* Pausing to plan, not a pause menu (2026-12-21: every game has one; "pause" alone once made Doom a pause-and-command game). */
   [/pause to (think|plan|give orders|command)|tactical pause|real[- ]?time with pause|active pause/, { timeControl: ['pause'] }, 'you described pausing to plan'],
+  [/\b(make|create|customi[sz]e|design|build) (your|my|their|a|an|his|her)( own)?( \w+)? (character|avatar|hero|person|wizard|witch)\b|\bcharacter creat|\bcreate-a-/, { hero: ['make'] }, 'you described making a character'],
+  [/\b(choose|pick|select|choice of|roster of)\b[^.]{0,24}\b(characters|heroes|fighters|classes|champions)\b/, { hero: ['pick'] }, 'you described picking a character'],
+  [/\b(swap|switch|change)\w* between\b[^.]{0,24}\b(characters|heroes|members|them)\b|\bparty of (heroes|adventurers|three|four|five|3|4|5)\b/, { hero: ['team'] }, 'you described a team'],
+  [/\bno (main )?(character|hero)\b/, { hero: ['none'] }, 'you said there is no character'],
+  [/\bno (set )?(story|plot|narrative)\b/, { story: ['none'] }, 'you said there is no story'],
+  [/\bstory[- ]driven\b|\blinear story\b|\bset story\b|\bstory[- ]rich\b/, { story: ['set'] }, 'you described a story'],
   [/\bmotion|\btilt/, { controls: ['motion'] }, 'you mentioned motion controls']
 ];
 

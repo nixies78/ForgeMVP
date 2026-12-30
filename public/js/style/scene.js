@@ -39,7 +39,7 @@ const varsOf = (roles) => Object.entries(roles).map(([k, v]) => `--sp-${k}:${v}`
 /**
  * Mount a scene panel in `host`. Returns { update(lib, record, over), setView(view), el }.
  * `over` replaces parts of the record's own picture for a moment: { roles, kit, minimap, view } (a hovered palette, a hovered kit). The Colours page
- * also passes { els, chips: [[label, value]], figure: false, model } (mock-screens.js), where model goes straight to the kit code.
+ * also passes `photo` (the picture of their own place, which stands behind everything as it is) and { els, chips: [[label, value]], figure: false, model } (mock-screens.js), where model goes straight to the kit code.
  */
 export function createScene(host, { tabs = true, label = true, rich = false } = {}) {
   const canvas = h('canvas', { class: 'sp-bg', width: 960, height: 540, 'aria-hidden': 'true' });
@@ -106,16 +106,17 @@ export function createScene(host, { tabs = true, label = true, rich = false } = 
     const minimap = over.minimap || m.minimap;
     stage.style.cssText = varsOf(roles);
     /* 1. the backdrop, graded by the art style and the light (drawn small first for the pixel looks) */
-    const recipe = m.recipe;
-    const filter = [recipe.css, m.light.css].filter(Boolean).join(' ');
+    /* Their own picture already has the art style, the light and the fog in it. */
+    const recipe = over.photo ? {} : m.recipe;
+    const filter = over.photo ? '' : [recipe.css, m.light.css].filter(Boolean).join(' ');
     canvas.style.filter = filter;
     const pix = recipe.pix;
     const w = pix || 960;
     const hgt = Math.round((w * 9) / 16);
     if (canvas.width !== w) { canvas.width = w; canvas.height = hgt; }
     canvas.classList.toggle('is-pix', Boolean(pix));
-    if (m.backdrop) {
-      const img = await loadImage(m.backdrop);
+    if (over.photo || m.backdrop) {
+      const img = await loadImage(over.photo || m.backdrop);
       if (mine !== token) return;
       if (img) {
         const ctx = canvas.getContext('2d');
@@ -128,8 +129,9 @@ export function createScene(host, { tabs = true, label = true, rich = false } = 
       }
     }
     /* light, fog and the palette tint */
-    wash.style.background = [m.light.wash ? `linear-gradient(${m.light.wash},${m.light.wash})` : null, m.fog ? `linear-gradient(rgba(235,240,248,${m.fog}),rgba(235,240,248,${m.fog}))` : null].filter(Boolean).join(',') || 'none';
-    wash.classList.toggle('is-vignette', Boolean(m.light.vignette));
+    wash.style.background = over.photo ? 'none' : [m.light.wash ? `linear-gradient(${m.light.wash},${m.light.wash})` : null, m.fog ? `linear-gradient(rgba(235,240,248,${m.fog}),rgba(235,240,248,${m.fog}))` : null].filter(Boolean).join(',') || 'none';
+    wash.classList.toggle('is-vignette', Boolean(!over.photo && m.light.vignette));
+    tint.classList.toggle('is-strong', Boolean(over.photo));
     tint.style.background = `linear-gradient(180deg, ${roles.main}, ${roles.background} 70%)`;
     /* 2. the character overlay for the camera */
     if (m.figure && over.figure !== false && (over.view || view) === 'play') {

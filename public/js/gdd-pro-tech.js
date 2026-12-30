@@ -59,7 +59,8 @@ const snake = (s) => String(s || 'game').toLowerCase().replace(/[^a-z0-9]+/g, '_
  * @param {string} input.category the game category id
  * @param {object} input.facts    describeGame(...) result (for the player count)
  */
-export function technicalBreakdown({ dataset, record, plan, category, facts }) {
+export function technicalBreakdown({ dataset, record, plan, category, facts, own = null, parts = null }) {
+  if (own) return ownBreakdown({ record, own, parts });
   const time = record.timeAvailable || 'a-weekend';
   const sc = scaleOf(time);
   const t = idx(time);
@@ -127,4 +128,35 @@ export function technicalBreakdown({ dataset, record, plan, category, facts }) {
   ].concat(many.map((m) => [m.thing, `${m.count} (target)`]));
 
   return { gname, levels, maxPlayers, scale: sc, classes, devices: deviceRows, many, pools, patterns, counts };
+}
+
+/**
+ * The same for a game somebody described (own-game.js): its own systems and devices, as the AI worked them out, on the few classes any game
+ * needs. Nothing comes from the nearest setup's list, which is for another game.
+ */
+function ownBreakdown({ record, own, parts }) {
+  const gname = `fg_${snake(record.name || 'game')}`;
+  const maxPlayers = own.span ? own.span[1] : 1;
+  const classes = [
+    { name: `${gname}_manager`, kind: 'Verse class (device)', pattern: 'Singleton-style service', count: '1 placed in the level', note: 'The one place that owns the game state and hands it to the rest.', tier: 'core' },
+    { name: `${gname}_state`, kind: 'Verse class', pattern: 'State machine', count: '1', note: own.timed || own.at('matchStructure').length ? 'Waiting, playing, results: one state at a time.' : 'Title, playing, paused, over: one state at a time.', tier: 'core' },
+    { name: `${gname}_events`, kind: 'Verse class', pattern: 'Observer (events)', count: '1', note: 'Systems announce what happened and others listen, so they never need to know each other.', tier: 'core' },
+    { name: 'i_resettable', kind: 'Verse interface', pattern: 'Interface', count: '1', note: 'One method, Reset(). Anything with state has it, so a new go starts clean.', tier: 'data' },
+    { name: `${gname}_hud`, kind: 'Verse class (device)', pattern: 'Observer (events)', count: '1', note: 'Listens to the events and draws the HUD. Holds no game rules.', tier: 'systems' }
+  ];
+  const taken = new Set(classes.map((c) => c.name));
+  for (const x of parts.systems) {
+    const name = `${gname}_${snake(x.name)}`;
+    if (!taken.has(name)) { taken.add(name); classes.push({ name, kind: 'Verse class', pattern: 'System', count: '1', note: x.does, tier: 'systems' }); }
+  }
+  const patterns = [
+    ['Singleton-style manager', `${gname}_manager`, 'Only one exists, and everything else holds a reference to it, so there is never a second copy of the game state.'],
+    ['State machine', `${gname}_state`, 'The game moves through named states, so "what happens now" has one answer.'],
+    ['Observer (events)', `${gname}_events`, 'The HUD, the sound and the systems react to events instead of calling each other, so one can be added or removed alone.'],
+    ['Interfaces', 'i_resettable', 'A small promise ("I can be reset") that many classes keep, so starting again is one loop.']
+  ];
+  const n = parts.systems.length;
+  const notes = parts.devicesOnly ? `It is built from Fortnite devices, wired together, with no code.${n ? ` The ${n} jobs below are what the devices have to do between them.` : ''}`
+    : `${parts.why ? `${parts.why.replace(/[.\s]*$/, '.')} ` : ''}One manager owns the game state and the systems talk through events${n ? `. The ${n} systems below are this game's own` : ''}.`;
+  return { gname, levels: own.levels.n || 1, maxPlayers, scale: scaleOf(record.timeAvailable || 'a-weekend'), classes, devices: [], many: [], pools: [], patterns, counts: [], notes };
 }

@@ -42,12 +42,26 @@ async function signedIn() {
   const done = new Promise((ok) => { app.handle(req, { writeHead(_, h) { head = h; }, end: ok }); }); req.end(JSON.stringify({ pin })); await done;
   cookie = String(head['Set-Cookie']).split(';')[0]; until = Date.now() + 11 * 3600000; return cookie;
 }
+/* The bar on every page served here, so this copy is never taken for the online dashboard. Added on the way out: the pages themselves don't change. */
+/* Its address is kept in the folder (live-address.txt), not here: this file is public. */
+const LIVE = (() => { try { return fs.readFileSync(path.join(dir, 'live-address.txt'), 'utf8').trim(); } catch { return ''; } })();
+const BAR = `<style>#practice-copy{position:fixed;top:0;left:0;right:0;z-index:2147483647;box-sizing:border-box;padding:9px 16px;background:#ffd23f;color:#1a1400;border-bottom:3px solid #1a1400;font:600 15px/1.4 system-ui,"Segoe UI",sans-serif;text-align:center}#practice-copy a{color:#1a1400;text-decoration:underline;font-weight:800}
+html{padding-top:var(--practice,44px)!important;scroll-padding-top:var(--practice,44px)}header,#drawer,#lightbox{top:var(--practice,44px)!important}</style>
+<div id="practice-copy" role="note">Practice copy on this PC. Only 7 saved runs. Your real data is on the ${LIVE ? `<a href="${LIVE}">online dashboard</a>` : 'online dashboard'}.</div>
+<script>(()=>{const b=document.getElementById('practice-copy'),f=()=>document.documentElement.style.setProperty('--practice',b.offsetHeight+'px');f();addEventListener('resize',f);document.title='PRACTICE COPY: '+document.title})()</script>`;
+/** Puts the bar straight after <body> in any page the app sends. */
+function withBar(res) {
+  const head = res.writeHead.bind(res), end = res.end.bind(res); let page = false;
+  res.writeHead = (code, h = {}) => { page = String(h['Content-Type'] || '').startsWith('text/html'); if (page) { h = { ...h }; delete h['Content-Length']; } return head(code, h); };
+  res.end = (body, ...rest) => end(page && body ? String(body).replace(/<body[^>]*>/i, (m) => m + BAR) : body, ...rest);
+  return res;
+}
 const server = http.createServer(async (req, res) => {
   const from = req.headers.origin, no = (m) => { res.writeHead(403, { 'Content-Type': 'text/plain' }); res.end(m); };
   if (!HOSTS.includes(req.headers.host)) return no('This copy only answers on this computer.');
   if ((from && !HOSTS.some((h) => from === `http://${h}`)) || ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) && req.method !== 'GET') return no('Only its own pages may change anything.');
   if (req.url === '/') { res.writeHead(302, { Location: '/problems.html' }); return res.end(); }
-  req.headers.cookie = await signedIn(); app.handle(req, res);
+  req.headers.cookie = await signedIn(); app.handle(req, withBar(res));
 });
 const call = async (url, body) => { const r = await fetch(`http://127.0.0.1:${port}${url}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return r.json(); };
 server.on('error', (e) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is taken. Nothing was started.` : e.message); process.exit(1); });

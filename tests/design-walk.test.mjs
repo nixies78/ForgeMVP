@@ -181,28 +181,31 @@ test('a change they ask for wins over what it starts from: "Toy Story, but darke
 /* ------------------------------- the pages ------------------------------- */
 
 test('first person and puzzles have no character page; a character on screen has one', () => {
-  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found', 'colour', 'mobs'], 'first person: whoever they are up against takes the place of the character');
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'world', 'found', 'colour', 'mobs', 'menus', 'name'], 'first person: whoever they are up against takes the place of the character');
   assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
   assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('a third person adventure where you play as a small robot')).includes('hero'));
 });
 
-test('the rating page starts on 12 whatever Forge suggests, Next makes it theirs, and leaving does not', () => {
+test('the rating page starts on the one marked Suggested, 12 when nothing speaks for another; Next makes it theirs, and leaving does not', () => {
   const went = [];
   const make = (state) => W.walkActions({ state, data: dataset, lib }, { navigate: (r) => { went.push(r.step); state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() {}, answerAge: (id) => { state.design.route.age = id; state.design.route.v2.ageGuess = false; }, record: () => ({ ...state.design }) });
   const state = described('Doom but with updated graphics');
   state.walkStep = 'age';
   assert.equal(W.suggestedAge(state.design), 'pegi18');
-  assert.equal(W.ageShown(state), 'pegi12');
-  state.walkStep = 'feel';
+  assert.equal(W.ageShown(state), 'pegi18', 'the page says one thing, not two');
+  assert.equal(W.ageShown(described('Mario Kart on the moon')), W.suggestedAge(described('Mario Kart on the moon').design));
+  state.walkStep = 'world';
   assert.equal(W.walkStepOf(dataset, state), 'age', 'opened and left: not chosen, so still the page to answer');
   assert.ok(!W.walkOf(state).age);
+  state.walkStep = 'age';
   make(state).walkNext();
-  assert.deepEqual([state.design.route.age, W.walkOf(state).age, went.at(-1)], ['pegi12', true, 'feel']);
-  assert.equal(W.walkReady(state, 'feel'), false, 'the feeling still waits');
+  assert.deepEqual([W.walkReady(state, 'age'), went.length], [false, 0], 'the feeling on the same page still waits');
+  Object.assign(state.design, { tone: 'tense-then-sudden' });
+  W.walkOf(state).feel = true;
   make(state).walkNext();
-  assert.equal(went.length, 1);
+  assert.deepEqual([state.design.route.age, W.walkOf(state).age, went.at(-1)], ['pegi18', true, 'world']);
   make(state).walkAge('pegi16');
   assert.equal(W.ageShown(state), 'pegi16', 'a chosen rating is kept');
   const old = described('Doom but with updated graphics');
@@ -224,8 +227,7 @@ test('the rating and the feeling wait for a click, however sure Forge is, and no
   state.design.route.age = 'pegi18';
   assert.equal(W.walkStepOf(dataset, state), 'age', 'a rating Forge worked out is not a choice');
   W.walkOf(state).age = true;
-  assert.equal(W.walkStepOf(dataset, state), 'feel');
-  assert.equal(W.walkReady(state, 'feel'), false);
+  assert.equal(W.walkStepOf(dataset, state), 'age', 'the feeling is on the same page');
   W.walkOf(state).feel = true;
   assert.equal(W.walkStepOf(dataset, state), 'world', 'the two boxes come before what was made of them');
   W.walkOf(state).world = true;
@@ -242,7 +244,7 @@ test('going back asks nobody again; new words do; "Try again" always does', asyn
   let calls = 0;
   const actions = W.walkActions({ state, data: dataset, lib }, {
     navigate() {}, render() {}, save() {}, touched() {}, finish() {}, answerAge() {}, record: () => ({ ...state.design }),
-    postJson: async () => { calls += 1; return { ok: true, pictures: ['018', '030'] }; }
+    postJson: async (url) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls += 1; return { ok: true, pictures: ['018', '030'] }; }
   });
   await actions.walkRead();
   actions.walkPictures();
@@ -319,14 +321,14 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   let made = 0;
   const actions = W.walkActions({ state, data: dataset, lib }, {
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish: () => { made += 1; }, record: () => ({ ...state.design }),
-    getJson: async () => ({ on: true, count: 6 }), postJson: async () => { calls += 1; return reply; }, cutSheet: async (i, b) => b.map((n) => `pic${calls}-${n}`)
+    getJson: async () => ({ on: true, count: 6 }), postJson: async (url) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls += 1; return reply; }, cutSheet: async (i, b) => b.map((n) => `pic${calls}-${n}`)
   });
   const settle = () => new Promise((r) => setTimeout(r, 5));
   state.walkStep = 'hero';
   actions.walkHero('a tiny robot with a lantern');
   assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'off: the character page is the last');
   await actions.walkSketchStatus();
-  assert.deepEqual(W.walkSteps(dataset, state).slice(-4), ['hero', 'sketch', 'mobs', 'mobs-sketch'], 'counted from the start');
+  assert.deepEqual(W.walkSteps(dataset, state).slice(-6), ['hero', 'sketch', 'mobs', 'mobs-sketch', 'menus', 'name'], 'counted from the start');
   actions.walkHero('');
   actions.walkNext();
   assert.equal(state.walkStep, 'mobs', 'nobody described, nobody to draw');
@@ -363,6 +365,10 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   actions.walkSketchPick(0, 'foe');
   assert.equal(W.foePicOf(state), 'pic4-1');
   assert.equal(W.heroPicOf(state), 'pic1-3', 'the two are kept apart');
+  actions.walkNext();
+  assert.equal(state.walkStep, 'menus');
+  actions.walkNext();
+  assert.equal(state.walkStep, 'name', 'the title and the logo come last');
   actions.walkNext();
   assert.equal(made, 1);
   actions.walkFoeSkip();

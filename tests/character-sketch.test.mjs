@@ -76,11 +76,13 @@ const OK = { verdict: 'ok', stated: ['robot', 'small', 'lantern'], companion: ''
 /** A pretend service: the words check says `read`, and the pictures come from `sheets` in turn. */
 function service(read, sheets) {
   const jobs = [];
-  const seen = { text: [], pictures: [] };
+  const seen = { text: [], pictures: [], briefs: [] };
   const fetchImpl = async (address, init) => {
     const json = (b) => ({ ok: true, status: 200, json: async () => b });
     if (/generate$/.test(address)) {
       const b = JSON.parse(init.body);
+      /* "How do the titles they named look?" has an answer of its own (look-brief.mjs): here nothing is named. */
+      if (/film and game art historian/.test(b.prompt)) { seen.briefs.push(b); jobs.push('brief'); return json({ id: String(jobs.length - 1) }); }
       const picture = b.provider_id === SKETCH_MODEL;
       (picture ? seen.pictures : seen.text).push(b);
       jobs.push(picture);
@@ -89,6 +91,7 @@ function service(read, sheets) {
     if (/jobs/.test(address) && sheets[0] === 'refused' && jobs[Number(address.split('/').pop())]) return json({ status: 'failed' });
     if (/jobs/.test(address)) return json({ status: 'completed', media_item_ids: [address.split('/').pop()] });
     if (/download/.test(address)) { const b = sheets[Math.min(seen.pictures.length, sheets.length) - 1]; return { ok: true, arrayBuffer: async () => b }; }
+    if (jobs[Number(address.split('/').pop())] === 'brief') return json({ text: '{"titles":[]}' });
     const words = Array.isArray(read) ? read[Math.min(seen.text.length, read.length) - 1] : read;
     return json(jobs[Number(address.split('/').pop())] ? { gcsuri: 'gs://x/y' } : { text: typeof words === 'string' ? words : JSON.stringify(words) });
   };
@@ -106,6 +109,20 @@ test('a sheet: one words check, one picture, its boxes and how many are left', a
   assert.deepEqual(s.seen.pictures[0].params, SKETCH_PARAMS, 'the low setting, or a sheet costs many times more');
   assert.match(got.image, /^data:image\/png;base64,/);
   assert.deepEqual([s.seen.text.length, s.seen.pictures.length, got.left], [1, 1, 4]);
+});
+
+test('a look that names a film is drawn from its description, and never stops the server', async () => {
+  const s = service(OK, [good]);
+  const brief = JSON.stringify({ titles: [{ typed: 'Corpse Bride', name: 'Corpse Bride', is: 'a film', known: true, style: 'puppets' }], surfaces: 'Smooth and clean', made: 'Small puppets built by hand and photographed one frame at a time', colours: 'Inky blue and pale grey', light: 'Soft cold light from above', shapes: 'Tall, thin and crooked', materials: 'Painted clay', detail: 'Mostly empty', air: 'Clear', avoid: 'Bright toys', touches: [], label: 'Hand-built puppets', lightLabel: 'Cold soft light', ids: {} });
+  const jobs = [];
+  const fetchImpl = async (address, init) => {
+    if (/generate$/.test(address)) { const r = await s.fetchImpl(address, init); jobs.push(/film and game art historian/.test(JSON.parse(init.body).prompt)); return r; }
+    const r = await s.fetchImpl(address, init);
+    return jobs[Number(address.split('/').pop())] && !/jobs/.test(address) ? { ok: true, status: 200, json: async () => ({ text: brief }) } : r;
+  };
+  const got = await make({ fetchImpl }).make({ ...hero, words: 'like Corpse Bride, but sunny', look: null });
+  assert.equal(got.ok, true);
+  assert.doesNotMatch(JSON.stringify(s.seen.pictures), /Corpse Bride/);
 });
 
 test('a bad sheet is tried once more, then said plainly', async () => {

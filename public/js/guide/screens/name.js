@@ -17,7 +17,8 @@ import { nameToneIcon } from '../choice-icon.js';
 import { MAX_NAME, suggestionsFor } from '../../name-banks.js';
 import { recordFromState } from '../state.js';
 
-export function renderName(ctx) {
+/** The box and the three ideas: the whole of the name page, and the last page of the design walk. `empty(yes)` is told as the box fills and empties. */
+export function nameParts(ctx, { submit, empty }) {
   const { state, actions } = ctx;
   const d = state.design;
   const round = d.nameRound || 0;
@@ -36,22 +37,16 @@ export function renderName(ctx) {
     'aria-label': 'Game name',
     'aria-describedby': 'g-name-help'
   });
-  const help = h('p', { class: 'g-name-help', id: 'g-name-help', 'aria-live': 'polite' }, 'You can change it later on the design document.');
+  const help = h('p', { class: 'g-name-help', id: 'g-name-help', 'aria-live': 'polite' }, 'You can change it later, beside the design document.');
 
-  const skip = button({ label: 'Skip, name it later', variant: 'quiet', onClick: () => actions.finishNaming({ skip: true }) });
-  const go = button({ label: 'Use this name', variant: 'primary', iconName: 'arrow', onClick: () => submit() });
-  const sync = () => {
-    const empty = !input.value.trim();
-    skip.hidden = !empty;
-    go.hidden = empty;
-  };
-  const submit = () => {
+  const sync = () => empty(!input.value.trim());
+  const send = () => {
     if (!input.value.trim()) {
       help.textContent = 'Type a name or pick one of the ideas, or skip for now.';
       input.focus();
       return;
     }
-    actions.finishNaming({ skip: false });
+    submit();
   };
   input.addEventListener('input', () => {
     actions.typeName(input.value);
@@ -60,7 +55,7 @@ export function renderName(ctx) {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      submit();
+      send();
     }
   });
   sync();
@@ -103,10 +98,7 @@ export function renderName(ctx) {
     setTimeout(() => others.focus(), 0);
   }
 
-  return frag(
-    eyebrow('Name'),
-    pageTitle('Name your game', { className: 'is-oneline' }),
-    lead('Write your own, or start from one of the ideas below.'),
+  const nodes = [
     h('div', { class: 'g-name-box' }, input, help),
     ideas.length
       ? h(
@@ -115,7 +107,21 @@ export function renderName(ctx) {
           h('div', { class: 'g-name-ideas-head' }, h('span', { class: 'g-name-ideas-title' }, 'Ideas for this game'), others),
           h('div', { class: 'g-name-ideas-row' }, ...cards)
         )
-      : null,
+      : null
+  ].filter(Boolean);
+  return { nodes, send };
+}
+
+export function renderName(ctx) {
+  const { actions } = ctx;
+  const skip = button({ label: 'Skip, name it later', variant: 'quiet', onClick: () => actions.finishNaming({ skip: true }) });
+  const go = button({ label: 'Use this name', variant: 'primary', iconName: 'arrow', onClick: () => send() });
+  const { nodes, send } = nameParts(ctx, { submit: () => actions.finishNaming({ skip: false }), empty: (yes) => { skip.hidden = !yes; go.hidden = yes; } });
+  return frag(
+    eyebrow('Name'),
+    pageTitle('Name your game', { className: 'is-oneline' }),
+    lead('Write your own, or start from one of the ideas below.'),
+    ...nodes,
     /* is-sticky: this row, the setting screen's, and every buttonRow that closes a step are the app's pinned
      * footers (guide.css). This one is built by hand rather than by buttonRow because the name field is a card
      * of its own above it and the row carries the Skip/Use pair, not only the two buttons. */

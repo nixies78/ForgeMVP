@@ -15,6 +15,7 @@
 
 import { DESIGN_MODES, WALKTHROUGH_STEPS } from './content.js';
 import { emptyRecord, nextStep as recordNextStep, isRealBrand, migrateAiUse, controlsFor, camerasFor, winsFor, derivedAnswers, winFromAnswers, lookPages } from '../design-record.js';
+import { cleanArtText, cleanLookBrief } from '../look-brief.js';
 import { DIRECTION_FIELDS, tidyRefs } from '../look-direction.js';
 import { familiesFor, stylesIn, lookEntry, looksOf, LOOK_FIELDS } from '../design-looks.js';
 import { ratingId } from '../age-rating.js';
@@ -23,7 +24,10 @@ import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
 import { romanceIn } from './scene.js';
-import { mobsOf, realHistory, walkMain, walkSteps, walkStepOf } from './walk.js';
+import { gapAnswers, ideaAnswers, leftOpen } from '../idea-how.js';
+import { lookGiven } from './world-pic.js';
+import { genderOf, heroOf } from '../who-plays.js';
+import { crowdShown, meets, mobsOf, peopleOf, realHistory, walkMain, walkShare, walkSteps, walkStepOf } from './walk.js';
 import { archOf, canShow, guideSteps, keyOfStep, settleRoute, stepDone, stepTitle, v2Of } from '../route/v2-route.js';
 
 export const SCREENS = [
@@ -204,6 +208,10 @@ export function createDesign() {
     /* The creator's own direction for the look (look-direction.js). */
     ...Object.fromEntries(DIRECTION_FIELDS.map((f) => [f, r[f]])),
     lookHints: {},
+    lookBrief: null,
+    /** Their own version of the art style (art-style.js), and the names they say are spelled as they mean them. */
+    artText: null,
+    lookNot: [],
     team: r.team,
     timeAvailable: r.timeAvailable,
     logicBy: r.logicBy,
@@ -264,9 +272,24 @@ export function createDesign() {
 
 /* ------------------------------- the design record ------------------------------- */
 
+/** The look answers that were only settled to make the document, not picked: { settled } (look-brief.js pickedByHand). One changed after that is picked. */
+function settledLook(d) {
+  const kept = d.reviewKept;
+  if (!kept || !kept.confirmed) return {};
+  const settled = LOOK_FIELDS.filter((f) => (d.confirmed || {})[f] && !kept.confirmed[f] && (!kept.look || kept.look[f] === d[f]));
+  return settled.length ? { settled } : {};
+}
+
 /** The session as a design record (public/js/design-record.js), the shape every tool shares. */
 export function recordFromState(state) {
   const d = state.design || createDesign();
+  const gaps = isRealBrand(state.brandKey) ? [] : gapAnswers(d);
+  /* An answer about a place or about somebody stands with what they typed about it, so it reaches the world, the pictures and the art prompts. */
+  const withAnswers = (text, topic, max) => {
+    const typed = String(text || '').trim();
+    const all = [typed, ...gaps.filter((x) => x.topic === topic).map((x) => x.answer)].filter(Boolean).map((t, n, l) => (n < l.length - 1 && !/[.!?]$/.test(t) ? `${t}.` : t)).join(' ');
+    return all.length <= max ? all : typed;
+  };
   return {
     ...emptyRecord(),
     route: looksLikeRoute(d.route) ? d.route : null,
@@ -285,11 +308,22 @@ export function recordFromState(state) {
     ...Object.fromEntries(LOOK_FIELDS.map((f) => [f, d[f] || null])),
     ...(d.worldStyle ? { worldStyle: d.worldStyle } : {}),
     /* The design walk (walk.js): the pictures picked, and the character in the creator's words. */
-    ...(d.walk && d.walk.picks ? { lookPicks: d.walk.picks } : {}),
+    ...(d.walk && d.walk.picks && !lookGiven(d) ? { lookPicks: d.walk.picks } : {}),
     ...(d.walk && String(d.walk.hero || '').trim() ? { heroText: d.walk.hero.trim() } : {}),
     ...(d.walk && !d.walk.foeSkip && String(d.walk.foe || '').trim() ? { foeText: d.walk.foe.trim(), ...(d.walk.foeRole ? { foeRole: d.walk.foeRole } : {}) } : {}),
+    ...(genderOf(d) ? { heroGender: genderOf(d) } : {}),
     ...(realHistory(d) ? { realHistory: realHistory(d) } : {}),
     ...(romanceIn(d) ? { romance: true } : {}),
+    /* "How does it work?": what they answered about the special idea. */
+    ...(!isRealBrand(state.brandKey) && ideaAnswers(d).length ? { ideaHow: ideaAnswers(d) } : {}),
+    /* The gaps they were asked about: their answers, and what they left open. */
+    ...(gaps.length ? { asked: gaps.map(({ i, ...x }) => x) } : {}),
+    ...(!isRealBrand(state.brandKey) && leftOpen(d).length ? { leftOpen: leftOpen(d) } : {}),
+    ...(d.walk && peopleOf(state).length ? { people: peopleOf(state).map(({ pics, ...x }) => x) } : {}),
+    ...(crowdShown(state) ? { crowd: (({ pics, ...x }) => x)(crowdShown(state)) } : {}),
+    ...(d.walk && d.walk.seen ? { heroSeen: true } : {}),
+    /* "Nobody, skip this" on the enemies' page is an answer too. */
+    ...(d.walk && d.walk.mobSkip && !(!d.walk.foeSkip && String(d.walk.foe || '').trim()) ? { noFoes: true } : {}),
     /* The everyday enemies: words only, the sketches stay with the game. */
     ...(d.walk && mobsOf(state).length ? { enemies: mobsOf(state).map(({ pics, ...x }) => x) } : {}),
     paletteOwn: d.paletteOwn || null,
@@ -309,6 +343,8 @@ export function recordFromState(state) {
     never: d.never || '',
     fromDesc: { ...(d.fromDesc || {}) },
     lookHints: { ...(d.lookHints || {}) },
+    lookBrief: d.lookBrief || null,
+    artText: d.artText || null,
     name: state.gameName || '',
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
     purpose: d.purpose || null,
@@ -321,10 +357,13 @@ export function recordFromState(state) {
     assetBase: d.assetBase || '',
     assetSources: d.assetSources || '',
     desc: d.desc || '',
+    /* What "Ask for changes" on the document put right (doc-changes.js): it wins over the answers, being the last thing they said. */
+    ...(d.over ? { over: d.over } : {}),
+    ...((d.changes || []).length ? { changes: d.changes } : {}),
     playsLike: d.playsLike || '',
-    worldText: isRealBrand(state.brandKey) ? '' : String(d.worldText || '').trim(),
-    playText: isRealBrand(state.brandKey) ? '' : String(d.playText || '').trim(),
-    castText: isRealBrand(state.brandKey) ? '' : String(d.castText || '').trim(),
+    worldText: isRealBrand(state.brandKey) ? '' : withAnswers(d.worldText, 'place', 600),
+    playText: isRealBrand(state.brandKey) || heroOf(d) === 'none' ? '' : String(d.playText || '').trim(),
+    castText: isRealBrand(state.brandKey) ? '' : withAnswers(d.castText, 'who', 300),
     namedGame: d.namedGame || '',
     ageBand: ratingId(d.ageBand),
     scare: d.scare || null,
@@ -334,6 +373,7 @@ export function recordFromState(state) {
     business: d.business || null,
     sure: { ...(d.sure || {}) },
     confirmed: { ...d.confirmed },
+    ...settledLook(d),
     source: d.source || 'guided',
     reelType: d.reelType || null
   };
@@ -369,6 +409,8 @@ export function applyRecordToState(state, record, dataset) {
   for (const field of ['feelText', 'signature', 'lookText', 'keep', 'never']) if (record[field]) d[field] = String(record[field]);
   if (Array.isArray(record.refs) && record.refs.length) d.refs = tidyRefs(record.refs);
   for (const field of ['fromDesc', 'lookHints']) if (record[field] && typeof record[field] === 'object') d[field] = { ...record[field] };
+  if (record.lookBrief) d.lookBrief = cleanLookBrief(record.lookBrief);
+  if (record.artText) d.artText = cleanArtText(record.artText);
   if (record.sure && typeof record.sure === 'object') d.sure = { ...(d.sure || {}), ...record.sure };
   d.brandRulesAccepted = Boolean(record.brandRulesAccepted);
   d.confirmed = { ...d.confirmed, ...(record.confirmed || {}) };
@@ -511,8 +553,7 @@ export function progressFor(dataset, state, options = {}) {
       return Math.round(PROGRESS.routeBase + (at / Math.max(list.length, 1)) * PROGRESS.routeBand);
     }
     case 'design': {
-      const list = walkSteps(dataset, state);
-      return Math.round(PROGRESS.walkBase + (list.indexOf(walkMain(walkStepOf(dataset, state))) / list.length) * PROGRESS.walkBand);
+      return Math.round(PROGRESS.walkBase + walkShare(walkStepOf(dataset, state)) * PROGRESS.walkBand);
     }
     case 'category':
       return PROGRESS.category;
@@ -698,10 +739,14 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'World', found: 'Your world', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches' };
-const FOE_TITLES = { rival: ['Rival', 'Rival sketches'], other: ['Who you meet', 'Sketches'] };
+export const WALK_TITLES = { age: 'Age and feeling', world: 'Set the scene', found: 'Art style', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches', crowd: 'Who you see most', 'crowd-sketch': 'Sketches', people: 'People', 'people-sketch': 'Sketches of people', idea: 'Last questions', menus: 'Menus and HUD', name: 'Title and logo' };
+const FOE_TITLES = { rival: ['Rival', 'Rival sketches'] };
 const walkTitle = (dataset, state) => {
   const step = walkMain(walkStepOf(dataset, state));
+  if (step === 'crowd') return 'Who you see';
+  if (step === 'crowd-sketch') return 'Pictures';
+  if (step === 'people') return (meets(archOf(dataset), state.design) || {}).short || 'Anyone special';
+  if (step === 'people-sketch') return 'Sketches';
   const role = FOE_TITLES[((state.design || {}).walk || {}).foeRole];
   return role && (step === 'foe' || step === 'foe-sketch') ? role[step === 'foe' ? 0 : 1] : WALK_TITLES[step];
 };
@@ -726,7 +771,8 @@ export function trailFor(dataset, state) {
   if (cameThroughRoute(dataset, state)) {
     trail = trail
       .filter((item) => item.href !== '#/category')
-      .map((item) => (item.href === '#/gametype' ? { ...item, href: '#/route/type' } : item));
+      /* The nearest setup's name ("Physics Puzzle") is not their game's: their own answers are what they came through. */
+      .map((item) => (item.href === '#/gametype' ? { label: 'Your game', href: '#/route/review' } : item));
   }
   const part = PART_OF[state.screen];
   if (part && trail.length && !trail[trail.length - 1].href) {

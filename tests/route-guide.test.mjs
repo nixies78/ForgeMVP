@@ -170,7 +170,7 @@ test('a game that came through the route has no category or type list in its tra
   state.screen = 'camera';
   const trail = trailFor(dataset, state);
   assert.ok(!trail.some((t) => t.href === '#/category' || t.href === '#/gametype'), JSON.stringify(trail));
-  assert.ok(trail.some((t) => t.href === '#/route/type'));
+  assert.ok(trail.some((t) => t.href === '#/route/review' && t.label === 'Your game'), 'their answers, not the nearest setup by name');
 });
 
 test('picking a different setup after finishing switches the game type', () => {

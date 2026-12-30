@@ -169,14 +169,14 @@ function genmedia(textFor) {
 const fields = [{ id: 'pro_exec_overview', label: 'What the game is', text: 'A long overview of the game.' }, { id: 'pro_biz_money', label: 'How it could earn', text: 'It earns from payouts.' }];
 
 test('gdd-edit: a good reply changes only the paragraphs it was given, fenced or not; ids it was not given are dropped', async () => {
-  const reply = JSON.stringify({ reply: 'Shortened the overview.', changes: [{ id: 'pro_exec_overview', text: 'A short overview.' }, { id: 'evil_id', text: 'x' }, { id: 'pro_biz_money', text: '   ' }] });
+  const reply = JSON.stringify({ couldnt: '', changes: [{ id: 'pro_exec_overview', text: 'A short overview.' }, { id: 'evil_id', text: 'x' }, { id: 'pro_biz_money', text: '   ' }] });
   const f = genmedia('```json\n' + reply + '\n```');
   const out = await createGddEdit({ env, fetchImpl: f, pollMs: 0 })({ instruction: 'make the overview shorter', name: 'Hide Out', fields });
   assert.equal(out.ok, true);
-  assert.deepEqual(out.changes, [{ id: 'pro_exec_overview', text: 'A short overview.' }]);
-  assert.equal(out.reply, 'Shortened the overview.');
+  assert.deepEqual(out.changes, [{ id: 'pro_exec_overview', text: 'A short overview.' }, { id: 'pro_biz_money', text: '' }], 'an empty text takes the item out');
+  assert.equal(out.reply, undefined, 'the model does not say what was done: the page looks');
   const sent = JSON.parse(f.calls.find((c) => c.url.endsWith('/generate')).opts.body).prompt;
-  assert.match(sent, /\[pro_exec_overview\] What the game is: A long overview/);
+  assert.match(sent, /{"id":"pro_exec_overview","what":"What the game is","text":"A long overview/);
   assert.match(sent, /REQUEST: make the overview shorter/);
   assert.ok(!sent.includes(KEY));
   for (const c of f.calls) assert.ok(!c.url.includes(KEY) && !String(c.opts.body || '').includes(KEY));

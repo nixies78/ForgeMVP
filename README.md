@@ -121,6 +121,13 @@ npm test
 Dry-run the installer with `install-startup.bat test` — it prints the shortcuts it would
 create and writes nothing.
 
+### The test games (needs GenMedia)
+
+`node tools/test-games.mjs --tag before` plays 27 games, typed the way people really type, through the guide from the
+description to the colours page and marks every answer against `tests/bench/test-games.json`. Run it again after a change to how
+Forge reads or suggests, with `--tag after --against before`, and it lists what got better and worse. Text only, about a dollar a
+run, about five minutes. The scores are kept in `.local/test-games/`, which is not in the repository.
+
 ### The manual test (needs a key)
 
 1. `npm start`, open the **admin page**.
@@ -180,10 +187,12 @@ fill-in, the rules-only document, a chat that is switched off).
 | --- | --- | --- | --- |
 | `POST /api/design-chat` | `server/design-chat.mjs` | one chat turn: reply, values for every field, confidence, next question | `gemini-2.5-flash-lite` (`FORGE_AI_CHAT_MODEL` or `FORGE_AI_MODEL` to change); the DeepSeek model with the switch |
 | `POST /api/business-fill` | `server/business-fill.mjs` | the 7 business case cards (GET says whether a key is set) | `gemini-2.5-flash-lite` |
-| `POST /api/read-world` | `server/world-read.mjs` | reads the three boxes of "Set the scene": place, subject, characters, look, and which of Forge's own look pictures fit (it makes no picture) | `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL`) |
-| `POST /api/scene-ideas` | `server/scene-ideas.mjs` | four suggestions under each of the three boxes of "Set the scene", from both opening boxes, the kind of game, the rating and the feeling (14 a minute for each visitor) | `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL`); the DeepSeek pin on the live site |
+| `POST /api/read-world` | `server/world-read.mjs` | reads the three boxes of "Set the scene": place, subject, characters, look, and which of Forge's own look pictures fit (it makes no picture). What a named film or game really looks like comes from `server/look-brief.mjs`: that description leads the page, the pictures and the document, and the person can read and change it under "Your art style" (`public/js/art-style.js`) | `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL`) |
+| `POST /api/scene-ideas` | `server/scene-ideas.mjs` | four suggestions under "Where is it set?" and the character box of "Set the scene", and two rows of titles for the look, from both opening boxes, the kind of game, the rating, the feeling and who the player plays. The four places are different KINDS of place, each a name and how life there works, and two that would change less than three of who is there, what is done, the danger and the mood are never both shown. Books are only offered for the pictures in them. Each box is a call of its own (24 a minute for each visitor) | places and characters `claude-haiku-4-5`, titles `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL` for all, `FORGE_AI_LOOK_MODEL` for the check of titles); the DeepSeek pin on the live site |
 | `POST /api/character-ideas` | `server/character-ideas.mjs` | four different ideas for the character or the main enemy, as text to click (8 a minute for each visitor) | `gemini-3.1-flash-lite` (`FORGE_AI_READ_MODEL`); the DeepSeek model with the switch |
-| `POST /api/character-sketch` | `server/character-sketch.mjs` | one picture of six planned, different character sketches (or enemy sketches), cut into buttons. **Off unless `FORGE_SKETCHES=on`** (the local `--live` copy has it on; `off` stops it). Limits: `FORGE_SKETCH_DAILY` pictures a day for everyone (100), `FORGE_SKETCH_VISITOR` sheets a day each (5; 20 on the local copy; a game with an enemy uses two) | GPT Image 2.6 Flare (low) through GenMedia, about $0.02 a sheet |
+| `GET /api/title-pictures` | `server/title-pictures.mjs` | whether a title under "What should it look like?" shows a picture while it is pointed at. **Off unless `FORGE_TITLE_PICTURES=on`** (the local `--live` copy has it on; `off` stops it). The page asks Wikipedia itself with the title and its kind only; nothing goes through this server and nothing is kept. Many of those pictures are posters and covers somebody owns. The image search link on each title has no switch | none |
+| `POST /api/character-sketch` | `server/character-sketch.mjs` | one picture of six planned, different character sketches (or enemy sketches), cut into buttons. **Off unless `FORGE_SKETCHES=on`** (the local `--live` copy has it on; `off` stops it). Limits: `FORGE_SKETCH_DAILY` pictures a day for everyone (100), `FORGE_SKETCH_VISITOR` sheets a day each (5; 20 on the local copy; a game with an enemy uses two) | GPT Image 2.6 Flare (low) through GenMedia, about $0.02 a sheet. `who: "world"` is one picture of the creator's place with nobody in it (`server/world-picture.mjs`), about $0.03, on the same switch and limits; the page asks for it once by itself, then only from a button |
+| `POST /api/logo` | `server/logo-draw.mjs`, `server/logo-words.mjs` | the last design page: nine logos for the game, nine more like the one picked, or the finished one, sent line by line as each is drawn. **Off unless `FORGE_LOGOS=on`** (a `--live` local copy has it on; the live site cannot reach the picture service, so it offers free lettered logos instead). About $0.41 for nine and $0.12 to finish one; `FORGE_LOGO_DAILY` pictures a day, `FORGE_LOGO_VISITOR` presses for one visitor | `gpt-image-2.6-flare` |
 | `POST /api/gdd-write` | `server/gdd-write.mjs` | the prose of the detailed design document, marked "AI draft" | `gemini-2.5-flash` (`FORGE_AI_WRITE_MODEL`) |
 
 Results are cached per set of answers in `.local/cache/` (git-ignored). Rough cost per game: well under 2 cents

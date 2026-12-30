@@ -11,14 +11,14 @@
 import E from './engine.js';
 import D from './route-data.js';
 import { allQuestions } from '../architecture/questions.js';
-import { GUIDE_SKIP, kindOf, setupOf, sourceOf, stepFor, v2Resolve, whyOf } from './v2-route.js';
+import { ownRuleOf, GUIDE_SKIP, kindOf, setupOf, sourceOf, stepFor, stillView, v2Resolve, whyOf } from './v2-route.js';
 import { ratingOf } from '../age-rating.js';
 
 /** A few words for each question, where its prompt is long. */
 export const SHORT_LABEL = {
   sides: 'Playing together', view: 'View', camera: 'Camera', session: 'One sitting lasts', win: 'How it ends', failure: 'When you fail', save: 'Saving', world: 'How long a world lasts', saveRule: 'Loading old saves',
   carry: 'Carries over', difficulty: 'Difficulty', business: 'How it makes money', time: 'Time', turnOrder: 'Who moves when', timeControl: 'Pause and speed', worldShape: 'The world', worldMaking: 'How worlds are made',
-  activity: 'What you do', control: 'You control', movement: 'Movement', enemies: 'Enemies', arrivals: 'How enemies arrive', health: 'Health', growMax: 'Growing health', powers: 'Special powers', hits: 'How hits land',
+  activity: 'What you do', control: 'You control', hero: 'Who you play', story: 'The story', movement: 'Movement', enemies: 'Enemies', arrivals: 'How enemies arrive', health: 'Health', growMax: 'Growing health', powers: 'Special powers', hits: 'How hits land',
   damageTypes: 'Resistances', hazards: 'Hazards', areas: 'Special areas', things: 'Doors and switches', spawn: 'Where things appear', items: 'Things to carry', money: 'Money in the game', making: 'Making things',
   placement: 'Where to build', growth: 'Getting stronger', cards: 'Playing cards', characters: 'Characters to talk to', tasks: 'Tasks and quests', scoring: 'Points', records: 'Records', rewards: 'Rewards',
   matchStructure: 'How a match works', tieBreak: 'Ties', competitive: 'Ranked play', groupShape: 'Getting into a game', private: 'Private copies', talking: 'Talking', voting: 'Voting', vision: 'What you can see',
@@ -30,7 +30,7 @@ const trim = (prompt) => String(prompt || '').replace(/\?.*$/, '').trim();
 export const shortLabel = (q) => SHORT_LABEL[q.key || q.id] || (trim(q.prompt).length <= 34 ? trim(q.prompt) : `${trim(q.prompt).slice(0, 34).replace(/\s+\S*$/, '')}...`);
 
 /** The tiles, in the order they are shown. How long one sitting lasts is only under "See all answers" (2026-12-28, Edward: "it doesn't add a huge amount"). */
-export const MAIN = ['pack', 'players', 'sides', 'activity', 'view', 'worldShape', 'worldMaking', 'enemies', 'solo-shooter.fights', 'growth', 'solo-shooter.secrets', 'win', 'failure'];
+export const MAIN = ['pack', 'players', 'sides', 'activity', 'hero', 'story', 'view', 'worldShape', 'worldMaking', 'enemies', 'solo-shooter.fights', 'growth', 'solo-shooter.secrets', 'win', 'failure'];
 /** Asked on pages of their own after this screen (guide/walk.js, 2026-12-27, Edward: "a choice I want them to consciously make"), so never
  * shown here: the rating, the feeling, the place, the subject and the look. How it makes money belongs to the business case (screens/business.js). */
 export const ASKED_LATER = new Set(['age', 'tone', 'world-style', 'world-setting', 'world-theme', 'business']);
@@ -39,6 +39,8 @@ export const ASKED_LATER = new Set(['age', 'tone', 'world-style', 'world-setting
 export const TILE_TEXT = {
   activity: { score: 'Score goals or points', build: 'Build', manage: 'Grow and manage', talk: 'Talk and choose', collect: 'Find and collect', sneak: 'Sneak', defend: 'Defend', minigames: 'Silly mini-games' },
   worldShape: { screen: 'One board or screen', arena: 'One arena per match', levels: 'A chain of levels', branching: 'A branching map', connected: 'One map of linked rooms', hub: 'A hub with missions', lanes: 'Paths enemies follow', tiles: 'Tiles you change', blocks: 'Blocks to dig and build', provinces: 'A map of regions', shared: 'One shared world', scenes: 'A few different places' },
+  hero: { set: 'One set character', pick: 'Pick from a few', team: 'A team you swap between', make: 'Make your own', none: 'No character' },
+  story: { none: 'No set story', some: 'A world with some story', main: 'One story, your own route', set: 'A set story, in order' },
   worldMaking: { handmade: 'Built by hand', shuffled: 'Hand-built, shuffled', generated: 'New every time', 'generated-once': 'Made once, then explored', daily: 'A new one each day' },
   enemies: { chase: 'Chase and attack', paths: 'Follow set paths', senses: 'See and hear you', director: 'Sent when it gets quiet', townsfolk: 'Townsfolk', rivals: 'Computer rivals', units: 'Your own units' },
   growth: { pick: 'Choose a reward', levels: 'Level up', 'unlock-moves': 'Unlock new moves', gear: 'Better gear', deck: 'A changing deck' },
@@ -59,7 +61,7 @@ function tileOf(row, rows) {
   if (row.key === 'worldMaking' && ids[0] === 'handmade' && ((rows.find((x) => x.key === 'worldShape') || {}).ids || [])[0] === 'screen') return null;
   const text = TILE_TEXT[row.key] || {};
   const parts = String(row.answer).split(', ');
-  const short = ids.length ? ids.map((id, i) => text[id] || (row.labels || parts)[i] || id) : [row.answer];
+  const short = ids.length ? ids.map((id, i) => (id === 'rule' && row.key === 'win' && row.own) || text[id] || (row.labels || parts)[i] || id) : [row.answer];
   return { ...row, ...(row.key === 'enemies' && ids.every((id) => PEACEFUL.has(id)) ? { label: 'Computer characters' } : {}), full: row.answer, answer: short.slice(0, 3).map((x, i) => (i ? x[0].toLowerCase() + x.slice(1) : x)).join(', ') };
 }
 
@@ -92,8 +94,8 @@ export function answerRows(arch, a, { world = [] } = {}) {
   for (const x of r.asked) {
     if (GUIDE_SKIP.has(x.key)) continue;
     const q = byKey.get(x.key);
-    const labels = x.chosen.map((id) => (q.answers.find((o) => o.id === id) || {}).label || id);
-    add({ key: x.key, step: stepFor(x.key), group: x.stage, label: shortLabel(q), answer: labels.join(', '), ids: [...x.chosen], labels, id: x.chosen[0], icon: 'v2' });
+    const labels = x.chosen.map((id) => ownRuleOf(a, x.key, id) || stillView(x.key, id, r) || (q.answers.find((o) => o.id === id) || {}).label || id);
+    add({ key: x.key, step: stepFor(x.key), group: x.stage, label: shortLabel(q), answer: labels.join(', '), ids: [...x.chosen], labels, id: x.chosen[0], icon: 'v2', ...(ownRuleOf(a, x.key, 'rule') ? { own: ownRuleOf(a, x.key, 'rule') } : {}) });
   }
   if (E.typeObj(a)) {
     if (a.mode === 'teams') add({ key: 'who', step: 'who', group: 'rules', label: 'Teams', answer: E.teamsText(a), id: 'teams', icon: 'mode', source: v.whoPicked ? 'you' : 'fits', why: '' });

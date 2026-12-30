@@ -118,6 +118,11 @@ export function wordsMood(words) {
   return null;
 }
 
+const CUTE = ['cute', 'cuddly', 'adorable', 'sweet', 'kawaii', 'plush', 'plushies', 'pastel', 'fluffy', 'wholesome'];
+const SCARY = ['scary', 'horror', 'creepy', 'spooky', 'terrifying', 'frightening', 'sinister', 'nightmare', 'eerie', 'disturbing', 'gory', 'bloody'];
+/** Both at once, and neither ruled out: "a scary game but everything looks cute". */
+export const cuteButScary = (...texts) => { const t = plain(texts.filter(Boolean).join(' . ')); return CUTE.some((w) => mentions(t, w) > 0) && SCARY.some((w) => mentions(t, w) > 0) && !SCARY.some((w) => mentions(t, w) < 0); };
+
 /**
  * Does the picture say the opposite of the words? A slightly grim or slightly bright one may stay when the words name its way of drawing
  * ("cute, like an old PlayStation game"); one that is grim or bright because of what is in it (a war, a ruin) may not.
@@ -195,10 +200,10 @@ function byWords(list, ctx, rank) {
  * at most two of one art style in each page of `page`. When the creator gave words for the look, only pictures that fit them come back
  * (so perhaps fewer than `limit`), unless `wider` asks for the rest that at least do not go against them.
  */
-export function matchLooks(lib, ctx, { limit = 6, skip = [], ai = [], page = 6, wider = false } = {}) {
+export function matchLooks(lib, ctx, { limit = 6, skip = [], ai = [], page = 6, wider = false, only = null } = {}) {
   const seen = new Set(skip);
   const rank = new Map(ai.map((id, i) => [id, 14 - i]));
-  const allowed = picturesOf(lib).map((look) => ({ look, ...scoreLook(look, ctx) })).filter((x) => !x.tooOld);
+  const allowed = picturesOf(lib).map((look) => ({ look, ...scoreLook(look, ctx) })).filter((x) => !x.tooOld && (!only || only(x.look)));
   let list = null;
   if (String(ctx.words || '').trim()) {
     const { first, rest } = byWords(allowed, ctx, rank);

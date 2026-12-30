@@ -14,6 +14,7 @@
 import { loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf, routeNextStep, inReview } from './state.js';
+import { withoutUsual } from '../who-plays.js';
 import { RouteEngine, applyRouteToState, routeSummary } from '../route/apply.js';
 import { archOf, architectureOf, forgetDescribed, keyOfStep, markAsked, refill, settleDescribed, settleRoute, stepOfKey, unguess, v2Of } from '../route/v2-route.js';
 import { writeBackCamera } from '../route/topics.js';
@@ -29,6 +30,9 @@ import { bestGuessAnswers, completeRecord, mergeAiRecord, settleAsGuesses } from
 import { applyDescribedGuesses, forgetDescribedLook } from './described.js';
 import { bothBoxes, boxesOf } from '../two-boxes.js';
 import { suggestionsFor } from '../name-banks.js';
+import { renamed, sheetAsk, sheetFrom } from '../doc-front.js';
+import { printedIdeas } from '../idea-how.js';
+import { worldPicStale } from './world-pic.js';
 import { UI, WALKTHROUGH_STEPS } from './content.js';
 import { noticeBox } from './render/ui.js';
 import { fill } from './dom.js';
@@ -53,9 +57,10 @@ import { renderTheme } from './screens/theme.js';
 import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { agreeLook } from '../look-match.js';
-import { carryWorld, worldPartOf } from '../world-words.js';
-import { foePicOf, heroPicOf, mobsOf, walkActions, walkStepOf } from './walk.js';
+import { carryWorld, lookPartOf, worldPartOf } from '../world-words.js';
+import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, walkActions, walkStepOf, worldPicOf } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
+import { lookForDocument } from './screens/walk-look.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
 import { applyLookGuesses, readLookWords, markTheirs, newRef, tidyRefs, traitsFor, guessKind, MAX_REFS, MAX_TEXT } from '../look-direction.js';
@@ -374,7 +379,9 @@ async function boot() {
 function leaveGame(ctx) {
   ctx.describeRun = (ctx.describeRun || 0) + 1;
   ctx.frontPending = null;
-  for (const k of ['docChat', 'bizAi', 'gddAi']) delete ctx.state[k];
+  ctx.frontOver = null;
+  ctx.frontJob = null;
+  for (const k of ['docChat', 'docDraft', 'docWriting', 'bizAi', 'gddAi']) delete ctx.state[k];
 }
 
 /** A reload while the AI was reading the description lost that call: ask again, so the waiting page is never the end of the road. */
@@ -837,7 +844,7 @@ function createActions(ctx) {
             heard('answers', fromAi);
             if (current() && fromAi && fromAi.ok) settle(fromAi);
             /* What they said about the world already waits in its own box, in their words, so nobody types it twice. */
-            if (current()) { const heardAi = fromAi && fromAi.ok && !fromAi.reason; carryWorld(state.design, heardAi ? fromAi.world || '' : worldPartOf(text, like), text || like, heardAi ? fromAi.who || '' : ''); }
+            if (current()) { const heardAi = fromAi && fromAi.ok && !fromAi.reason; carryWorld(state.design, heardAi ? fromAi.world || '' : worldPartOf(text, like), text || like, heardAi ? fromAi.who || '' : '', (heardAi && fromAi.look) || lookPartOf(text)); }
           }).catch(() => {}).then(() => {
             ctx.busy = Math.max(0, (ctx.busy || 1) - 1);
             return true;
@@ -1287,6 +1294,9 @@ function createActions(ctx) {
       for (const field of ['feelText', 'keep', 'never']) if (from[field]) d[field] = '';
       if (from.refs) d.refs = tidyRefs(d.refs).filter((r) => r.from !== 'description');
       d.lookHints = {};
+      d.lookBrief = null;
+      d.artText = null;
+      d.lookNot = [];
       d.fromDesc = {};
       d.confirmed = { ...d.confirmed, pictured: true };
       fillDefaults(ctx);
@@ -1550,16 +1560,20 @@ function createActions(ctx) {
     async downloadPdf(structure) {
       try {
         const { renderGddPdf, pdfFileName } = await import('../gdd-pdf.js');
+        /* The same words as on the page: wait for the ones still being written. */
+        if (ctx.frontPending && ctx.frontJob) { flash('Finishing the text first, then the PDF comes.', 'pdf'); await ctx.frontJob.catch(() => null); }
         const d = state.design;
-        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) };
+        const input = { dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, worldPic: worldPicOf(state, recordFromState(state)), worldPicOld: worldPicStale(d, recordFromState(state)), heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state), people: peopleOf(state), crowd: crowdShown(state), ...lookForDocument(ctx) };
         let doc;
         let images = {};
         if (structure === 'pro') {
           const [{ buildProDocument }, { mockJpegs }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-scene-render.js')]);
           doc = buildProDocument(input);
           /* the three screens, drawn on the Style stage's own scene pictures and UI kit, at 2560 x 1440 */
-          images = await mockJpegs({ lib: ctx.lib, record: input.record || recordFromState(state), name: doc.meta.name }).catch(() => ({}));
+          images = await mockJpegs({ lib: ctx.lib, record: input.record || recordFromState(state), name: input.record.name || 'Your Game', own: doc.mock.own || null }).catch(() => ({}));
           Object.assign(images, await pictureJpegs(doc));
+          if (doc.cover.photo) Object.assign(images, await pictureJpegs({ sections: [{ blocks: [{ type: 'pictures', items: [{ src: doc.cover.photo, key: 'Cover', shape: 595 / 500 }] }] }] }));
+          if (doc.cover.logo) Object.assign(images, await pictureJpegs({ sections: [{ blocks: [{ type: 'pictures', items: [{ src: doc.cover.logo, key: 'CoverLogo', ground: doc.cover.logoGround }] }] }] }));
           if (doc.cover.pic) {
             const { coverJpeg } = await import('../gdd-cover-art.js');
             const jpeg = await coverJpeg(doc.cover.pic.src, doc.cover.tones).catch(() => null);
@@ -1578,7 +1592,7 @@ function createActions(ctx) {
     async downloadMarkdown() {
       const [{ buildProDocument }, { proMarkdown }, { pdfFileName }] = await Promise.all([import('../gdd-pro.js'), import('../gdd-markdown.js'), import('../gdd-pdf.js')]);
       const d = state.design;
-      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) });
+      const doc = buildProDocument({ dataset: data, lib: ctx.lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, worldPic: worldPicOf(state, recordFromState(state)), worldPicOld: worldPicStale(d, recordFromState(state)), heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state), people: peopleOf(state), crowd: crowdShown(state), ...lookForDocument(ctx) });
       saveBlob(new Blob([proMarkdown(doc)], { type: 'text/markdown' }), pdfFileName(doc, 'pro').replace(/\.pdf$/, '.md'));
     },
 
@@ -1643,51 +1657,110 @@ function createActions(ctx) {
      */
     async askDocEdit(text) {
       const chat = (state.docChat = state.docChat || { messages: [], busy: false, log: [] });
-      const { docOf } = await import('./screens/document.js');
-      const doc = docOf(ctx);
       const design = state.design;
       chat.messages.push({ role: 'you', text });
       chat.busy = true;
+      state.docDraft = '';
       renderScreen(ctx);
-      let result = null;
-      try {
-        result = await postJson('/api/gdd-edit', { instruction: text, name: doc.meta.name, fields: doc.editable.map((f) => ({ id: f.id, label: f.label, text: f.text })), history: chat.messages.slice(-6, -1).map((m) => ({ role: m.role, text: m.text })) });
-      } catch {
-        result = null;
-      }
-      chat.busy = false;
+      /* While the document is still being written there is nothing to change yet. Reading it back is a job of its own, started when the writing is done. */
+      for (let job = null; ctx.frontJob && ctx.frontJob !== job;) { job = ctx.frontJob; await job.catch(() => null); }
+      const [{ docOf }, { ownGame }, C, { linesToCheck }] = await Promise.all([import('./screens/document.js'), import('../own-game.js'), import('../doc-changes.js'), import('../gdd-check.js')]);
+      if (state.design !== design) return;
+      const sheetNow = () => (design.front && design.front.data && design.front.data.sheet === 2 ? design.front.data : null);
+      const before = JSON.stringify(Object.fromEntries(['desc', 'worldText', 'playText', 'castText', 'signature', 'edits', 'over', 'front', 'walk', 'business', 'changes'].map((k) => [k, design[k] === undefined ? null : design[k]])));
+      const name = state.gameName;
+      const changed = [];
+      /* One request to the AI, put into the document. `ask` is what they said, or only the part of it that was not done the first time. */
+      const change = async (ask) => {
+        const own = ownGame(recordFromState(state), data), sheet = sheetNow();
+        const items = C.itemsOf({ name: state.gameName, design, doc: docOf(ctx), own, sheet });
+        const called = ask === text ? C.askedName(text) : '';
+        const result = called ? { ok: true, changes: [{ id: 'name', text: called }] } : await postJson('/api/gdd-edit', { instruction: ask, name: state.gameName, fields: items, lists: sheet ? C.ADD_LISTS : [], history: chat.messages.slice(-6, -1).map((m) => ({ role: m.role, text: m.text })) }).catch(() => null);
+        if (state.design !== design || !result || !result.ok) return result;
+        const target = { name: state.gameName, design };
+        const now = C.changeDesign(target, items, C.onlyAsked(text, items, result));
+        state.gameName = target.name;
+        if (now.some((c) => c.id === 'name')) { design.nameAuto = false; design.nameAsked = true; }
+        changed.push(...now);
+        /* The new text is made from their changed words already, so it is not written all over again. */
+        if (design.front && design.front.data) design.front.stamp = frontStamp(state, data);
+        return result;
+      };
+      /* Each thing they asked for, looked up in the document as it is now. */
+      const readBack = async (asks) => {
+        const got = await postJson('/api/gdd-edit', { instruction: text, verify: asks, lines: linesToCheck(docOf(ctx).sections, recordFromState(state), 180, sheetNow()) }).catch(() => null);
+        return got && got.ok && Array.isArray(got.parts) ? got.parts : [];
+      };
+      const result = await change(text);
       if (state.design !== design) return; /* another game was opened while the AI worked: these words belong to the last one */
       if (!result || !result.ok) {
-        chat.messages.push({ role: 'ai', text: (result && (result.error || result.note)) || 'The AI could not be reached. You can still change any paragraph with its Edit button.' });
+        chat.busy = false;
+        /* Nothing happened, so what they wrote is put back in the box to send again. */
+        if (!String(state.docDraft || '').trim()) state.docDraft = text;
+        chat.messages.push({ role: 'ai', text: (result && result.error) || 'The AI could not be reached, so nothing was changed. You can still change any paragraph with its Edit button.' });
         renderScreen(ctx);
         return;
       }
-      const entry = { changes: [] };
-      for (const c of result.changes || []) {
-        const f = doc.editable.find((x) => x.id === c.id);
-        if (!f || typeof c.text !== 'string' || !c.text.trim()) continue;
-        entry.changes.push({ id: c.id, label: f.label, before: f.text, after: c.text.trim(), had: Object.prototype.hasOwnProperty.call(state.design.edits, c.id), prior: state.design.edits[c.id] });
-        state.design.edits[c.id] = c.text.trim();
+      if (changed.length) design.changes = [...(design.changes || []), text.slice(0, 300)].slice(-8);
+      let parts = [];
+      if ((result.parts || []).length) {
+        parts = await readBack(result.parts.map((p) => p.ask));
+        if (state.design !== design) return;
+        /* What it said it did and did not do is asked for once more, on its own. */
+        const again = parts.filter((p, i) => p.there === false && (result.parts[i] || {}).done);
+        if (again.length) {
+          await change(`Of what I asked, this is not in the document yet: ${again.map((p) => `${p.ask}${p.missing ? ` (missing: ${p.missing})` : ''}`).join('; ')}. Do only this.`);
+          if (state.design !== design) return;
+          const second = await readBack(again.map((p) => p.ask));
+          if (state.design !== design) return;
+          parts = parts.map((p) => second.find((x) => x.ask === p.ask) || p);
+        }
+        /* What it said itself that it could not do has its reason already. */
+        parts = parts.map((p) => ({ ...p, admitted: (result.parts.find((x) => x.ask === p.ask) || {}).done === false }));
       }
-      if (entry.changes.length) {
-        chat.log.push(entry);
+      chat.busy = false;
+      /* Changed twice counts once: from what it was to what it is. */
+      const once = [];
+      for (const c of changed) { const was = once.find((x) => x.id === c.id && x.after && x.after === c.before); if (was) Object.assign(was, { after: c.after, label: c.label }); else once.push({ ...c }); }
+      const { done, missed } = C.checkDone(once, C.printedText(docOf(ctx)));
+      if (changed.length) {
+        chat.log.push({ before, name, labels: once.map((c) => c.label) });
         invalidateSignoff(ctx);
       }
-      chat.messages.push({ role: 'ai', text: result.reply || (entry.changes.length ? 'Done.' : 'I did not change anything.'), changes: entry.changes.map((c) => ({ label: c.label, before: c.before, after: c.after })) });
+      chat.messages.push({ role: 'ai', text: C.sayDone({ done, missed }, result.couldnt, parts), changes: done.map((c) => ({ label: c.label, before: c.before, after: c.after })) });
       renderScreen(ctx);
     },
 
-    /** Put back what the last chat edit replaced. */
+    /** Put everything back as it was before the last chat edit. */
     undoDocEdit() {
       const chat = state.docChat;
       const last = chat && chat.log.pop();
       if (!last) return;
-      for (const c of last.changes) {
-        if (c.had) state.design.edits[c.id] = c.prior;
-        else delete state.design.edits[c.id];
-      }
-      chat.messages.push({ role: 'ai', text: `Undone: ${last.changes.map((c) => c.label).join(', ')}.` });
+      for (const [k, v] of Object.entries(JSON.parse(last.before))) { if (v === null) delete state.design[k]; else state.design[k] = v; }
+      state.gameName = last.name;
+      chat.messages.push({ role: 'ai', text: `Undone: ${[...new Set(last.labels)].join(', ')}.` });
       invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** The box beside the document: the new name goes everywhere the old one was printed. */
+    nameDocument(name) {
+      const d = state.design;
+      const old = state.gameName;
+      const next = String(name || '').trim().slice(0, 60);
+      if (next === old) return;
+      state.gameName = next;
+      d.nameAuto = false;
+      d.nameAsked = true;
+      if (d.front && d.front.data) d.front.data = renamed(d.front.data, old, next);
+      if (d.edits) d.edits = renamed(d.edits, old, next);
+      invalidateSignoff(ctx);
+      renderScreen(ctx);
+    },
+
+    /** "Try again" when the AI could not be reached for the document. */
+    retryDocument() {
+      ctx.frontOver = null;
       renderScreen(ctx);
     },
 
@@ -2124,7 +2197,8 @@ function createActions(ctx) {
     answerAge: (id) => actions.routeAnswer('age', (a) => { a.age = id; }, { draw: false }),
     postJson,
     getJson: async (url) => (await fetch(url)).json(),
-    cutSheet
+    cutSheet,
+    cutPicture
   }));
   return actions;
 }
@@ -2212,6 +2286,7 @@ function acceptReview(ctx) {
   for (const f of ['logicBy', 'assetsBy']) if (mine.confirmed[f]) record.confirmed[f] = true;
   applyRecordToState(state, record, data);
   state.design.nameAsked = true;
+  mine.look = Object.fromEntries(LOOK_FIELDS.map((f) => [f, state.design[f]]));
   state.design.reviewKept = mine;
   const v = v2Of(state.design.route);
   v.review = { ...(v.review || {}), seen: true, pending: false, done: true };
@@ -2381,8 +2456,12 @@ function saveBlob(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
+/* A page that is being left or loaded again cuts off whatever it was waiting for. That is no failure of the AI: it was once saved as one, and the page
+ * came back saying "No ideas came back" (2026-12-30). So nothing is said about it, and the page that comes next asks for itself. */
+let leaving = false;
+if (typeof window !== 'undefined' && window.addEventListener) { window.addEventListener('beforeunload', () => { leaving = true; setTimeout(() => { leaving = false; }, 3000); }); window.addEventListener('pagehide', () => { leaving = true; }); window.addEventListener('pageshow', () => { leaving = false; }); }
 async function postJson(url, body) {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch((e) => { if (leaving) return new Promise(() => {}); throw e; });
   const json = await res.json().catch(() => null);
   if (!json) throw new Error(`The server answered ${res.status}`);
   return json;
@@ -2474,33 +2553,129 @@ let drawnAt = null;
  */
 function frontStamp(state, data) {
   const r = recordFromState(state);
-  const v2 = r.route && r.route.v2 ? { a: r.route.v2.answers, p: r.route.v2.pack } : null;
+  /* A game of their own: written from all of these (doc-front.js). */
+  const own = sheetFrom(r, data);
+  if (own) return stampOf({ sheet: 2, ...own });
+  const v2 = r.route && r.route.v2 ? { a: withoutUsual(r.route).v2.answers, p: r.route.v2.pack } : null;
   return stampOf({ desc: r.desc, ...(r.playsLike ? { like: r.playsLike } : {}), ...(r.worldText ? { world: r.worldText } : {}), ...(r.playText ? { play: r.playText } : {}), namedGame: r.namedGame, gameTypeKey: r.gameTypeKey, players: r.players, playerCount: r.playerCount, session: r.session, camera: r.camera, win: r.win, tone: r.tone, setting: r.setting, v2 });
+}
+
+const DOC_SCREENS = ['signoff', 'document'];
+/** Where the writing is, for tests and for the note on the page: working | checking | done | failed | none. */
+function frontMark(ctx, v) {
+  ctx.state.docWriting = v;
+  if (typeof document !== 'undefined') document.documentElement.dataset.gddFront = v;
+}
+/** Redraw the document, unless a paragraph is being rewritten by hand: it is drawn again when that is kept. */
+function redrawDocument(ctx) {
+  if (!DOC_SCREENS.includes(ctx.state.screen) || ctx.state.editingSection) return;
+  /* Between pressing a button and letting go of it nothing may move: the press would land on a button that is not there any more. */
+  if (pressing) { afterPress = () => redrawDocument(ctx); return; }
+  /* Somebody writing in "Ask for changes" keeps the box, the words and the place in them (2026-12-30: a request typed while the document was
+     being checked went into a box that had just been replaced, and was gone). */
+  const at = document.activeElement;
+  const chat = at && at.classList && at.classList.contains('gdd-chat-input') ? [at.selectionStart, at.selectionEnd] : null;
+  const y = window.scrollY;
+  renderScreen(ctx);
+  if (!chat) return;
+  const box = document.querySelector('.gdd-chat-input');
+  if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(...chat); }
+  window.scrollTo(0, y);
+}
+let pressing = false, afterPress = null;
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pointerdown', () => { pressing = true; }, true);
+  for (const e of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(e, () => { pressing = false; if (afterPress) setTimeout(() => { const go = afterPress; afterPress = null; if (go) go(); }, 60); }, true);
 }
 
 function ensureFront(ctx) {
   const { data, state } = ctx;
-  if (!state.gameTypeKey || !['signoff', 'document'].includes(state.screen)) return;
+  /* Naming it takes a moment, so the writing starts there: nothing before that page changes any more, and the name is put in afterwards. */
+  const naming = state.screen === 'design' && state.gameTypeKey && walkStepOf(data, state) === 'name';
+  if (!state.gameTypeKey || !(naming || DOC_SCREENS.includes(state.screen))) return;
+  if (naming && (!sheetFrom(recordFromState(state), data) || ctx.frontOver)) return;
   const stamp = frontStamp(state, data);
   const have = state.design.front;
-  const mark = (v) => { if (typeof document !== 'undefined') document.documentElement.dataset.gddFront = v; };
-  if (have && have.stamp === stamp) { mark(have.data ? 'done' : 'none'); return; }
-  if (ctx.frontPending === stamp) { mark('working'); return; }
+  if (have && have.stamp === stamp && have.data) {
+    if (ctx.frontPending !== stamp) frontMark(ctx, 'done');
+    if (have.data.sheet && !have.checked && ctx.frontPending !== stamp) ctx.frontJob = checkFinished(ctx, stamp);
+    return;
+  }
+  if (ctx.frontPending === stamp) { frontMark(ctx, 'working'); return; }
+  if (ctx.frontOver === stamp) { frontMark(ctx, ctx.frontWhy || 'failed'); return; }
+  ctx.frontJob = writeFront(ctx, stamp);
+}
+
+const pauseFor = (ms) => new Promise((done) => { setTimeout(done, ms); });
+/** Ask for the document's own text; a call that fails (too many this minute, a slow model) is made again twice before the page says so. */
+async function writeFront(ctx, stamp) {
+  const { data, state } = ctx;
+  const design = state.design;
+  const mine = () => ctx.frontPending === stamp && state.design === design;
   ctx.frontPending = stamp;
-  mark('working');
+  ctx.frontOver = null;
+  frontMark(ctx, 'working');
   const record = recordFromState(state);
-  let answersText = '';
-  try { answersText = String(routeSummary(record.route, data).text || '').slice(0, 3500); } catch { answersText = ''; }
-  postJson('/api/gdd-front', { record, desc: record.desc, playsLike: record.playsLike, namedGame: record.namedGame, answersText })
-    .catch(() => null)
-    .then((result) => {
-      if (ctx.frontPending !== stamp) return;
-      ctx.frontPending = null;
-      state.design.front = { stamp, data: result && result.source === 'ai' && result.data ? result.data : null, model: (result && result.model) || '' };
-      mark(state.design.front.data ? 'done' : 'none');
-      invalidateSignoff(ctx);
-      if (['signoff', 'document'].includes(state.screen)) renderScreen(ctx);
-    });
+  const ask = sheetAsk(record, data);
+  let body = ask;
+  if (!body) {
+    let answersText = '';
+    try { answersText = String(routeSummary(record.route, data).text || '').slice(0, 3500); } catch { answersText = ''; }
+    body = { record, desc: record.desc, playsLike: record.playsLike, namedGame: record.namedGame, answersText };
+  }
+  let result = null;
+  for (const wait of [0, 5000, 20000]) {
+    if (wait) await pauseFor(wait);
+    if (!mine()) return;
+    result = await postJson('/api/gdd-front', body).catch(() => null);
+    if (!mine()) return;
+    if (result && (result.data || (result.ok && !ask))) break;
+    /* No AI on this copy of Forge: asking again changes nothing. */
+    if (result && result.ok && result.source === 'rules') break;
+  }
+  const text = result && result.source === 'ai' && result.data ? result.data : null;
+  if (!text) {
+    ctx.frontPending = null;
+    ctx.frontOver = stamp;
+    ctx.frontWhy = ask && !(result && result.ok) ? 'failed' : 'none';
+    frontMark(ctx, ctx.frontWhy);
+    redrawDocument(ctx);
+    return;
+  }
+  /* What they asked for on the document is in the new text already; the name may have come since it was asked for. */
+  design.front = { stamp, data: record.name && record.name !== state.gameName ? renamed(text, record.name, state.gameName) : text, model: result.model || '' };
+  invalidateSignoff(ctx);
+  if (ask) await checkFinished(ctx, stamp);
+  else { ctx.frontPending = null; frontMark(ctx, 'done'); redrawDocument(ctx); }
+}
+
+/** The finished document read once more against what they said (gdd-check.js): the lines that go against it are put right or taken out. */
+async function checkFinished(ctx, stamp) {
+  const { data, state } = ctx;
+  const design = state.design;
+  ctx.frontPending = stamp;
+  frontMark(ctx, 'checking');
+  redrawDocument(ctx);
+  const front = design.front;
+  try {
+    const [{ docOf }, { linesToCheck }] = await Promise.all([import('./screens/document.js'), import('../gdd-check.js')]);
+    const record = recordFromState(state);
+    const answers = record.ideaHow || [], sections = docOf(ctx).sections;
+    const result = await postJson('/api/gdd-check', { ...sheetAsk(record, data), lines: linesToCheck(sections, record, 130, front.data), ...(answers.length ? { special: printedIdeas(sections, answers.length) } : {}) }).catch(() => null);
+    /* An answer about the special idea that was not a rule in the document yet. */
+    if (design.front === front && result && Array.isArray(result.special)) front.data.special = result.special;
+    if (design.front === front && result && Array.isArray(result.wrong)) {
+      front.data.fixes = [...(front.data.fixes || []), ...result.wrong.map(({ line, fix }) => ({ line, fix }))];
+      /* Something they typed that was in no line at all is a rule now. */
+      const have = new Set((front.data.rules || []).map((r) => r.title.toLowerCase()));
+      if (front.data.sheet && Array.isArray(result.missing)) front.data.rules = [...(front.data.rules || []), ...result.missing.filter((m) => m && m.title && m.line && !have.has(m.title.toLowerCase())).map((m) => ({ title: m.title, line: m.line, from: 'said' }))];
+    }
+  } catch { /* the rules in gdd-check.js have read it all the same */ }
+  if (design.front === front) front.checked = true;
+  if (ctx.frontPending !== stamp || state.design !== design) return;
+  ctx.frontPending = null;
+  frontMark(ctx, 'done');
+  redrawDocument(ctx);
 }
 
 function renderScreen(ctx) {
@@ -2638,6 +2813,17 @@ async function cutSheet(src, boxes) {
   });
 }
 
+/** One picture made small enough to keep with the game, as a JPEG. */
+async function cutPicture(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const width = Math.min(1280, img.naturalWidth);
+  const canvas = Object.assign(document.createElement('canvas'), { width, height: Math.round((width * img.naturalHeight) / img.naturalWidth) });
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.84);
+}
+
 /** The document's own pictures (the looks picked) as JPEGs for the PDF: { [key]: { width, height, data } }. */
 async function pictureJpegs(doc) {
   const out = {};
@@ -2647,11 +2833,13 @@ async function pictureJpegs(doc) {
       const img = new Image();
       img.src = x.src;
       await img.decode();
-      const canvas = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+      /* `shape`: cut from the middle to this many wide for one high (the cover). */
+      const w = Math.min(img.naturalWidth, Math.round(img.naturalHeight * (x.shape || Infinity))), left = (img.naturalWidth - w) / 2;
+      const canvas = Object.assign(document.createElement('canvas'), { width: w, height: img.naturalHeight });
       const g = canvas.getContext('2d');
-      g.fillStyle = '#ffffff';
+      g.fillStyle = x.ground || '#ffffff';
       g.fillRect(0, 0, canvas.width, canvas.height);
-      g.drawImage(img, 0, 0);
+      g.drawImage(img, -left, 0);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
       if (blob) out[x.key] = { width: canvas.width, height: canvas.height, data: new Uint8Array(await blob.arrayBuffer()) };
     } catch { /* the PDF says which picture is missing by its name */ }

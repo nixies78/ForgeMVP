@@ -14,8 +14,11 @@
  * the outfit/payout wording is the library's own (looks.json outfits.custom-everyone.businessCase, Edward's confirmed summary).
  */
 
+import { playerWords, withoutUsual } from '../who-plays.js';
 import { VALUE_LABELS, isRealBrand, valueLabel, guideAnswers } from '../design-record.js';
 import { lookEntry } from '../design-looks.js';
+import { briefAnswer, pickedByHand } from '../look-brief.js';
+import { lookForWriters, lookSaid } from '../look-words.js';
 import { ratingId, ageGroupOf } from '../age-rating.js';
 import { effectiveCoreLoop } from '../guide/data.js';
 import { settingName } from '../gdd-library.js';
@@ -67,17 +70,21 @@ export function describeGame(record, dataset, lib) {
   const tone = (lib.tone || {})[record.tone] || null;
   const style = record.artStyle ? lookEntry(lib, 'artStyle', record.artStyle) : null;
   const brand = isRealBrand(record.brandKey) ? dataset.brands.find((b) => b.id === record.brandKey) : null;
+  const led = brand ? null : ((x) => (x && x.label ? x : null))(briefAnswer(record, 'artStyle'));
   const answers = guideAnswers(dataset, record);
   const loop = safeLoop(dataset, record, answers);
   const ageId = effectiveAge(record);
+  const ownLook = brand || pickedByHand(record, 'artStyle') || !lookSaid(record) ? '' : clean(record.lookText, 120).replace(/[.,;\s]+$/, '');
   return {
     name: clean(record.name, 60),
     desc: clean(record.desc, 1200),
     playsLike: clean(record.playsLike, 600),
     world: brand ? '' : clean(record.worldText, 600),
-    hero: clean(record.heroText, 400),
+    hero: clean(record.heroText || record.playText, 400),
+    whoPlays: playerWords(record.route).hero,
+    story: playerWords(record.route).story,
     cast: brand ? '' : clean(record.castText, 300),
-    lookWords: brand ? '' : clean(record.lookText, 400),
+    lookWords: brand ? '' : clean(lookForWriters(record), 1100),
     typeKey: record.gameTypeKey || '',
     type: type.label || '',
     noun,
@@ -87,8 +94,12 @@ export function describeGame(record, dataset, lib) {
     tone: tone ? tone.label : '',
     toneId: record.tone || '',
     toneLine: tone && tone.parts && tone.parts.pillar ? `${tone.parts.pillar.title}: ${tone.parts.pillar.line}` : '',
-    art: style ? style.label : '',
-    artPhrase: style ? style.line || style.label : '',
+    /* What they typed about the look is the art style; Forge's nearest one is only that when nothing was typed or they picked it. */
+    art: led ? led.label : ownLook || (style ? style.label : ''),
+    artTyped: Boolean(!led && ownLook),
+    artPhrase: led ? led.line : style ? style.line || style.label : '',
+    /** How the titles they named really look, for the parts the AI writes. */
+    lookLed: led ? ['artStyle', 'palette', 'light', 'finish'].map((f) => (briefAnswer(record, f) || {}).line).filter(Boolean).join(' ') : '',
     players: valueLabel('players', record.players),
     playerCount: valueLabel('playerCount', record.playerCount),
     playersPhrase: playersPhrase(record),
@@ -249,9 +260,10 @@ export function rulesText(facts, audienceLabels, similar) {
   const usp = facts.toneLine
     ? facts.toneLine
     : `${capFirst(article(facts.noun))} with its own ${facts.tone ? lowFirst(facts.tone) : 'feel'}.`;
+  const styled = facts.artTyped ? '' : facts.art;
   const bits = [`${name} is ${article(facts.noun)} for ${facts.playersPhrase}${where}.`];
   if (facts.loop) bits.push(`${facts.loop.replace(/[.!]+$/, '')}.`);
-  if (facts.art || facts.tone) bits.push(`${[facts.art && `${capFirst(facts.art)} looks`, facts.tone && `a ${lowFirst(facts.tone)} mood`].filter(Boolean).join(' with ')}${audienceLabels.length ? `, made for ${list(audienceLabels)}` : ''}.`);
+  if (styled || facts.tone) bits.push(`${[styled && `${capFirst(styled)} looks`, facts.tone && `a ${lowFirst(facts.tone)} mood`].filter(Boolean).join(' with ')}${audienceLabels.length ? `, made for ${list(audienceLabels)}` : ''}.`);
   /* The creator's own words are the pitch when they wrote some; the tone line is only for a game described by its feel. */
   const said = clean(facts.desc, 160).replace(/[.!?\s]+$/, '');
   const liked = similar.length && !(said && said.toLowerCase().includes(String(similar[0]).toLowerCase().replace(/:.*$/, '').replace(/\s*\(.*$/, '')));
@@ -333,7 +345,7 @@ export function businessSummary(record, biz, lib) {
  */
 export function stampOf(record) {
   const biz = record.business ? { ...record.business, accepted: undefined, done: undefined, src: undefined } : null;
-  const text = JSON.stringify({ ...record, confirmed: undefined, sure: undefined, source: undefined, business: biz });
+  const text = JSON.stringify({ ...record, ...(record.route ? { route: withoutUsual(record.route) } : {}), confirmed: undefined, sure: undefined, source: undefined, business: biz });
   let h1 = 5381;
   for (let i = 0; i < text.length; i += 1) h1 = ((h1 << 5) + h1 + text.charCodeAt(i)) >>> 0;
   return h1.toString(36);

@@ -30,10 +30,13 @@ const WIDGET = {
   reticle: ['Crosshair', 'Image', 'Centre aim point; hidden when the camera has no aim.']
 };
 
+/* the same for a game of their own (gdd-own.js hudOf): what each kind is built with */
+const OWN_WIDGET = { health: 'Progress Bar', progress: 'Progress Bar', lives: 'Horizontal Box (icons)', minimap: 'Image + Overlay', objective: 'Border + Text Block', prompt: 'Horizontal Box (key + Text Block)' };
+
 const PIECE = (id, label, widget, note) => ({ id, label, widget, note });
 
 /** The text of each screen's callouts, from the creator's picks. Always available, with or without a kit. */
-export function mockSpec(lib, record) {
+export function mockSpec(lib, record, own = null) {
   const m = lib && lib.style ? sceneModel(lib, record, null) : null;
   const hud = m ? m.els : [];
   const stats = m ? m.stats : [];
@@ -51,6 +54,7 @@ export function mockSpec(lib, record) {
   if (stats.length) play.push(PIECE('stat', ...WIDGET.stat));
   if (aims) play.push(PIECE('reticle', ...WIDGET.reticle));
   if (!play.length) play.push(PIECE('objective', ...WIDGET.objective));
+  if (own) play.splice(0, play.length, ...own.hud.map((h, i) => PIECE(`own-${i}`, h.label, OWN_WIDGET[h.kind] || 'Text Block', h.note || 'What it says now.')));
   const title = [
     PIECE('logo', 'Game title', 'Text Block', 'The game name, large, over the backdrop.'),
     PIECE('play', 'Play button', 'Button', 'Starts the game; the first button and the default focus.'),
@@ -64,6 +68,20 @@ export function mockSpec(lib, record) {
     PIECE('confirm', 'Confirm button', 'Button', 'Closes the pop-up and carries on.'),
     PIECE('toast', 'Notification', 'Horizontal Box (icon + Text Block)', 'A short message that appears, then fades (item found, objective done).')
   ];
+  if (own) {
+    /* A screen this game does not have is left out, rather than showing one from another game. */
+    const { words, picture } = own;
+    const over = picture ? ', over the picture of their world' : '';
+    const pops = [...(words.popup ? popup.slice(0, 3) : []), ...(words.toast ? [popup[3]] : [])];
+    return {
+      ok: Boolean(m), kit: m ? m.kit : null, kitLabel, own,
+      screens: [
+        play.length ? { id: 'hud', title: 'In-game HUD', caption: `What the player sees while playing${m ? `, in the ${kitLabel} style` : ''}${over}. The numbers match the widget list below.`, callouts: play } : null,
+        { id: 'title', title: 'Title screen', caption: `The first screen: the name, then the choices${over}.`, callouts: title },
+        pops.length ? { id: 'popup', title: 'Pop-ups and notifications', caption: [words.popup ? `A message this game shows: "${words.popup.title}".` : '', words.toast ? `A short notification: "${words.toast}".` : ''].filter(Boolean).join(' '), callouts: pops } : null
+      ].filter(Boolean).map((s) => ({ ...s, callouts: s.callouts.map((c, i) => ({ n: i + 1, ...c })) }))
+    };
+  }
   return {
     ok: Boolean(m), kit: m ? m.kit : null, kitLabel,
     screens: [
@@ -79,8 +97,8 @@ export function mockSpec(lib, record) {
  * the Style stage's own scene pictures (gdd-scene-render.js), so here every screen has `svg: null`. `hasKit` says whether the
  * game has the look data to draw them from (a document built without it still lists the elements).
  */
-export function buildMockups({ lib, record }) {
-  const spec = mockSpec(lib, record);
+export function buildMockups({ lib, record, own = null }) {
+  const spec = mockSpec(lib, record, own);
   return { ...spec, hasKit: Boolean(spec.ok), screens: spec.screens.map((s) => ({ ...s, svg: null })) };
 }
 

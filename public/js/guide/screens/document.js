@@ -19,13 +19,15 @@ import { missingSteps } from '../../design-record.js';
 import { paintCover } from '../../gdd-cover-art.js';
 import { ensureContrast } from '../../style/palette-logic.js';
 import { recordFromState } from '../state.js';
-import { foePicOf, heroPicOf, mobsOf } from '../walk.js';
+import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, worldPicOf } from '../walk.js';
+import { worldPicStale } from '../world-pic.js';
 import { describeMissing } from './signoff.js';
+import { lookForDocument } from './walk-look.js';
 
 export const docOf = (ctx) => {
   const { data, state, lib } = ctx;
   const d = state.design;
-  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state) });
+  return buildProDocument({ dataset: data, lib, record: recordFromState(state), edits: d.edits, authored: d.authored, signoff: d.signoff, ai: d.ai ? d.ai.data : null, front: d.front ? d.front.data : null, worldPic: worldPicOf(state, recordFromState(state)), worldPicOld: worldPicStale(d, recordFromState(state)), heroPic: heroPicOf(state), foePic: foePicOf(state), mobs: mobsOf(state), people: peopleOf(state), crowd: crowdShown(state), ...lookForDocument(ctx) });
 };
 
 export function renderDocument(ctx) {
@@ -51,10 +53,19 @@ export function renderDocument(ctx) {
     pageTitle(doc.meta.name === 'Untitled game' ? 'Your game design document' : doc.meta.name),
     lead('Read it through like a paper document. The panel beside it downloads it and asks for changes as you go.'),
     h('div', { class: 'gdd-layout' },
-      h('div', { class: 'gdd-paper', 'aria-label': 'Game design document', style: `--gdd-accent:${accentOf(doc)}` }, ...sheets),
+      h('div', {}, writingNote(ctx), h('div', { class: 'gdd-paper', 'aria-label': 'Game design document', style: `--gdd-accent:${accentOf(doc)}` }, ...sheets)),
       sidePanel(ctx, doc, record)
     )
   );
+}
+
+/** Where the writing is, in one quiet line above the pages. Nothing once it is finished. */
+function writingNote({ state, actions }) {
+  const at = state.docWriting;
+  if (at === 'working') return h('p', { class: 'gdd-writing', role: 'status' }, h('span', { class: 'gdd-spin', 'aria-hidden': 'true' }), 'Forge is writing the rules, levels and screens of your game. It takes up to a minute; you can read on.');
+  if (at === 'checking') return h('p', { class: 'gdd-writing', role: 'status' }, h('span', { class: 'gdd-spin', 'aria-hidden': 'true' }), 'Checking it against what you said.');
+  if (at === 'failed') return h('div', { class: 'gdd-writing is-warn', role: 'status' }, 'The AI could not be reached, so the detailed rules, levels and screens are missing. What is here comes from your own answers.', button({ label: 'Try again', variant: 'secondary', onClick: () => actions.retryDocument() }));
+  return null;
 }
 
 /* ------------------------------------------ the sheets ------------------------------------------ */
@@ -88,12 +99,12 @@ function coverSheet(doc) {
   return h(
     'section',
     { class: 'gdd-sheet gdd-cover', style, id: 'gdd-cover' },
-    cover.pic ? paintedArt(doc, cover.pic, 0, `Cover art for ${cover.name}`) : art(doc, `Cover art for ${cover.name}`),
+    cover.photo ? h('div', { class: 'gdd-art is-photo' }, h('img', { src: cover.photo, alt: `The world of ${cover.name}` })) : cover.pic ? paintedArt(doc, cover.pic, 0, `Cover art for ${cover.name}`) : art(doc, `Cover art for ${cover.name}`),
     h(
       'div',
       { class: 'gdd-cover-text' },
       h('p', { class: 'gdd-cover-kicker' }, cover.eyebrow),
-      h('h2', { class: `gdd-cover-title${cover.theme.upper ? ' is-upper' : ''}` }, cover.name),
+      cover.logo ? h('h2', { class: 'gdd-cover-title is-logo' }, h('img', { src: cover.logo, alt: cover.name })) : h('h2', { class: `gdd-cover-title${cover.theme.upper ? ' is-upper' : ''}` }, cover.name),
       h('p', { class: 'gdd-cover-doc' }, cover.title),
       h('p', { class: 'gdd-cover-tag' }, cover.tagline),
       h('p', { class: 'gdd-cover-meta' }, `${meta.date} · ${doc.completeness.overall}% complete`)
@@ -147,7 +158,7 @@ function block(ctx, doc, b) {
     case 'classes': return classesBlock(b);
     case 'callout': return h('p', { class: 'gdd-callout' }, b.text);
     case 'mockups': return mockupsBlock(b);
-    case 'pictures': return h('div', { class: 'gdd-blk' }, titleOf(b), h('div', { class: 'gdd-pics' }, ...(b.items || []).filter((x) => x.src).map((x) => h('figure', { class: `gdd-pic${b.plain ? ' is-plain' : ''}` }, h('img', { src: x.src, alt: x.label }), h('figcaption', {}, h('strong', {}, x.label), x.line ? h('span', {}, x.line) : null)))), b.note ? h('p', { class: 'gdd-note' }, b.note) : null);
+    case 'pictures': return h('div', { class: 'gdd-blk' }, titleOf(b), h('div', { class: 'gdd-pics' }, ...(b.items || []).filter((x) => x.src).map((x) => h('figure', { class: `gdd-pic${b.plain ? ' is-plain' : ''}${b.wide ? ' is-wide' : ''}` }, h('img', { src: x.src, alt: x.label }), h('figcaption', {}, h('strong', {}, x.label), x.line ? h('span', {}, x.line) : null)))), b.note ? h('p', { class: 'gdd-note' }, b.note) : null);
     default: return null;
   }
 }
@@ -155,14 +166,14 @@ function block(ctx, doc, b) {
 let mockCtx = null;
 const mockCache = new Map();
 /** The three screens as picture addresses, drawn once per set of choices on the Style stage's own scene pictures (gdd-scene-render.js). */
-function mockPictures(ctx) {
+function mockPictures(ctx, own) {
   if (!ctx) return Promise.resolve({});
   const record = recordFromState(ctx.state);
-  const key = JSON.stringify(record);
+  const key = JSON.stringify([record, own || null]);
   if (!mockCache.has(key)) {
     if (mockCache.size > 3) mockCache.delete(mockCache.keys().next().value);
     mockCache.set(key, import('../../gdd-scene-render.js')
-      .then(({ renderMockups }) => renderMockups({ lib: ctx.lib, record, name: record.name || 'Your Game', scale: 1 }))
+      .then(({ renderMockups }) => renderMockups({ lib: ctx.lib, record, name: record.name || 'Your Game', scale: 1, own: own || null }))
       .then((shots) => Object.fromEntries(Object.entries(shots).map(([id, r]) => [id, r.canvas.toDataURL('image/jpeg', 0.88)])))
       .catch(() => ({})));
   }
@@ -174,7 +185,7 @@ function mockupsBlock(b) {
     const pic = h('div', { class: 'gdd-mock-pic', role: 'img', 'aria-label': `${s.title}: a mock-up with ${(s.callouts || []).length} numbered elements` });
     const wait = h('p', { class: 'g-meta-line' }, 'The picture is being drawn from your choices...');
     pic.append(wait);
-    mockPictures(mockCtx).then((map) => {
+    mockPictures(mockCtx, b.own).then((map) => {
       if (map[s.id]) wait.replaceWith(h('img', { src: map[s.id], alt: `${s.title} mock-up`, width: 1280, height: 720 }));
       else wait.textContent = 'The picture could not be drawn here; the numbered list below still says what the screen holds.';
     });
@@ -246,7 +257,7 @@ function wrapSvg(label, width, x, y) {
   let cur = '';
   words.forEach((w) => { if ((cur + ' ' + w).trim().length > per && cur) { lines.push(cur); cur = w; } else cur = (cur + ' ' + w).trim(); });
   if (cur) lines.push(cur);
-  return lines.slice(0, 3).map((l, i, all) => svg('tspan', { x, dy: i === 0 ? `${-(all.length - 1) * 0.55}em` : '1.1em' }, l));
+  return lines.slice(0, 3).map((l, i, all) => svg('tspan', { x, dy: i === 0 ? `${-(all.length - 1) * 0.55}em` : '1.1em' }, i < all.length - 1 ? `${l} ` : l));
 }
 
 function meterBlock(doc, b) {
@@ -307,6 +318,7 @@ function sidePanel(ctx, doc, record) {
   );
   return h('aside', { class: 'gdd-side', 'aria-label': 'Download and changes' },
     h('div', { class: 'gdd-side-card' },
+      nameBox(ctx),
       button({ iconName: 'document', label: 'Download PDF', variant: 'secondary', onClick: () => actions.downloadPdf('pro') }),
       chatPanel(ctx, doc),
       more,
@@ -315,16 +327,30 @@ function sidePanel(ctx, doc, record) {
   );
 }
 
+/** The name, changed everywhere in the document when the box is left. */
+function nameBox({ state, actions }) {
+  const input = h('input', { id: 'gdd-name', class: 'g-input', type: 'text', maxlength: '60', value: state.gameName || '', placeholder: 'Name your game', autocomplete: 'off', on: { change: () => actions.nameDocument(input.value) } });
+  return h('div', { class: 'gdd-name' }, h('label', { class: 'gdd-side-h', for: 'gdd-name' }, 'Game name'), input);
+}
+
+let chatBox = null;
 function chatPanel(ctx, doc) {
   const { state, actions } = ctx;
   const chat = state.docChat || { messages: [], busy: false, log: [] };
-  const input = h('textarea', { class: 'g-input gdd-chat-input', rows: '2', placeholder: 'e.g. "make the pitch shorter"', 'aria-label': 'Ask for a change to the document' });
-  const send = () => { const v = input.value.trim(); if (v && !chat.busy) actions.askDocEdit(v); };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  /* One box for as long as the page is open. The page draws itself again when the writing or the reading back is done, and a new box each time
+     meant that words typed at that moment went into the old one. */
+  if (!chatBox || chatBox.of !== state) {
+    const box = h('textarea', { class: 'g-input gdd-chat-input', rows: '2', placeholder: 'e.g. "make it for two players"', 'aria-label': 'Ask for a change to the document', on: { input: () => { state.docDraft = box.value; } } });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); chatBox.send(); } });
+    chatBox = { of: state, box };
+  }
+  const input = chatBox.box;
+  if (input.value !== (state.docDraft || '')) input.value = state.docDraft || '';
+  const send = (chatBox.send = () => { const v = input.value.trim(); if (v && !(state.docChat || {}).busy) actions.askDocEdit(v); else if (!v) input.focus(); });
   return h('div', { class: 'gdd-chat' },
       h('h4', { class: 'gdd-side-h' }, 'Ask for changes'),
       h('div', { class: 'gdd-chat-log', role: 'log', 'aria-live': 'polite' }, ...chat.messages.map((m) => h('div', { class: `gdd-msg is-${m.role}` }, h('p', {}, m.text), ...(m.changes || []).map((c) => h('div', { class: 'gdd-diff' }, h('strong', {}, c.label), h('del', {}, c.before), h('ins', {}, c.after)))))),
-      chat.busy ? h('p', { class: 'g-meta-line' }, 'Working on it…') : null,
+      chat.busy ? h('p', { class: 'g-meta-line' }, 'Working on it… It reads the whole document, so this can take a minute or two.') : null,
       input,
       buttonRow([
         button({ label: chat.busy ? 'Working…' : 'Send', variant: 'secondary', disabled: chat.busy, onClick: send }),

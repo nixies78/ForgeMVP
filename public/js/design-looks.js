@@ -28,7 +28,9 @@ export const RATING_LABELS = { ready: 'Ready in UEFN', custom: 'Needs custom wor
 import { paletteGuess, rolesFor, sixFromRoles, parseOwn, ownToRoles, ROLES8, ROLE_INFO, DEFAULT_LIFE } from './style/palette-logic.js';
 import { uiKitGuess, minimapGuess, kitIdOf } from './style/style.js';
 import { letteringById, letteringLine } from './lettering.js';
-import { lookHints, styleGuide } from './look-direction.js';
+import { briefAnswer, briefOf, briefSource, ledName, pickedByHand, promptBrief, touchLine } from './look-brief.js';
+import { lookHints, plainColour, styleGuide } from './look-direction.js';
+import { agreesWith, coloursSaid, lookSaid, paletteMisses } from './look-words.js';
 
 const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
 
@@ -323,18 +325,38 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   const hud = hudList(record.hudContents).map((id) => lookEntry(lib, 'hudContents', id)).filter(Boolean);
 
   const rows = [];
-  if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}` });
+  const mine = brand ? '' : lookSaid(record);
+  const quoted = `“${String(record.lookText || '').replace(/\s+/g, ' ').trim().replace(/\.$/, '')}.”`;
+  /* What they named really looks like this, so it is said in those words; a choice of their own is said as they chose it (look-brief.js). */
+  const lead = (field) => (brand ? null : briefAnswer(record, field));
+  const brief = brand ? null : briefOf(record);
+  const led = { style: lead('artStyle'), light: lead('light'), palette: lead('palette'), finish: lead('finish'), fog: lead('fog') };
+  if (led.style) rows.push({ title: 'Art style', line: `${ledName(led.style) ? `${ledName(led.style)}, ${briefSource(brief)}. ` : ''}${led.style.line}` });
+  else if (style && mine && !pickedByHand(record, 'artStyle')) rows.push({ title: 'Art style', line: `${quoted} Those are your words, and they lead. Of Forge's own styles, ${style.label} is the nearest: a starting point for building, not how it should look.` });
+  else if (style && mine) { const agrees = agreesWith(mine, style.line || '') === (style.line || ''); rows.push({ title: 'Art style', line: `${quoted} Those are your words, and they lead. Built in the style you picked: ${style.label}${agrees && style.line ? `. ${endDot(style.line)}` : ', where that does not go against them.'}` }); }
+  else if (style) rows.push({ title: 'Art style', line: `${style.label}${family ? ` (${family.label})` : ''}. ${endDot(style.line)}` });
   else rows.push({ title: 'Art style', line: `Set by ${brandLabel}: the game follows its look.` });
-  rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
+  if (brief && (brief.shapes || brief.detail)) rows.push({ title: 'Shapes', line: [brief.shapes, brief.detail].filter(Boolean).map(endDot).join(' ') });
+  if (touchLine(brief)) rows.push({ title: 'Touches', line: brief.touches.map((x) => endDot(`${x.what}${x.from ? ` (${x.from})` : ''}`)).join(' ') });
+  if (led.palette) rows.push({ title: 'Colours', line: `${led.palette.line} The colours below are the nearest set to start from.` });
+  else rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
+  /* Colours they wrote down that the set does not have: said openly. */
+  const missed = mine && !led.palette && colours.length ? paletteMisses(coloursSaid(mine), colours.flatMap((x) => [x.name, plainColour(x.hex)])) : [];
+  if (missed.length) rows.push({ title: 'Your words and this set of colours', line: `You asked for ${missed.join(', ')}, and this set has ${missed.length > 1 ? 'none of those' : 'none of that'}. The pictures follow your words. Use the set for the title, the buttons and the screens, or pick another one.` });
   const letters = brand ? null : letteringById(record.lettering);
   if (letters) rows.push({ title: 'Lettering', line: letteringLine(letters) });
-  if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
+  if (led.light) rows.push({ title: 'Light', line: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line, led.fog ? led.fog.line : ''].filter(Boolean).join(' ') });
+  else if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
   if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}` });
   const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}` : ''].filter(Boolean).join(' ');
   if (people) rows.push({ title: 'Characters', line: people });
   if (menus) rows.push({ title: 'UI style', line: `${menus.label}. ${endDot(menus.doc)}` });
   if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)}${minimapKind ? ` Minimap: ${lower(minimapKind.label)}. ${endDot(minimapKind.doc)}` : ''}` });
-  if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)}` });
+  if (led.finish) rows.push({ title: 'Finish', line: led.finish.line });
+  else if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)}` });
+
+  /* What the picture was told to leave out; a pick of their own may be just that, so then it is not said (server/look-brief.mjs). */
+  if (brief && brief.avoid && !['artStyle', 'palette', 'light', 'fog', 'finish'].some((f) => pickedByHand(record, f))) rows.push({ title: 'Never', line: endDot(brief.avoid) });
 
   /* How the look is made in UEFN, for the build notes. */
   const build = [];
@@ -356,15 +378,20 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   /* The image prompt: the style's look words, the camera's view words, the setting, the light, the colours with their hex
    * codes, the finish words, and no text. Never written by hand. */
   const by = Object.fromEntries(colours.map((c) => [c.role, c]));
+  const drawn = promptBrief(brief);
+  const ownWay = (field) => Boolean(brief && brief.edited && !pickedByHand(record, field));
   const pieces = [
     `${VIEW_WORDS[record.camera] || 'Wide view'}${place.phrase ? ` of a place ${place.phrase}` : ''}`,
-    style ? style.look : 'a stylised 3D look',
-    light ? light.words : '',
-    fog && fog.id !== 'none' ? fog.words : '',
-    by.light ? `${lower(by.light.name)} ${by.light.hex} for the lights` : '',
-    by.objective ? `${lower(by.objective.name)} ${by.objective.hex} for what the player is after` : '',
-    by.danger ? `${lower(by.danger.name)} ${by.danger.hex} for the threat` : '',
-    finish && finish.id !== 'clean' ? finish.words : '',
+    led.style ? drawn.made : style ? style.look : 'a stylised 3D look',
+    brief ? drawn.shapes : '',
+    led.palette ? `colours: ${drawn.colours}` : '',
+    led.light ? drawn.light : light ? light.words : '',
+    led.fog ? drawn.air : ownWay('fog') ? '' : fog && fog.id !== 'none' ? fog.words : '',
+    !led.palette && by.light ? `${lower(by.light.name)} ${by.light.hex} for the lights` : '',
+    !led.palette && by.objective ? `${lower(by.objective.name)} ${by.objective.hex} for what the player is after` : '',
+    !led.palette && by.danger ? `${lower(by.danger.name)} ${by.danger.hex} for the threat` : '',
+    brief ? touchLine(drawn) : '',
+    led.finish ? [drawn.surfaces, drawn.materials].filter(Boolean).join('. ') : ownWay('finish') ? '' : finish && finish.id !== 'clean' ? finish.words : '',
     hudAmount ? `${lower(hudAmount.label)} HUD` : '',
     'no text, no logos'
   ].filter(Boolean);
@@ -372,11 +399,11 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   /* The style guide (2026-12-14, the design council): the creator's feeling, references, keep and never, with the look
    * choices, and the fixed block every image prompt starts from. */
   const guide = styleGuide(record, {
-    style, family, light, fog, finish, world, outfit, characters,
+    style, family, light, fog, finish, world, outfit, characters, brief, led,
     colours: paletteColours(lib, record, place.colours || []),
     placePhrase: place.phrase || '',
     tone: (lib.tone || {})[record.tone] || null,
     view: VIEW_WORDS[record.camera] || 'Wide view'
   });
-  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, build, prompt, guide };
+  return { rows, colours: paletteSwatches(lib, record, place.colours || []), doable, build, prompt: mine ? guide.prompts.world : prompt, guide };
 }

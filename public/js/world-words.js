@@ -12,8 +12,9 @@
  * Pure: no DOM, no network. Used by the pages and by the server.
  */
 
-import { aboutChildren, grownUp, isRomance } from './grown-ups.js';
-import { readLookWords, refsInText, newRef, tidyRefs, MAX_REFS } from './look-direction.js';
+import { aboutChildren, grownUp, playsRomance } from './grown-ups.js';
+import { readLookWords, refsInText, newRef, notPlastic, tidyRefs, MAX_REFS } from './look-direction.js';
+import { putLookBrief, readRefs } from './look-brief.js';
 import { setWorldSetting, themeSuits, worldOf, MAX_THEMES } from './world-lists.js';
 
 /** The most characters the first box takes. */
@@ -27,10 +28,26 @@ const plain = (t) => ` ${String(t || '').toLowerCase().normalize('NFKD').replace
 /* ------------------------------- from the opening page ------------------------------- */
 
 /** Parts of any game, not a place or a somebody. */
-const ANYWHERE = /\b(big|small|large|open|whole|each|every|different|new|bad|good|guys?|worlds?|rooms?|levels?|arenas?|maps?|tracks?|race|dungeons?|path|floors?|stages?|places?|areas?|matches|match|rounds?|blocks?|around|through|enemies|enemy|monsters?|bosses|boss|players?|friends?|teams?|opponents?|you|youre|your|play|as|are|the|in|on|a|an|of|out|way|one|two|by|to|and|with|other|others|against|people|everyone)\b/g;
+const ANYWHERE = /\b(big|small|large|open|whole|each|every|different|new|bad|good|guys?|worlds?|rooms?|levels?|arenas?|maps?|tracks?|race|dungeons?|path|floors?|stages?|places?|areas?|matches|match|rounds?|blocks?|around|through|enemies|enemy|monsters?|bosses|boss|players?|friends?|teams?|opponents?|you|youre|your|play|as|are|the|in|on|along|alongside|beside|near|a|an|of|out|way|one|two|by|to|and|with|other|others|against|people|everyone)\b/g;
 
 /** "A dating game set in a magical school" is a magical school, and so is "in a magical school". */
 const justPlace = (t) => (YOU_ARE.test(t) ? t : t.replace(/^.*?\b(?:set|takes? place|taking place|happens|located|based)\s+(?:(?:in|on|at)|(?=(?:inside|under|aboard|between|near)\b))\s*/i, '').replace(/^(?:in|on|at)\s+(?=\S+\s+\S|space\b|hell\b)/i, '')).trim();
+/** "Little villages grow up along you" is little villages: what they do to the player is not a place. */
+const aboutYou = (t) => t.replace(/(?:\s+(?:that |which |who )?(?:grow|appear|spring|gather|live|stand|build|settle|hunt|chase|follow|wait)(?:s|ing)?(?:\s+(?:up|out|all))?)?\s+(?:along|alongside|beside|around|near|behind|above|below|under|over|on|by|with|for|after)\s+you\b.*$/i, '').trim();
+/**
+ * Where the AI's quote stands in the creator's words, as they wrote it, or ''. A small model says "an allotment by the canal" of "your nan's
+ * old allotment by the canal": all but its first little word is theirs, and theirs is the one to show, whole.
+ */
+function ownWords(quote, own) {
+  const low = own.toLowerCase();
+  let at = low.indexOf(quote.toLowerCase());
+  if (at >= 0) return own.slice(at, at + quote.length);
+  const rest = quote.replace(/^(?:an?|the|your|my|our|their|his|her|some)\s+/i, '');
+  at = rest !== quote && rest.length > 3 ? low.search(new RegExp(`\\b${rest.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`)) : -1;
+  if (at < 0) return '';
+  const front = own.slice(0, at).match(/\b(?:an?|the|your|my|our|their|his|her|some)\s+(?:[\p{L}'’-]+\s+){0,3}$/iu);
+  return (front ? front[0] : '') + own.slice(at, at + rest.length);
+}
 /**
  * The parts of "What do you do in your game?" that already say where it is or who is in it, for the first box here. `quotes` are the AI's;
  * each has to be in the creator's own text, and is taken from there, so the box holds their words and nothing else.
@@ -40,9 +57,10 @@ export function carriedWords(quotes, text) {
   const out = [];
   for (const q of (Array.isArray(quotes) ? quotes : [quotes]).slice(0, 5)) {
     const words = typeof q === 'string' ? q.trim().replace(/^[\s"'.,;]+|[\s"'.,;]+$/g, '') : '';
-    const at = words.length >= 3 ? own.toLowerCase().indexOf(words.toLowerCase()) : -1;
-    if (at < 0 || !plain(words).replace(ANYWHERE, ' ').trim()) continue;
-    const mine = justPlace(own.slice(at, at + words.length));
+    const found = words.length >= 3 ? ownWords(words, own) : '';
+    if (!found || !plain(found).replace(ANYWHERE, ' ').trim()) continue;
+    const mine = aboutYou(justPlace(found));
+    if (!plain(mine).replace(ANYWHERE, ' ').trim()) continue;
     if (out.some((x) => x.toLowerCase().includes(mine.toLowerCase()))) continue;
     out.push(mine);
   }
@@ -64,7 +82,8 @@ export function near(a, b) {
 }
 /** Spelling the AI says is wrong, put right: { exscape: 'escape' }. Only a word one or two letters out, so nobody's words are swapped. */
 export function fixSpelling(text, list) {
-  let out = String(text || '');
+  /* "Someones greenhouse": the mark is all that is missing. */
+  let out = String(text || '').replace(/\b(some|any|every|no)(one|body)s\b/gi, "$1$2's");
   for (const [wrong, right] of Object.entries(list && typeof list === 'object' ? list : {}).slice(0, 12)) {
     if (!/^[a-z']{3,24}$/i.test(wrong) || typeof right !== 'string' || !/^[a-z']{2,24}$/i.test(right) || wrong.toLowerCase() === right.toLowerCase() || !near(wrong.toLowerCase(), right.toLowerCase())) continue;
     out = out.replace(new RegExp(`\\b${wrong}\\b`, 'gi'), (x) => (/^[A-Z]/.test(x) ? right.charAt(0).toUpperCase() + right.slice(1) : right));
@@ -101,11 +120,26 @@ export function sortWords(words) {
   return { where: join(where).slice(0, MAX_WHERE), play: join(play).slice(0, MAX_PLAY) };
 }
 
+/* What people write when they say how a game looks. */
+const LOOKS = /\b(?:pixel|voxel|low[- ]?poly|cel[- ]?shad\w*|claymation|clay|plasticine|stop[- ]motion|cartoon\w*|comic[- ]?book|comics|manga|anime|hand[- ]?(?:drawn|painted)|water ?colou?rs?|painterly|oil painting|sketch\w*|line art|storybook|picture ?book|paper ?craft|origami|felt|knitted|minimal(?:ist)?|abstract|photo ?real\w*|realistic|hyper ?real\w*|gritty|grimy|muddy|grim|stylised|stylized|chunky|retro|8[- ]?bit|16[- ]?bit|ps1|noir|black (?:and|&) white|monochrome|sepia|silhouettes?|vector|flat colou?rs?|rubber ?hose|art ?style|art deco|visuals?|graphics|aesthetic|colou?rs?|colou?rful|pastels?|neon|glow\w*|(?:golden|soft|warm|cold|low|autumn|evening|dim|harsh) light|sunset|candle ?lit|moonlit|bright|brite|vibrant|gloomy|foggy|misty|synthwave|cyberpunk|steampunk|(?:looks?|looking|styled|drawn|picture it|imagine it|picture this) like)\b|\blooks? (?:really |very |so |all )?(?:cute|scary|old|soft|dark|sweet|creepy|cosy|cozy|dirty|clean|magical|real)\b|\bstyle$/i;
+const NOT_LOOK = /\b(?:physics|driving model|damage|first person|third person|(?:seen )?from above|top[- ]?down|side[- ]?on|music|sound)\b/i;
+const tidyLook = (x) => x.replace(/^[\s"'.,;:-]+|[\s"'.,;:-]+$/g, '').replace(/^(?:and|but|with|so|its|it's|it is|i (?:picture|imagine|see) it(?: as)?|the whole thing (?:is|looks))\s+/i, '').trim();
+const joinLook = (list) => { const out = []; for (const x of list.map(tidyLook).filter((x) => x.length > 2)) if (!out.some((y) => y.toLowerCase().includes(x.toLowerCase()))) out.push(x); const t = out.join(', '); return t ? cap(t).slice(0, 300) : ''; };
+/** The AI's quotes of how it looks, each really in the creator's own words and taken from there. */
+export function carriedLook(quotes, text) {
+  const own = String(text || '');
+  return joinLook((Array.isArray(quotes) ? quotes : [quotes]).slice(0, 6).map((q) => { const words = typeof q === 'string' ? q.trim().replace(/^[\s"'.,;]+|[\s"'.,;]+$/g, '') : ''; const at = words.length > 2 ? own.toLowerCase().indexOf(words.toLowerCase()) : -1; return at < 0 || (NOT_LOOK.test(words) && !LOOKS.test(words)) ? '' : own.slice(at, at + words.length); }));
+}
+/** The same without the AI: the parts of the text with a word for how things look. */
+export const lookPartOf = (text) => joinLook(String(text || '').split(/[.;!?\n]+|,\s*|\s+but\s+/).filter((x) => LOOKS.test(x.trim()) && !NOT_LOOK.test(x) && x.trim().split(/\s+/).length <= 14));
+
 const namesPlace = (x) => PLACE_WORDS.some(([, re]) => re.test(plain(x)));
+/** "A run-down farm" is what they look after, not who they are; "an old lighthouse keeper" is somebody. */
+const placeNotWho = (t) => { const last = String(t || '').split(/,| (?:on|in|at|of|with|who|that|where|which|from|by|under|inside) /i)[0].trim().split(/\s+/).pop() || ''; return namesPlace(last); };
 /** Who the player is, without "you are" in front: "as a tired baker" is a tired baker. */
 const justWho = (t) => { const x = sortWords(t).play || String(t || ''); return cap(x.replace(/^(?:you(?:'|’)?re|you are|you play as|you play|you control|play(?:ing)? as|as|i am|i'm|with your|with my)\s+/i, '').trim()); };
 /** Put them in the first two boxes, unless the creator wrote there already. `design.walk.carried` and `carriedPlay` keep what came from the opening page. */
-export function carryWorld(design, words, text = '', who = '') {
+export function carryWorld(design, words, text = '', who = '', look = '') {
   const w = design.walk || (design.walk = {});
   const got = sortWords(words);
   if (who) got.play = justWho(who).slice(0, MAX_PLAY);
@@ -113,7 +147,11 @@ export function carryWorld(design, words, text = '', who = '') {
   if (!got.play && YOU_ARE.test(String(text || ''))) got.play = sortWords(text).play;
   /* "Smash robots and collect scrap" is what you do, not where it is; the reading has that from the description. */
   got.where = got.where.split(/(?<=\.)\s+/).filter((x) => !DOING.test(x) || namesPlace(x)).join(' ');
-  for (const [box, kept, text] of [['worldText', 'carried', got.where], ['playText', 'carriedPlay', got.play]]) {
+  /* "Everyone picks a hero" says nobody yet, and stood in front of whoever was chosen after it. */
+  if (!isSomebody(got.play) || placeNotWho(got.play) || /^\W*(?:(?:an?|the|your|their|own|one|different|unique)\s+)*(?:hero(?:es|ine)?|characters?|players?|fighters?|class(?:es)?|roles?)\W*$/i.test(got.play)) got.play = '';
+  /* "You're a florist in your thirties", said of the florist. */
+  got.play = got.play.replace(/\bin your (?=(?:early |mid |late |mid-)?(?:teens|twenties|thirties|forties|fifties|sixties|seventies|eighties|\d0'?s)\b)/gi, 'in their ');
+  for (const [box, kept, text] of [['worldText', 'carried', got.where], ['playText', 'carriedPlay', got.play], ['lookText', 'carriedLook', look]]) {
     const now = String(design[box] || '').trim();
     if (now && now !== w[kept]) continue;
     design[box] = w[kept] = text;
@@ -183,6 +221,36 @@ export function readWorldWords(lib, { where = '', play = '', look = '', desc = '
   return out;
 }
 
+/* A side, a place or a force of nature: "the British", "a river", "a whole city". Somebody of one ("a British nurse", "a river god") is a person. */
+const THING = /^\W*(?:an?|the|one|some|your|whole|entire|\s)*(?:(?:big|small|wide|great|old|young|ancient|little|wild|mighty|living|long|growing|tiny|huge|slow|angry|magic(?:al)?|whole|entire|lonely|quiet) )*(?:rivers?|streams?|seas?|oceans?|lakes?|winds?|storms?|hurricanes?|tornado(?:es)?|weather|rain|clouds?|sun|moon|planets?|worlds?|galax(?:y|ies)|black holes?|mountains?|volcano(?:es)?|forests?|islands?|trees?|gardens?|deserts?|glaciers?|virus(?:es)?|diseases?|fires?|time|nature|cit(?:y|ies)|towns?|villages?|countr(?:y|ies)|nations?|empires?|kingdoms?|civili[sz]ations?|governments?|compan(?:y|ies)|arm(?:y|ies)|sides?|british|english|scottish|irish|welsh|french|germans|dutch|spanish|portuguese|italians?|russians?|soviets?|americans|japanese|chinese|romans|greeks|persians|egyptians|ottomans|mongols|vikings|allies|axis|resistance|rebels|defenders|attackers)(?=\s*(?:$|[.,;]|(?:that|which|who|holding|defending|fighting|flowing|running|against|in|on|at|from|of|and|as)\b))/i;
+/** How many play, which is nobody in the game: "Up to 4 friends together", "4 of us". */
+const HEADCOUNT = /^\W*(?:up to |just |all |the |about |me and )*(?:my |our |some |a few |(?:\d+|two|three|four|five|six|eight|ten)(?: ?(?:-|to|or) ?(?:\d+|\w+))? )*(?:of us|players?|friends|mates|people|family)\b(?! (?:who|from|of the|with|in))/i;
+/** Do these words name somebody the player could be? Not a side, a place, a force of nature or a number of players. */
+export const isSomebody = (words) => { const t = String(words || '').trim(); return Boolean(t) && !NOBODY.test(t) && !HEADCOUNT.test(t) && !THING.test(t); };
+
+/* What happens, and things: "German attacks" and "the church bell" are not somebody you meet. The word that counts is the last before what is said of it. */
+const NOT_ALIVE = /\b(?:attacks?|assaults?|raids?|invasions?|bombardments?|shelling|battles?|wars?|explosions?|traps?|hazards?|obstacles?|puzzles?|clues?|secrets?|weapons?|guns?|bells?|doors?|keys?|lamps?|lights?|mirrors?|beams?|blocks?|buildings?|houses?|villages?|towns?|cit(?:y|ies)|streets?|rivers?|canals?|seas?|weather|storms?|snow|ice|rain|fog|cold|heat|dark(?:ness)?|night|vegetables?|veg|flowers?|marigolds?|parades?|part(?:y|ies)|festivals?)$/i;
+/** "Each corridor is somebody's worst choice": somebody in general is nobody in the game, nor is what they feel or did. */
+const NOBODY_IN_PARTICULAR = /^(?:(?:some|every|any|no)(?:body|one)|you|each (?:other|person|one)|whoever)(?:['’]s)?(?:\s|$)|^the (?:others?|rest|wrong side|other side)$|\b(?:choices?|regrets?|memor(?:y|ies)|guilt|sins?|fears?|dreams?|wish(?:es)?|debts?|rules?|power|crimes?|mistakes?|past|li(?:fe|ves))$/i;
+const MADE_ALIVE = /\b(?:alive|living|talking|haunted|possessed|walking|angry|evil|friendly|cursed|sentient|with (?:a )?(?:face|eyes|legs)s?)\b/i;
+/** The others in the game, without what is not somebody: "Suspects, the church bell" is suspects. '' when nobody is left. */
+export function onlySomebody(words) {
+  const t = String(words || '').trim();
+  const parts = t.split(/(\s*[,;]\s*(?:and\s+)?|\s+and\s+)/i);
+  const alive = (x) => {
+    if (/^(?:some|every|any|no)(?:body|one)['’]s\s/i.test(x.trim())) return false;
+    if (MADE_ALIVE.test(x)) return true;
+    const head = x.replace(/\s+(?:that|which|who|whose|with|in|on|at|of|from|by|along|around|under|near|grow\w*|liv\w*|com(?:e|es|ing)|hunt\w*|wait\w*)\b.*$/i, '').replace(/[^\p{L}\p{N}]+$/u, '');
+    /* "Waves of robots" are robots. */
+    const many = x.match(/\b(?:waves?|swarms?|packs?|arm(?:y|ies)|hordes?|part(?:y|ies)|parades?|towns?|cit(?:y|ies)|villages?|houses?) of\s+(.+)$/i);
+    return many ? alive(many[1]) : !NOT_ALIVE.test(head) && !NOBODY_IN_PARTICULAR.test(head.trim());
+  };
+  if (parts.filter((_, i) => i % 2 === 0).every((x) => alive(x))) return t;
+  let out = '';
+  for (let i = 0; i < parts.length; i += 2) if (parts[i].trim() && alive(parts[i])) out += (out ? parts[i - 1] || ', ' : '') + parts[i];
+  return out.trim() ? cap(out.trim()) : '';
+}
+
 /* ------------------------------- onto the design ------------------------------- */
 
 /** The look fields a reading settles, and what each is called on the design. */
@@ -212,6 +280,9 @@ function fillText(at, field, from, value) {
   at[from] = value || '';
 }
 
+/* The time of day where they say it is set. */
+const HOURS = [[/\b(?:dusk|twilight|sundown|nightfall)\b/i, 'dusk'], [/\b(?:sunset|sunrise|golden hour)\b/i, 'golden-hour'], [/\b(?:at|by|one|late at|all|every|each|a|the|dark|moonlit) (?:night|midnight)\b(?! ?(?:club|market|shift|watch|mare))|\bmoonli(?:t|ght)\b/i, 'moonlit-night']];
+
 /**
  * Put a reading on the design. The place, the subject and the look are best guesses the creator can change (design.walk.read.said says which
  * their own words state); one they picked themselves stays.
@@ -219,12 +290,17 @@ function fillText(at, field, from, value) {
 export function applyWorld(design, lib, got, { age = null, newPlay = false } = {}) {
   /* "Romance girls": in the document and the drawings they are women. A game that is about children is never turned into one about adults. */
   const theirs = [design.playsLike, (design.route || {}).playsLike, design.desc, design.worldText, design.playText, design.lookText];
-  if (isRomance(...theirs.slice(0, 5)) && !aboutChildren(...theirs)) got = { ...got, cast: got.cast && grownUp(got.cast), hero: got.hero && grownUp(got.hero) };
+  if (playsRomance(...theirs.slice(0, 5)) && !aboutChildren(...theirs)) got = { ...got, cast: got.cast && grownUp(got.cast), hero: got.hero && grownUp(got.hero) };
+  /* "A pond at dusk" is at dusk, however flat and grey the light is in the film it should look like. */
+  const hour = (HOURS.find(([say]) => say.test(String(design.worldText || ''))) || [])[1];
+  if (hour && !(got.said || {}).light) got = { ...got, light: hour, said: { ...(got.said || {}), light: true } };
   const c = design.confirmed || {};
   const w = design.walk || (design.walk = {});
   if (!c.setting) {
     Object.assign(design, { setting: null, settingText: '', worldSetting: null });
-    if (got.setting && setWorldSetting(design, lib, got.setting, { guess: true }) && design.setting === 'your-own' && got.place) design.settingText = got.place.slice(0, 80);
+    /* Where they wrote a place, that is the place in the document and the names: a set from Forge's list (which a word about the look can tip,
+     * "impossible shapes" into endless corridors) only lends its lists of things. */
+    if (got.setting && setWorldSetting(design, lib, got.setting, { guess: true }) && got.place) Object.assign(design, { setting: 'your-own', settingText: got.place.slice(0, 80) });
   }
   if (!c.theme) design.themes = (got.themes || []).filter((id) => (got.said || {}).themes || themeSuits({ ageBand: age }, id)).slice(0, MAX_THEMES).join(',');
   /* Somebody new in "Who do you play as?" is the character now. The same one with more about them on the character page stays. */
@@ -240,9 +316,13 @@ export function applyWorld(design, lib, got, { age = null, newPlay = false } = {
     if (!got[from]) continue;
     hints[field] = got[from];
     design.fromDesc[field] = (got.said || {})[from] ? 'said' : 'guess';
+    /* "Antique tin toys", "blown glass", "painted figures": the reader's nearest style is plastic, and that is a guess, never what they said. */
+    if (field === 'artStyle' && got[from] === 'toy-plastic' && notPlastic(design.lookText)) design.fromDesc[field] = 'guess';
   }
   design.lookHints = hints;
+  putLookBrief(design, got.lookBrief);
   const mine = tidyRefs(design.refs).filter((r) => r.from !== 'world');
   for (const name of got.refs || []) if (mine.length < MAX_REFS && !mine.some((x) => x.name.toLowerCase() === name.toLowerCase())) mine.push(newRef({ name, from: 'world' }));
   design.refs = mine;
+  readRefs(design);
 }

@@ -46,9 +46,9 @@ function walk(text, { cast = '', play = '', where = '', answers = [], sketches =
   const on = { done: 0 };
   const actions = W.walkActions({ state, data: dataset, lib }, {
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() { on.done += 1; }, record: () => recordFromState(state), cutSheet: async (i, b) => b.map((n) => `data:${calls.length}-${n}`),
-    getJson: async () => ({ on: false }), postJson: async (url, body) => { calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
+    getJson: async () => ({ on: false }), postJson: async (url, body) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
   });
-  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, steps: () => W.walkSteps(dataset, state), role: () => (W.foeOf(arch, state.design) || {}).role || null };
+  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'menus', 'idea'].includes(x)), role: () => (W.foeOf(arch, state.design) || {}).role || null };
 }
 const MOBS = [
   { title: 'Patrol roller', text: 'A knee-high rusty ball with one orange eye lamp and a dented lid.', does: 'Rolls at you in groups of four', job: 'grunt' },
@@ -159,7 +159,7 @@ test('enemies: known from the game or the words, left out of a calm one, and ask
   assert.equal(role('Jump across platforms like Mario', { play: 'A grumpy monster' }), 'enemy');
 });
 
-test('the one question: Yes opens the enemies, No ends there, and the answer can be changed', () => {
+test('the one question: Yes opens the enemies, No ends there, and the answer can be changed', async () => {
   const g = walk('deliver letters in a village', { play: 'A trash robot trying to escape' });
   assert.equal(g.steps().at(-1), 'fight');
   g.state.walkStep = 'fight';
@@ -176,22 +176,29 @@ test('the one question: Yes opens the enemies, No ends there, and the answer can
   assert.equal(g.steps().at(-1), 'fight');
   assert.ok(!recordFromState(g.state).enemies, 'no enemies, none in the document');
   g.state.walkStep = 'fight';
+  await new Promise((r) => setTimeout(r, 5)); /* no AI here, so no page about the idea */
+  g.actions.walkNext();
+  assert.equal(g.state.walkStep, 'menus', 'then only the menus and the name are left');
+  g.actions.walkNext();
   g.actions.walkNext();
   assert.equal(g.on.done, 1);
 });
 
 /* ------------------------------- picking them ------------------------------- */
 
-test('up to three: click to add, click again to take out, and their own words are one of them', () => {
+test('up to four (one test game had four chasers and could keep three): click to add, click again to take out, and their own words are one of them', () => {
   const g = walk('Doom but with updated graphics');
   g.actions.walkMobsStart();
-  for (const m of MOBS) g.actions.walkMobPick(m);
-  assert.deepEqual(g.w.mobs.map((x) => x.title), ['Patrol roller', 'Sweeper dart', 'Crusher crate'], 'a fourth is not taken');
+  for (const m of [...MOBS, { title: 'Bin lid', text: 'A dented bin lid on three legs', does: 'Snaps at you', job: 'grunt' }]) g.actions.walkMobPick(m);
+  assert.deepEqual(g.w.mobs.map((x) => x.title), ['Patrol roller', 'Sweeper dart', 'Crusher crate', 'Lamp drone'], 'a fifth is not taken');
+  g.actions.walkMobPick(MOBS[3]);
   g.actions.walkMobPick(MOBS[1]);
   g.actions.walkPerson('mobs', 'Tall mops that slap you with wet strings');
   assert.deepEqual(W.mobTypes(g.w).map((x) => x.title || 'own'), ['own', 'Patrol roller', 'Crusher crate']);
   g.actions.walkMobPick(MOBS[3]);
-  assert.equal(g.w.mobs.length, 2, 'three in all, their own included');
+  g.actions.walkMobPick(MOBS[1]);
+  assert.equal(g.w.mobs.length, 3, 'four in all, their own included');
+  g.actions.walkMobPick(MOBS[3]);
   g.actions.walkPerson('mobs', 'rusty ball with one orange eye lamp');
   assert.equal(W.mobTypes(g.w).length, 2, 'the same one twice counts once');
 });
@@ -204,6 +211,27 @@ test('the page starts from the enemies they wrote about, but not from one big vi
   g.actions.walkMobPick(MOBS[0]);
   assert.deepEqual(W.mobTypes(g.w).map((x) => x.title), ['Patrol roller'], 'what the reading found steps back for a pick');
   for (const cast of ['The Robot King', 'Friendly villagers', 'Enemies']) assert.equal(start(cast).w.mobOwn, '', cast);
+});
+
+test('a monster off the set list: picked like the rest, and nothing on the page moves for it', async () => {
+  const g = walk('Doom but with updated graphics', { answers: [{ ok: true, ideas: MOBS }] });
+  g.actions.walkMobsStart();
+  await g.actions.walkIdeas('mobs');
+  const order = () => g.actions.walkMonsters().map((m) => m.id);
+  const first = order(), ideas = JSON.stringify(g.w.mobIdeas.list), m = g.actions.walkMonsters()[0];
+  assert.ok(first.length >= 9);
+  g.actions.walkMobPick({ title: m.label, text: m.text, does: m.does, job: m.job, kind: m.id });
+  g.actions.walkPerson('mobs', 'Tall mops that slap you with wet strings');
+  g.actions.walkIdeasCheck('mobs');
+  assert.deepEqual([order(), JSON.stringify(g.w.mobIdeas.list), g.w.mobs[0].kind], [first, ideas, m.id]);
+  const doc = W.mobsOf(g.state).find((x) => x.name === m.label);
+  assert.deepEqual([doc.look, doc.does, doc.kind], [m.text, m.does, m.id]);
+  g.actions.walkMobPick(g.w.mobs[0]);
+  assert.equal(g.w.mobs.length, 0);
+  g.actions.walkPerson('mobs', 'Corrupt police officers');
+  assert.deepEqual(order(), [], 'people only, so no list next time');
+  assert.deepEqual(walk('a ww2 shooter on omaha beach').actions.walkMonsters(), []);
+  assert.ok(!walk('You are a zombie. Bite your way through the city, chased by hunters').actions.walkMonsters().some((x, i) => i === 0 && x.id === 'zombies'), 'who you are is not who you fight');
 });
 
 test('the ideas know who the player is, and picks stay when four more come', async () => {
@@ -219,7 +247,7 @@ test('the ideas know who the player is, and picks stay when four more come', asy
   assert.equal(g.calls[1][1].more.length, 4);
 });
 
-test('one sheet of the whole side, up to three kept, each with what it is and does', async () => {
+test('one sheet of the whole side, up to four kept, each with what it is and does', async () => {
   const info = Array.from({ length: 6 }, (_, i) => ({ name: `Kind ${i}`, look: `Look ${i}`, does: `Does ${i}`, job: 'fast', of: i < 2 ? 1 : 0 }));
   const g = walk('Doom but with updated graphics', { sketches: true, answers: [{ ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6], names: info.map((x) => x.name), info }] });
   assert.deepEqual(g.steps().slice(-2), ['mobs', 'mobs-sketch']);
@@ -229,15 +257,15 @@ test('one sheet of the whole side, up to three kept, each with what it is and do
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(g.state.walkStep, 'mobs-sketch');
   assert.deepEqual(g.calls[0][1].kinds.map((k) => k.name), ['Patrol roller']);
-  for (const i of [0, 2, 3, 4]) g.actions.walkSketchPick(i, 'mobs');
-  assert.equal(g.w.mobSketch.kept.length, 3);
+  for (const i of [0, 2, 3, 4, 5]) g.actions.walkSketchPick(i, 'mobs');
+  assert.equal(g.w.mobSketch.kept.length, 4);
   const list = W.mobsOf(g.state);
-  assert.deepEqual(list.map((x) => [x.name, x.pics.length]), [['Patrol roller', 1], ['Kind 2', 1], ['Kind 3', 1]], 'another kind on the same side is one more type');
-  assert.equal(W.mobsChanged(g.w), false);
+  assert.deepEqual(list.map((x) => [x.name, x.pics.length]), [['Patrol roller', 1], ['Kind 2', 1], ['Kind 3', 1], ['Kind 4', 1]], 'another kind on the same side is one more type');
+  assert.equal(W.castChanged(g.w, 'mobs'), false);
   g.actions.walkMobPick(MOBS[1]);
-  assert.equal(W.mobsChanged(g.w), true);
+  assert.equal(W.castChanged(g.w, 'mobs'), true);
   g.actions.walkMobLetGo(g.w.mobSketch.kept[0].src);
-  assert.equal(g.w.mobSketch.kept.length, 2);
+  assert.equal(g.w.mobSketch.kept.length, 3);
 });
 
 /* ------------------------------- the boss ------------------------------- */

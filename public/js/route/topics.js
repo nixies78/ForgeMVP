@@ -120,6 +120,10 @@ export const TOPICS = [
   { topic: 'activity', label: 'What players do and who they control', verdict: 'one',
     asks: ['v2:activity', 'v2:control', 'v2:movement', 'v2:characters', 'v2:tasks', 'v2:turnOrder'],
     note: 'Activity is the what; control and movement are the who and how.' },
+  { topic: 'player-story', label: 'Who the player plays, and the story', verdict: 'detail',
+    asks: ['v2:hero', 'v2:story'],
+    adds: { 'v2:story': 'How set the story is. It does not follow from who you play: a set story can have a character you make.' },
+    note: 'v2 control is how many things the player moves; hero is who they are. "Set the scene" then asks about that person, or not at all.' },
   { topic: 'feel-tuning', label: 'Genre feel sliders (pace, harshness, strictness)', verdict: 'detail',
     asks: [
       'v2:feel.board-puzzle.pace', 'v2:feel.platformer.forgiving', 'v2:feel.action-rpg.harsh', 'v2:feel.card-game.punishing',

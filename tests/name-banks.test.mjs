@@ -177,7 +177,8 @@ test('"Describe your own" uses the creator\'s words; "Not sure yet" and a brand 
   const own = namePools(banks, record(OWN_SETTING, 'combat_box_fights', { settingText: 'a floating market above the clouds' }));
   for (const tone of TONES) {
     assert.ok(own[tone].some((n) => n.includes('Floating Market')), `${tone} has a name with the creator's place`);
-    assert.ok(own[tone].some((n) => banks.generic[tone].includes(n)), `${tone} also has generic names`);
+    assert.ok(!own[tone].some((n) => banks.generic[tone].includes(n)), `${tone}: "Legends Rise" says nothing about their place`);
+    assert.ok(own[tone].length >= 4, `${tone} has others to show`);
   }
   const open = namePools(banks, record(OPEN_SETTING));
   for (const tone of TONES) for (const n of banks.generic[tone]) assert.ok(open[tone].includes(n) || TONES.some((t) => open[t].includes(n)));
