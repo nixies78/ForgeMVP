@@ -58,39 +58,68 @@ test('the pictures the pages show are in the project', async () => {
 
 /* ------------------------------- the six drawn ones ------------------------------- */
 
-const FACTS = { kind: 'cosy farming game', line: 'a game where you grow huge vegetables', fans: 'put on mugs', mood: 'warm, funny, proud', colours: 'cream letters, leaf green, orange', light: 'cream', accent: 'orange', voice: 'Warm and round',
-  pictures: ['A giant pumpkin', 'A muddy spade', 'A proud snail', 'A greenhouse'], shapes: ['They are heavy and round. They lean on each other.', 'They are tall and thin. They end in leaves.'],
-  traditions: [{ name: '1950s seed packets', how: 'seed packets of the 1950s were lettered, round and sunny.' }, { name: 'Village show signs', how: 'signs at a village show were painted, by hand and proud.' }] };
+const PLAN = { line: 'A game where you grow huge vegetables', logos: Array.from({ length: 6 }, (_, i) => ({ way: 'a', idea: `idea ${i}`, brief: 'Big Veg in round letters' })) };
+const ASK = { name: 'Big Veg', about: 'grow huge vegetables', palette: ['#14120C', '#D9431E', '#F4EFD2'], age: 7 };
 
-test('six logos: four finished products, a tradition and letter shapes, and each gives the name as it is', () => {
-  const nine = words.firstFor(words.cleanFacts(FACTS, 'Big Veg'));
-  const count = (way) => nine.filter((x) => x.way === way).length;
-  assert.deepEqual([nine.length, count('product'), count('tradition'), count('letters')], [6, 4, 1, 1]);
-  assert.ok(nine.every((x) => x.ask.includes('"Big Veg"') && !x.ask.includes('B-I-G') && x.idea));
-  assert.equal(words.cleanFacts({ ...FACTS, pictures: ['one'] }, 'Big Veg'), null);
-  assert.equal(words.cleanFacts(null, 'x'), null);
+test('six kinds of logo, no two of which can be lettered the same way, and four of them in one ink', () => {
+  assert.deepEqual(words.KINDS.map(([k]) => k), ['plain', 'symbol', 'badge', 'hand', 'thin', 'full']);
+  const all = Object.values(words.POOL).flat();
+  assert.equal(new Set(all).size, all.length);
+  for (const [k, l] of Object.entries(words.POOL)) assert.ok(l.length >= 11, k);
+  assert.ok(words.POOL.plain.filter((x) => /slice/.test(x)).length === 1 && words.POOL.hand.filter((x) => /brush/.test(x)).length === 2, 'sliced capitals and brushes are a few among many');
+  assert.deepEqual(words.inkOf(ASK), [0, 2, 3, 4]);
+  const o = { ...ASK, mono: false }, ways = words.KINDS.map(([k]) => words.waysFor(k, o.name)), plan = words.planPrompt(o, ways), sheet = words.sheetPrompt(o, PLAN);
+  assert.match(plan, /GAME NAME \(exact\): Big Veg/);
+  assert.match(sheet, /exactly "Big Veg"/);
+  assert.equal(sheet.match(/One flat solid black ink/g).length, 4);
+  const grey = { ...ASK, single: true };
+  assert.deepEqual(words.inkOf(grey), [0, 1, 2, 3, 4], 'a game with no colour gets none');
+  assert.match(words.sheetPrompt(grey, PLAN), /no colour anywhere/);
   assert.deepEqual([['BIG VEG', 'Big Veg'], ['B-I-G VEG', 'Big Veg'], ['CO-OP', 'Co-op'], ['BIG VEGG', 'Big Veg']].map(([a, b]) => words.same(a, b)), [true, false, true, false]);
 });
 
-/* A cream block with a hole in it on a flat blue backdrop: what the artist of the first six sends. */
-const flat = (paint = () => null, w = 60, h = 40) => { const px = new Uint8Array(w * h * 3); for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) px.set(paint(x, y) || [18, 110, 240], (y * w + x) * 3); return C.writePng({ w, h, n: 3, px }); };
-const block = (x, y) => (x > 12 && x < 48 && y > 8 && y < 32 && !(x > 26 && x < 34 && y > 16 && y < 24) ? [245, 235, 210] : null);
-const PNG = flat(block);
+test('"six others": a way that was shown is not offered again until all have been, and the ideas are told', () => {
+  let shown = [];
+  for (let i = 0; i < 4; i += 1) { const now = words.waysFor('plain', 'Big Veg', shown).map((x) => x.id); assert.equal(now.length, 3); assert.ok(!now.some((x) => shown.includes(x)), `${now} after ${shown}`); shown = [...shown, ...now]; }
+  const every = words.POOL.plain.map((_, i) => `plain-${i}`);
+  assert.deepEqual(words.waysFor('plain', 'Big Veg', every).map((x) => x.id), every.slice(0, 3), 'the oldest come back first');
+  assert.notDeepEqual(words.waysFor('hand', 'Big Veg'), words.waysFor('hand', 'Night Desk'), 'another game, other ways');
+  const o = D.cleanLogoAsk({ ...ASK, shown: ['plain-3', '<b>', 7], seen: ['A trowel stamp', ''] });
+  assert.deepEqual([o.shown, o.seen], [['plain-3'], ['A trowel stamp']]);
+  assert.match(words.planPrompt(o, words.KINDS.map(([k]) => words.waysFor(k, o.name, o.shown)), o.seen), /ALREADY SHOWN[^\n]*A trowel stamp/);
+});
+
+test('the flat coloured letters are the colour of the game that can be read on dark and on white', () => {
+  assert.equal(words.letterColour(['#101014', '#0B1E4A', '#F5F7FA', '#D9431E'], false), '#D9431E');
+  assert.equal(words.letterColour(['#000000', '#888888', '#FFFFFF', '#E8E337'], true), '#E8E337');
+  assert.equal(words.letterColour(['#000000', '#888888', '#FFFFFF'], true), null);
+});
+
+test('more of an illustrated one: only the first keeps the whole picture', () => {
+  assert.deepEqual(words.stepsFor('full').map(([, , s]) => s), ['full', 'full', 'flat', 'ink', 'flat', 'full']);
+  const o = { ...ASK, style: 'ink', mono: true };
+  assert.match(words.moreSheetPrompt(o, { colour: false, logos: PLAN.logos }), /Black, white and grey only/);
+  assert.doesNotMatch(words.moreSheetPrompt(o, { colour: true, logos: PLAN.logos }), /Black, white and grey only/, 'unless they asked for a colour');
+});
+
+/* Six blocks with a hole on a see-through sheet: what the artist sends. */
+const PNG = (() => { const w = 300, h = 200, px = new Uint8Array(w * h * 4); for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) { const X = x % 100, Y = y % 100; if (X > 14 && X < 86 && Y > 30 && Y < 70 && !(X > 40 && X < 60 && Y > 44 && Y < 56)) px[(y * w + x) * 4 + 3] = 255; } return C.writePng({ w, h, n: 4, px }); })();
 const env = { GENMEDIA_API_KEY: 'test', GENMEDIA_BASE_URL: 'https://example.test/api', FORGE_LOGOS: 'on' };
-function studio({ facts = FACTS, reads = () => 'BIG VEG', fail = () => false } = {}) {
+function studio({ facts = PLAN, reads = () => 'BIG VEG', fail = () => false } = {}) {
   const seen = { asks: [], reads: 0 };
   return { seen, async text(model, prompt) { if (prompt === words.READ_PROMPT) return { read: reads(seen.reads++) }; return facts; }, async image(ask) { seen.asks.push(ask); if (fail(seen.asks.length)) throw new Error('no'); return PNG; }, async upload() { return 'x'; } };
 }
 const make = async (s, body = {}, more = {}) => { const said = []; const last = await D.createLogoDraw({ env, studio: s, ...more }).make({ step: 'first', name: 'Big Veg', palette: ['#14120C', '#D9431E', '#F4EFD2'], ...body }, 'me', (x) => said.push(x)); return { said, last }; };
 
-test('a press draws six, a misspelt one is drawn again, and the page hears each as it is ready', async () => {
+test('a press is one picture; a misspelt logo is not shown and is drawn again alone', async () => {
   const s = studio({ reads: (n) => (n === 0 ? 'BIG VEGG' : 'BIG VEG') });
   const { said, last } = await make(s);
   assert.equal(last.done, true);
   assert.equal(said[0].ideas.length, 6);
   assert.equal(said.filter((x) => x.wrong).length, 1);
-  assert.equal(s.seen.asks.length, 7);
-  assert.equal(new Set(said.filter((x) => x.image).map((x) => x.i)).size, 6);
+  assert.equal(s.seen.asks.length, 2);
+  assert.equal(said.filter((x) => x.image).length, 6);
+  assert.ok(said.findIndex((x) => x.wrong) > said.findLastIndex((x) => x.image && x.i !== 0), 'the five good ones come first, together');
 });
 
 test('nothing is drawn without a name, for a hateful one, when it is off, or past the limit for a day', async () => {

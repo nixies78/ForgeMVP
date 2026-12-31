@@ -5,6 +5,25 @@
 const canvas = (width, height) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) });
 async function open(src) { const im = new Image(); im.src = src; await im.decode(); return im; }
 
+/** A logo in one ink is kept white, for a dark ground. This is the same one in black, for a pale ground. */
+export async function turned(src, type = 'image/webp') {
+  const im = await open(src), c = canvas(im.naturalWidth, im.naturalHeight), g = c.getContext('2d');
+  g.drawImage(im, 0, 0);
+  g.globalCompositeOperation = 'source-in'; g.fillStyle = '#0C0C0E'; g.fillRect(0, 0, c.width, c.height);
+  return c.toDataURL(type, 0.92);
+}
+/** Is this part of a painted picture so pale that a white logo would be lost on it? x, y, w, h: parts of one. */
+export function paleThere(cv, x, y, w, h) {
+  try {
+    const c = canvas(48, 27), g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(cv, cv.width * x, cv.height * y, cv.width * w, cv.height * h, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255;
+    return sum / (d.length / 4) > 0.62;
+  } catch { return false; }
+}
+
 /** The ground a logo can be seen on: dark for a pale one, pale for a dark one. A pale logo was gone on the white document (2026-12-31). */
 export function groundOf(im) {
   try {

@@ -60,7 +60,7 @@ import { agreeLook } from '../look-match.js';
 import { carryWorld, lookPartOf, worldPartOf } from '../world-words.js';
 import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, walkActions, walkStepOf, worldPicOf, lastSettled } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
-import { groundOf } from '../look/logo-picture.js';
+import { groundOf, turned } from '../look/logo-picture.js';
 import { lookForDocument } from './screens/walk-look.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
@@ -1576,7 +1576,7 @@ function createActions(ctx) {
           images = await mockJpegs({ lib: ctx.lib, record: input.record || recordFromState(state), name: input.record.name || 'Your Game', own: doc.mock.own || null }).catch(() => ({}));
           Object.assign(images, await pictureJpegs(doc));
           if (doc.cover.photo) Object.assign(images, await pictureJpegs({ sections: [{ blocks: [{ type: 'pictures', items: [{ src: doc.cover.photo, key: 'Cover', shape: 595 / 500 }] }] }] }));
-          if (doc.cover.logo) Object.assign(images, await pictureJpegs({ sections: [{ blocks: [{ type: 'pictures', items: [{ src: doc.cover.logo, key: 'CoverLogo', ground: doc.cover.logoGround }] }] }] }));
+          if (doc.cover.logo) Object.assign(images, await pictureJpegs({ sections: [{ blocks: [{ type: 'pictures', items: [{ src: doc.cover.logo, key: 'CoverLogo', ground: doc.cover.logoGround, turn: doc.cover.logoTurn }] }] }] }));
           if (doc.cover.pic) {
             const { coverJpeg } = await import('../gdd-cover-art.js');
             const jpeg = await coverJpeg(doc.cover.pic.src, doc.cover.tones).catch(() => null);
@@ -2867,7 +2867,7 @@ async function pictureJpegs(doc) {
   await Promise.all(items.filter((x) => x.src).map(async (x) => {
     try {
       const img = new Image();
-      img.src = x.src;
+      img.src = x.turn ? await turned(x.src) : x.src;
       await img.decode();
       /* `shape`: cut from the middle to this many wide for one high (the cover). */
       const w = Math.min(img.naturalWidth, Math.round(img.naturalHeight * (x.shape || Infinity))), left = (img.naturalWidth - w) / 2;

@@ -1,26 +1,11 @@
 /**
- * logo-cut.mjs - takes the plain backdrop off a drawn logo, for a model that cannot make a see-through picture (2026-12-31, FLUX 3 Klein).
+ * logo-cut.mjs - six logos out of one picture, and a logo in one ink for a dark or a pale ground (2026-12-31).
  *
- * The artist is asked for one flat, very strong colour the game does not use (backdropFor). How much of that colour is in a pixel then says how much
- * of the backdrop shows through it, so holes in letters and soft edges come out right, with nothing of the colour left in them:
- * a pixel is a mix of the logo and the backdrop, and the mix is taken apart. A glow painted on the backdrop is taken off with it: it would be a stain
- * on any other colour. No dependencies: small PNG reading and writing. No network.
+ * The artist draws six logos on one see-through sheet, three across and two down (logo-draw.mjs). They are cut apart by their shapes and not along
+ * straight lines, so a brush stroke may lean over into the next space without losing its end. A logo in one ink becomes pure white on nothing: the page
+ * turns it black by itself where the ground is pale. No dependencies: small PNG reading and writing. No network.
  */
 import zlib from 'node:zlib';
-
-/* over(r, g, b): how much more of the backdrop's colour there is than a neutral pixel could have. */
-export const BACKDROPS = {
-  blue: { hex: '#0000FF', say: 'pure bright blue', over: (r, g, b) => b - Math.max(r, g), words: /\b(?:blue|navy|indigo|cobalt|azure|cyan|sky|sea|ocean|ice|icy|water)\b/i },
-  green: { hex: '#00FF00', say: 'pure bright green', over: (r, g, b) => g - Math.max(r, b), words: /\b(?:green|lime|emerald|mint|olive|teal|jade|slime|leaf|leaves|leafy|grass|moss|vines?|jungle|forest)\b/i },
-  magenta: { hex: '#FF00FF', say: 'pure bright magenta', over: (r, g, b) => Math.min(r, b) - g, words: /\b(?:pink|magenta|purple|violet|plum|lilac|lavender|mauve|fuchsia|rose)\b/i }
-};
-const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-
-/** The backdrop that is furthest from the game's colours (a trace, as in a near black, does not count), and is not in the words the artist gets. Magenta comes last: this artist paints it as pink. */
-export function backdropFor(palette = [], words = '') {
-  const score = (k) => Math.max(0.12, ...palette.map((h) => BACKDROPS[k].over(...rgb(h)) / 255)) + (BACKDROPS[k].words.test(words) ? 0.35 : 0) + (k === 'magenta' ? 0.25 : 0);
-  return Object.keys(BACKDROPS).sort((a, b) => score(a) - score(b))[0];
-}
 
 const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = (b) => { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -64,60 +49,95 @@ export function onGrey(buf, step = 2, grey = 110) {
   return writePng({ w, h, n: 3, px });
 }
 
-const EMPTY = 0.9, SOLID = 0.05, NEAR = 5, SOFT = 2;
+const SEEN = 40;
 /**
- * The logo without its backdrop, as a see-through PNG, or null when there is no such backdrop to take off (the artist painted a scene, or ran the logo
- * over the edges), so that the caller can have it drawn again.
+ * The logos on a see-through sheet, left to right and top to bottom: [{ png } or { why }] for each space.
+ * why: 'empty' (nothing there), 'joined' (it touches the one next to it), 'cut' (it runs off the picture). null when the picture is not see-through.
  */
-export function cutOut(buf, kind) {
-  const im = readRgb(buf), { over } = BACKDROPS[kind] || BACKDROPS.green;
-  if (!im) return null;
-  const { w, h, n, px } = im, at = (x, y) => (y * w + x) * n;
-  /* The backdrop as it was really painted: the middle value along the edges. */
-  const edge = [];
-  for (let x = 0; x < w; x += 2) edge.push(at(x, 1), at(x, h - 2));
-  for (let y = 0; y < h; y += 2) edge.push(at(1, y), at(w - 2, y));
-  const is = edge.filter((i) => over(px[i], px[i + 1], px[i + 2]) > 45);
-  if (is.length < edge.length * 0.9) return null;
-  const mid = (k) => { const v = is.map((i) => px[i + k]).sort((a, b) => a - b); return v[v.length >> 1]; };
-  const back = [mid(0), mid(1), mid(2)], full = over(...back);
-  if (full < 55) return null;
-  const size = w * h, part = new Float32Array(size), far = new Uint8Array(size).fill(NEAR + 1), off = new Uint8Array(size).fill(9);
-  /* Much darker than the backdrop is ink, an outline mostly, however much it leans to the backdrop's colour: it stays, without the tint. */
-  const deep = Math.max(...back) * 0.42, ink = (i) => Math.max(px[i], px[i + 1], px[i + 2]) < deep;
-  for (let p = 0; p < size; p += 1) { const i = p * n; part[p] = ink(i) ? 0 : Math.max(0, over(px[i], px[i + 1], px[i + 2]) / full); if (part[p] >= EMPTY) far[p] = 0; if (part[p] <= SOLID) off[p] = 0; }
-  /* How many steps each pixel is from the backdrop: only next to it is a hint of its colour the backdrop's doing. */
-  const spread = (far) => {
-    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) { const p = y * w + x; if (x && far[p - 1] + 1 < far[p]) far[p] = far[p - 1] + 1; if (y && far[p - w] + 1 < far[p]) far[p] = far[p - w] + 1; }
-    for (let y = h - 1; y >= 0; y -= 1) for (let x = w - 1; x >= 0; x -= 1) { const p = y * w + x; if (x < w - 1 && far[p + 1] + 1 < far[p]) far[p] = far[p + 1] + 1; if (y < h - 1 && far[p + w] + 1 < far[p]) far[p] = far[p + w] + 1; }
-  };
-  spread(far); spread(off);
-  /* Each pixel on an edge knows the nearest one well inside the shape: that is the colour the edge is made of. */
-  const from = new Int32Array(size).fill(-1), step = new Uint8Array(size).fill(255);
-  for (let p = 0; p < size; p += 1) if (far[p] >= 3 && part[p] <= 0.12) { from[p] = p; step[p] = 0; }
-  const pull = (p, q) => { if (step[q] + 1 < step[p]) { step[p] = step[q] + 1; from[p] = from[q]; } };
-  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) { const p = y * w + x; if (x) pull(p, p - 1); if (y) pull(p, p - w); }
-  for (let y = h - 1; y >= 0; y -= 1) for (let x = w - 1; x >= 0; x -= 1) { const p = y * w + x; if (x < w - 1) pull(p, p + 1); if (y < h - 1) pull(p, p + w); }
-  const out = new Uint8Array(size * 4), tint = [[1, 2], [0, 2], [0, 1]], strong = back.map((v) => v > Math.min(...back) + full * 0.8);
-  let seen = 0;
-  for (let p = 0; p < size; p += 1) {
-    const i = p * n, o = p * 4, see = part[p];
-    if (see >= EMPTY) continue;
-    let a = see <= SOLID || (far[p] > NEAR && see < 0.3) ? 1 : 1 - Math.min(1, see), c = null;
-    if (far[p] <= 3 && from[p] >= 0 && step[p] <= 5) {
-      const s = from[p] * n; let top = 0, low = 0, miss = 0;
-      for (let k = 0; k < 3; k += 1) { const d = px[s + k] - back[k]; top += (px[i + k] - back[k]) * d; low += d * d; }
-      const t = Math.max(0, Math.min(1, top / (low || 1)));
-      for (let k = 0; k < 3; k += 1) miss = Math.max(miss, Math.abs(px[i + k] - (t * px[s + k] + (1 - t) * back[k])));
-      /* Only when it really is a mix of those two: a thin outline in a third colour is left to the way below. */
-      if (miss < 34) { a = t > 0.96 ? 1 : t; if (a < 1) c = [px[s], px[s + 1], px[s + 2]]; }
+export function cutSheet(buf, cols = 3, rows = 2) {
+  const im = readRgb(buf);
+  if (!im || im.n !== 4) return null;
+  const { w, h, px } = im, q = 2, W = Math.ceil(w / q), H = Math.ceil(h / q), on = new Uint8Array(W * H);
+  let full = 0;
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (px[(y * w + x) * 4 + 3] > SEEN) { on[(y >> 1) * W + (x >> 1)] = 1; full += 1; }
+  if (full > w * h * 0.8) return null;
+  /* Every separate shape, with the space its middle is in. */
+  const of = new Int32Array(W * H), shapes = [null], stack = new Int32Array(W * H), cw = W / cols, ch = H / rows, n = cols * rows;
+  for (let s = 0; s < W * H; s += 1) {
+    if (!on[s] || of[s]) continue;
+    const id = shapes.length, c = { size: 0, sx: 0, sy: 0, x0: W, x1: 0, y0: H, y1: 0, by: new Uint32Array(n) };
+    let top = 0; stack[top++] = s; of[s] = id;
+    while (top) {
+      const i = stack[--top], x = i % W, y = (i / W) | 0;
+      c.size += 1; c.sx += x; c.sy += y; c.by[Math.min(rows - 1, (y / ch) | 0) * cols + Math.min(cols - 1, (x / cw) | 0)] += 1;
+      if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
+      for (let dy = -1; dy < 2; dy += 1) for (let dx = -1; dx < 2; dx += 1) { const X = x + dx, Y = y + dy, k = Y * W + X; if (X >= 0 && Y >= 0 && X < W && Y < H && on[k] && !of[k]) { of[k] = id; stack[top++] = k; } }
     }
-    const keep = a < 1 ? a * Math.max(0, Math.min(1, 1 - (off[p] - SOFT) / 3)) : 1;
-    if (keep < 0.03) continue;
-    seen += 1;
-    for (let k = 0; k < 3; k += 1) out[o + k] = c ? c[k] : Math.max(0, Math.min(255, Math.round((px[i + k] - (1 - a) * back[k]) / a)));
-    if (ink(i)) for (let k = 0; k < 3; k += 1) if (strong[k]) out[o + k] = Math.min(out[o + k], Math.round((px[i + k] + 2 * Math.max(...tint[k].filter((q) => !strong[q]).map((q) => px[i + q]))) / 3));
-    out[o + 3] = Math.round(keep * 255);
+    c.at = Math.min(rows - 1, (c.sy / c.size / ch) | 0) * cols + Math.min(cols - 1, (c.sx / c.size / cw) | 0);
+    shapes.push(c);
   }
-  return seen > size * 0.03 ? writePng({ w, h, n: 4, px: out }) : null;
+  const box = Array.from({ length: n }, () => null), why = Array(n).fill('');
+  for (const c of shapes.slice(1)) {
+    if (c.size < 6) continue;
+    /* One shape with a good part of itself in two spaces, or wider than a space can hold, is two logos that touch. */
+    const wide = c.x1 - c.x0 > cw * 1.3 || c.y1 - c.y0 > ch * 1.3;
+    if (n > 1) c.by.forEach((v, k) => { if (k !== c.at && v > c.size * (wide ? 0.08 : 0.3) && v > cw * ch * 0.01) { why[k] = 'joined'; why[c.at] = 'joined'; } });
+    if (c.size > 40 && (!c.x0 || !c.y0 || c.x1 >= W - 1 || c.y1 >= H - 1)) why[c.at] = why[c.at] || 'cut';
+    const b = box[c.at] || (box[c.at] = { x0: W, x1: 0, y0: H, y1: 0 });
+    b.x0 = Math.min(b.x0, c.x0); b.x1 = Math.max(b.x1, c.x1); b.y0 = Math.min(b.y0, c.y0); b.y1 = Math.max(b.y1, c.y1);
+  }
+  return box.map((b, k) => {
+    if (why[k]) return { why: why[k] };
+    if (!b || (b.x1 - b.x0) * (b.y1 - b.y0) < cw * ch * 0.02) return { why: 'empty' };
+    const pad = 16, X = Math.max(0, b.x0 * q - pad), Y = Math.max(0, b.y0 * q - pad), wide = Math.min(w, (b.x1 + 1) * q + pad) - X, high = Math.min(h, (b.y1 + 1) * q + pad) - Y, out = new Uint8Array(wide * high * 4);
+    for (let y = 0; y < high; y += 1) for (let x = 0; x < wide; x += 1) {
+      const i = ((Y + y) * w + X + x) * 4;
+      if (!px[i + 3]) continue;
+      /* Its own shapes and their soft edges, and nothing of a neighbour that leans in. */
+      const gx = (X + x) >> 1, gy = (Y + y) >> 1; let mine = false;
+      for (let dy = -1; dy < 2 && !mine; dy += 1) for (let dx = -1; dx < 2; dx += 1) { const s = gx + dx >= 0 && gy + dy >= 0 && gx + dx < W && gy + dy < H ? shapes[of[(gy + dy) * W + gx + dx]] : null; if (s && s.at === k && s.size >= 6) { mine = true; break; } }
+      if (mine) out.set(px.subarray(i, i + 4), (y * wide + x) * 4);
+    }
+    return { png: writePng({ w: wide, h: high, n: 4, px: out }) };
+  });
+}
+
+/* Half see-through dirt the artist left becomes nothing, and nearly solid letters become solid. */
+const firm = (a) => Math.max(0, Math.min(255, Math.round((a - 90) * 2.32)));
+
+/** A flat logo in colour, with clean edges and no smudges round it. null when it cannot be read. */
+export function solid(buf) {
+  const im = readRgb(buf);
+  if (!im || im.n !== 4) return null;
+  for (let i = 3; i < im.px.length; i += 4) im.px[i] = firm(im.px[i]);
+  return writePng(im);
+}
+
+/** A logo in one ink as white on nothing: paper that was filled in white is see-through again. null when it cannot be read. One that came out pale already is left pale. */
+export function oneInk(buf) {
+  const im = readRgb(buf);
+  if (!im || im.n !== 4) return null;
+  const { px } = im, out = new Uint8Array(px.length), light = (i) => (0.3 * px[i] + 0.59 * px[i + 1] + 0.11 * px[i + 2]) / 255;
+  let dark = 0, all = 0;
+  for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) { all += 1; if (light(i) < 0.5) dark += 1; }
+  const pale = dark < all * 0.12;
+  for (let i = 0; i < px.length; i += 4) { if (!px[i + 3]) continue; const v = light(i); out[i] = out[i + 1] = out[i + 2] = 255; out[i + 3] = firm(px[i + 3] * (pale ? v : 1 - v) * 1.05); }
+  return writePng({ w: im.w, h: im.h, n: 4, px: out });
+}
+
+/** A white logo in one ink as the same in black, still on nothing. */
+export function onBlack(buf) {
+  const im = readRgb(buf);
+  if (!im || im.n !== 4) return buf;
+  for (let i = 0; i < im.px.length; i += 4) im.px[i] = im.px[i + 1] = im.px[i + 2] = 0;
+  return writePng(im);
+}
+
+/** A flat logo on white paper, one in one ink as black: on nothing the artist does not see it, or misses what is cut out of a letter. The picture itself when it cannot be read. */
+export function onPaper(buf, ink = true) {
+  const im = readRgb(buf);
+  if (!im || im.n !== 4) return buf;
+  const px = new Uint8Array(im.w * im.h * 3);
+  for (let p = 0; p < im.w * im.h; p += 1) { const a = im.px[p * 4 + 3]; for (let k = 0; k < 3; k += 1) px[p * 3 + k] = ink ? 255 - a : Math.round((im.px[p * 4 + k] * a) / 255 + 255 - a); }
+  return writePng({ w: im.w, h: im.h, n: 3, px });
 }

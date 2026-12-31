@@ -1,8 +1,13 @@
 /**
  * logo-draw.mjs - six logos for the creator's game, six more like the one they picked, and the finished one (2026-12-31, the design walk's logo page).
  *
- * The first six are drawn by FLUX 3 Klein, a small and cheap model, on a flat backdrop that is taken off here (logo-cut.mjs); "more like this" and the
- * finished one by GPT Image 2.6 Flare, which works from the picked logo. About $0.06 for the first six, words and spelling check included.
+ * GPT Image 2.6 Flare draws all of it. Six logos are ONE picture, cut apart here (logo-cut.mjs): four in one ink and two in the game's colours, each a
+ * fixed kind (logo-words.mjs). About $0.07 a set and half a minute, with the plan and both spelling checks. "More like this" is such a sheet too, made
+ * from the picked logo, and the finished one is that logo again, large.
+ *
+ * Every name is read twice, on a dark ground and on a white one: each lets through what the other shows, and together they found every mistake of a test
+ * with none of 42 good logos refused (a stronger reader on one ground missed some, and took up to 28 seconds). A flat one is also asked about letter by letter. A logo that is misspelt, touches its neighbour or cannot be cut out is
+ * never shown: it is drawn again by itself, once, for two of a set at most, and if that is wrong too the set shows without it.
  *
  * It costs real money, so:
  *   - FORGE_LOGOS is the switch: 'on' draws, anything else does not, and without it nothing is drawn. Only the local --live copy draws without being told
@@ -16,9 +21,11 @@
  * Which service draws follows the site's own provider switch (genmedia.mjs): GenMedia, or OpenRouter, and that one only on the live site (K_SERVICE).
  *
  * GET  /api/logo -> { on }
- * POST /api/logo { step: 'first' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, change, why, kind, job, resume }
- *   -> one JSON object a line, as each thing is ready, so the page can show a logo the moment it is drawn:
- *      { ideas: [6] }   { i, image: 'data:image/png;base64,...' }   { i, wrong: true } (misspelt, a new one is coming)   { done: true, left }
+ * POST /api/logo { step: 'first' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, style, mono, shown, seen, change, why, kind, job, resume }
+ *   style and mono: how the picked logo was made, as it was sent; shown and seen: the ways and ideas this game was shown before.
+ *   -> one JSON object a line, as each thing is ready:
+ *      { ideas: [6] }   { i, wrong: 'letters' | 'cut' } (not shown, it is drawn again)   { i, image: null } (it did not come out)   { done: true, left }
+ *      { i, image: 'data:image/png;base64,...', style: 'ink' | 'flat' | 'full', mono, way }. ink is white on nothing: the page turns it black on a pale ground.
  *   job is a word of the page's own for this drawing; with resume: true it only picks that one up, or says { ok: false, reason: 'gone' }.
  *   or { ok: false, reason: 'off' | 'busy' | 'empty' | 'unsafe' | 'daily' | 'visitor' | 'more' | 'finish' | 'failed' } when nothing was drawn.
  * No error or log line says where the picture service is, what it answered, or anything of a key.
@@ -26,20 +33,25 @@
 import crypto from 'node:crypto';
 import { clientAddress, createLimiter, genmediaBase, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { bucketStore } from './feedback.mjs';
-import { backdropFor, cutOut, onGrey } from './logo-cut.mjs';
-import { READ_PROMPT, clean, cleanFacts, factsPrompt, finishPrompt, firstFor, same, versionPrompt, versionsPrompt } from './logo-words.mjs';
+import { cutSheet, oneInk, onBlack, onGrey, onPaper, solid } from './logo-cut.mjs';
+import { KINDS, READ_PROMPT, clean, finishPrompt, inkOf, letterColour, lostLetter, moreOnePrompt, moreSheetPrompt, onePrompt, outlinePrompt, planPrompt, same, sheetPrompt, stepsFor, versionsPrompt, waysFor } from './logo-words.mjs';
 
 export const LOGO_PATH = '/api/logo';
-export const FIRST_MODEL = 'flux-3-klein', LOGO_MODEL = 'gpt-image-2.6-flare', LOGOS = 6;
+export const LOGO_MODEL = 'gpt-image-2.6-flare', LOGOS = 6;
 const PLAN_MODEL = 'gemini-3.8-flash', READ_MODEL = 'gemini-3.5-flash-lite';
-const FIRST = { first: true }, ONE = { size: '1536x1024', quality: 'high' }, FINISH = { size: '3840x2160', quality: 'high' };
+const SHEET = { size: '1536x1024', quality: 'high' }, ALONE = { size: '1024x1024', quality: 'medium' }, FINISH = { size: '3840x2160', quality: 'high' };
+/* The same as a shape, for a service that turns the size in pixels down. */
+const SHAPE = { '1536x1024': '3:2', '1024x1024': '1:1', '3840x2160': '16:9' };
 const MAX_BODY = 6 * 1024 * 1024;
-/* How many of a set are drawn again when misspelt or when the backdrop will not come off, so that a press cannot creep up. */
-const REDRAWN = { first: 2, more: 1, finish: 1 };
-/* Dollars, as listed on 31 December 2026: used where the service does not say itself what a call cost. */
-const COST = { first: 0.009, one: 0.05, finish: 0.13, plan: 0.005, read: 0.0007 };
-/** The most one press can cost: set aside before it starts. */
-export const MOST = { first: 0.10, more: 0.45, finish: 0.40 };
+/* How many of a set are drawn again, so that a press cannot creep up. */
+const REDRAWN = 2;
+/* A sheet with fewer good logos than this is drawn again whole, once: cheaper than one by one. */
+const ENOUGH = 4;
+/* Dollars, as listed on 31 December 2026: used where the service does not say itself what a call cost. more: with the picked logo sent along. */
+const COST = { sheet: 0.05, more: 0.06, one: 0.02, finish: 0.13, plan: 0.01, read: 0.0007 };
+const READ = 3 * COST.read, up = (v) => Math.ceil(v * 100 - 1e-6) / 100, SET = (sheet) => up(2 * COST.plan + 2 * sheet + REDRAWN * COST.one + (LOGOS + REDRAWN) * READ);
+/** The most one press can cost, everything that may be done twice included: set aside before it starts. */
+export const MOST = { first: SET(COST.sheet), more: SET(COST.more), finish: up(3 * COST.finish + 2 * READ) };
 
 export const logosOn = (env = process.env, local = false) => {
   const v = String(env.FORGE_LOGOS || '').trim().toLowerCase();
@@ -71,7 +83,7 @@ function genmediaStudio({ env, fetchImpl, pollMs, timeoutMs }) {
   return {
     async text(model, prompt, refs = [], maxTokens = 4000) { return parseJsonReply((await run({ provider_id: model, prompt, params: { thinking_level: 'LOW', max_output_tokens: maxTokens }, ...(refs.length ? { reference_images: refs } : {}) })).text); },
     async image(prompt, params, refs = []) {
-      const m = await run({ prompt, ...(params.first ? { provider_id: 'fal:blackforestlabs/flux-3/klein/text-to-image', params: { image_size: 'landscape_4_3', output_format: 'png' } } : { provider_id: LOGO_MODEL, params: { ...params, background: 'transparent', output_format: 'png' } }), ...(refs.length ? { reference_images: refs } : {}) });
+      const m = await run({ prompt, provider_id: LOGO_MODEL, params: { ...params, background: 'transparent', output_format: 'png' }, ...(refs.length ? { reference_images: refs } : {}) });
       const d = await call(`/media/download?gcs_uri=${encodeURIComponent(m.gcsuri || m.gcs_uri)}`);
       return Buffer.from(await d.arrayBuffer());
     },
@@ -100,11 +112,14 @@ function openrouterStudio({ env, fetchImpl, timeoutMs }) {
       return parseJsonReply(((((j.choices || [])[0] || {}).message) || {}).content || '');
     },
     async image(prompt, params, refs = [], paid = null) {
-      const input = refs.length ? { input_references: refs.map(seen) } : {}, flare = { model: `openai/${LOGO_MODEL}`, prompt, quality: params.quality, background: 'transparent', output_format: 'png', ...input };
+      const flare = { model: `openai/${LOGO_MODEL}`, prompt, quality: params.quality, background: 'transparent', output_format: 'png', ...(refs.length ? { input_references: refs.map(seen) } : {}) };
       let j;
-      if (params.first) j = await call('/images', { model: 'black-forest-labs/flux-3-image-klein', prompt, resolution: '1K', aspect_ratio: '4:3', output_format: 'png' }, paid);
-      /* Its listing names shapes and not sizes: when the size is turned down (which costs nothing), the shape is asked for. */
-      else try { j = await call('/images', { ...flare, size: params.size }, paid); } catch (e) { if (e.status !== 400) throw e; j = await call('/images', { ...flare, aspect_ratio: params === FINISH ? '16:9' : '3:2' }, paid); }
+      /* This family takes pixels in `size` (its guide, 2026-12-31), but its listing names shapes only. A field that is turned down costs nothing: the shape is
+         asked for then, which gives 1536 by 1024 for the sheet, and after that nothing but the words. */
+      try { j = await call('/images', { ...flare, size: params.size }, paid); } catch (e) {
+        if (e.status !== 400) throw e;
+        try { j = await call('/images', { ...flare, aspect_ratio: SHAPE[params.size] }, paid); } catch (e2) { if (e2.status !== 400) throw e2; const { quality, ...bare } = flare; j = await call('/images', bare, paid); }
+      }
       const b = ((j.data || [])[0] || {}).b64_json;
       if (!b) throw Object.assign(new Error('no picture came back'), { mayCost: true });
       return Buffer.from(b, 'base64');
@@ -171,6 +186,10 @@ export function cleanLogoAsk(b) {
   o.palette = (Array.isArray(b.palette) ? b.palette : []).filter((x) => /^#[0-9a-f]{6}$/i.test(String(x))).slice(0, 6);
   if (o.palette.length < 3) o.palette = ['#101014', '#2F6FED', '#F5F7FA', '#FFB020'];
   o.single = b.single === true;
+  o.style = ['ink', 'flat', 'full'].includes(b.style) ? b.style : 'full';
+  o.mono = o.style === 'ink' || b.mono === true;
+  o.shown = (Array.isArray(b.shown) ? b.shown : []).filter((x) => /^[a-z]+-\d{1,2}$/.test(String(x))).slice(-80);
+  o.seen = (Array.isArray(b.seen) ? b.seen : []).map((x) => clean(x, 70)).filter(Boolean).slice(-24);
   o.age = [3, 7, 12, 16, 18].includes(b.age) ? b.age : 12;
   const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.image || ''));
   o.image = m ? Buffer.from(m[1], 'base64') : null;
@@ -190,49 +209,80 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
 
   /** What a press has cost so far: what the service says, or the list price. A call that failed is not billed, unless we stopped waiting for it. */
   const purse = () => {
-    const p = { cost: 0, out: false, async pay(price, fn) { let said = null; try { const got = await fn((v) => { said = v; }); p.cost += said ?? price; return got; } catch (e) { if (said !== null) p.cost += said; else if (e && e.mayCost) p.cost += price; if (e && e.spent) p.out = true; throw e; } } };
+    const t0 = Date.now();
+    const p = { cost: 0, out: false, took: [], mark(what) { p.took.push(`${what} ${Math.round((Date.now() - t0) / 1000)}s`); }, async pay(price, fn) { let said = null; try { const got = await fn((v) => { said = v; }); p.cost += said ?? price; return got; } catch (e) { if (said !== null) p.cost += said; else if (e && e.mayCost) p.cost += price; if (e && e.spent) p.out = true; throw e; } } };
     return p;
   };
 
-  /** Draws every ask at once and says each as it comes. A misspelt one is drawn once more, for as many as REDRAWN says. */
-  async function drawAll(name, asks, { step, params, refs, backdrop, purse: p }, say) {
-    let again = 0, drawn = 0;
-    const price = step === 'first' ? COST.first : step === 'finish' ? COST.finish : COST.one;
-    const draw = async (ask) => { const b = await p.pay(price, (paid) => studio.image(ask, params, refs, paid)); return backdrop ? cutOut(b, backdrop) : b; };
-    const wrong = async (b) => { try { const seen = await studio.upload(onGrey(b, step === 'finish' ? 5 : step === 'first' ? 1 : 2)), r = await p.pay(COST.read, (paid) => studio.text(READ_MODEL, READ_PROMPT, [seen], 1000, paid)); return Boolean(r && r.read) && !same(r.read, name); } catch { return false; } };
-    await Promise.all(asks.map(async (ask, i) => {
+  /** A flat logo with clean edges, and one in one ink as pure white; an illustrated one as it came. */
+  const tidy = (b, style) => (style === 'ink' ? oneInk(b) : style === 'flat' ? solid(b) : null) || b;
+
+  /** Is the name wrong? Read on dark and on white at once, and a flat one asked about letter by letter; a reading that does not come has no say. One in one ink is white on nothing, so black on the white ground. */
+  async function misspelt(b, style, name, p, step = 1) {
+    const ink = style === 'ink', dark = () => onGrey(b, step, 22), white = () => (ink ? onGrey(onBlack(b), step, 255) : onGrey(b, step, 243)), blind = (r) => Boolean(r && r.read) && !same(r.read, name);
+    const ask = async (on, prompt, wrong) => { try { const seen = await studio.upload(on()); return wrong(await p.pay(COST.read, (paid) => studio.text(READ_MODEL, prompt, [seen], 2000, paid))); } catch { return false; } };
+    return (await Promise.all([ask(dark, READ_PROMPT, blind), ask(white, READ_PROMPT, blind), ...(style === 'flat' ? [ask(white, outlinePrompt(name), lostLetter)] : [])])).some(Boolean);
+  }
+
+  /** One sheet of six, cut, read and said. job: { sheet: the request, alone(i): the request for one, looks: [{ style, mono, way }], refs, price } */
+  async function drawSheet(o, job, p, say) {
+    let cut = null, last = null;
+    const good = (l) => (l ? l.filter((x) => x.png).length : -1);
+    for (let i = 0; i < 2 && good(cut) < ENOUGH; i += 1) {
+      try { const now = cutSheet(await p.pay(job.price, (paid) => studio.image(job.sheet, SHEET, job.refs, paid))); if (good(now) > good(cut)) cut = now; } catch (e) { if (e && e.spent) throw e; last = e; }
+    }
+    p.mark('drawn');
+    if (!cut) throw last || new Error('the sheet was not see-through');
+    let drawn = 0, again = 0;
+    const made = (i, b) => tidy(b, job.looks[i].style), show = (i, b) => { drawn += 1; say({ i, image: png(b), ...job.looks[i] }); };
+    const read = await Promise.all(cut.map(async (x, i) => { const b = x.png ? made(i, x.png) : null; return { b, wrong: b ? (await misspelt(b, job.looks[i].style, o.name, p) ? 'letters' : '') : 'cut' }; }));
+    p.mark('read');
+    read.forEach((x, i) => { if (!x.wrong) show(i, x.b); });
+    await Promise.all(read.map(async (x, i) => {
+      if (!x.wrong) return;
+      if (again >= REDRAWN) { say({ i, image: null }); return; }
+      again += 1; say({ i, wrong: x.wrong });
       let b = null;
-      try { b = await twice(() => draw(ask)); } catch (e) { console.error('[logo]', e.message); say({ i, image: null }); return; }
-      if (b) { drawn += 1; say({ i, image: png(b) }); if (!(await wrong(b))) return; }
-      if (again >= REDRAWN[step]) { if (!b) say({ i, image: null }); return; }
-      again += 1;
-      if (b) say({ i, wrong: true });
-      let next = null; try { next = await draw(ask); } catch { /* the first one stays */ }
-      if (next && !b) { drawn += 1; say({ i, image: png(next) }); } else say({ i, image: next && !(await wrong(next)) ? png(next) : b ? png(b) : null });
+      try { const [one] = cutSheet(await p.pay(COST.one, (paid) => studio.image(job.alone(i), ALONE, job.refs, paid)), 1, 1) || []; b = one && one.png ? made(i, one.png) : null; if (b && await misspelt(b, job.looks[i].style, o.name, p, 2)) b = null; } catch (e) { console.error('[logo]', e.message); b = null; }
+      if (b) show(i, b); else say({ i, image: null });
     }));
     return drawn;
   }
 
+  /** What both kinds of plan must have: six briefs. */
+  const six = (r) => { const l = r && r.logos; if (!Array.isArray(l) || l.length < LOGOS || l.some((x) => !x || !x.brief)) throw new Error('the plan came back incomplete'); return l.slice(0, LOGOS).map((x) => ({ way: String(x.way || '').trim().toLowerCase()[0], idea: clean(x.idea, 70).replace(/\.$/, ''), brief: clean(x.brief, 600) })); };
+
+  async function first(o, p, say) {
+    const ways = KINDS.map(([k]) => waysFor(k, o.name, o.shown)), ink = inkOf(o), mono = !letterColour(o.palette, o.single);
+    const plan = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, planPrompt(o, ways, o.seen), [], 6000, paid)); return r && r.no === true ? null : { line: clean(r && r.line, 260), logos: six(r) }; });
+    if (!plan) return null;
+    p.mark('planned'); say({ ideas: plan.logos.map((x) => x.idea) });
+    const looks = plan.logos.map((x, i) => ({ style: ink.includes(i) ? 'ink' : i === 1 ? 'flat' : 'full', mono: mono || ink.includes(i), way: (ways[i]['abc'.indexOf(x.way || '-')] || ways[i][0]).id }));
+    return drawSheet(o, { sheet: sheetPrompt(o, plan), alone: (i) => onePrompt(o, plan, i), looks, refs: [], price: COST.sheet }, p, say);
+  }
+
+  async function more(o, p, say, refs) {
+    const plan = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, versionsPrompt(o, o.change), refs, 6000, paid)); return { colour: Boolean(o.change) && r && r.colour === true, logos: six(r) }; });
+    p.mark('planned'); say({ ideas: plan.logos.map((x) => x.idea) });
+    const looks = stepsFor(o.style).map(([, , style]) => ({ style: style === 'ink' && plan.colour ? 'flat' : style, mono: style === 'ink' ? !plan.colour : o.mono && !plan.colour }));
+    return drawSheet(o, { sheet: moreSheetPrompt(o, plan), alone: (i) => moreOnePrompt(o, plan, i), looks, refs, price: COST.more }, p, say);
+  }
+
+  /** The picked one again, large. A misspelt one is drawn once more; if that is no better the first stays, as the picked one was right. */
+  async function finish(o, p, say, refs) {
+    const look = { style: o.style, mono: o.mono }, draw = async () => { const b = await p.pay(COST.finish, (paid) => studio.image(finishPrompt(o), FINISH, refs, paid)); return tidy(b, o.style); };
+    const b = await twice(draw);
+    if (!(await misspelt(b, o.style, o.name, p, 5))) { say({ i: 0, image: png(b), ...look }); return 1; }
+    say({ i: 0, wrong: 'letters' });
+    let next = null; try { next = await draw(); if (await misspelt(next, o.style, o.name, p, 5)) next = null; } catch { next = null; }
+    say({ i: 0, image: png(next || b), ...look });
+    return 1;
+  }
+
   async function work(step, o, p, say) {
-    let asks, params = FIRST, refs = [], backdrop = null;
-    if (step === 'first') {
-      let no = false;
-      const facts = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, factsPrompt(o), [], 4000, paid)); if (r && r.no === true) { no = true; return null; } const f = cleanFacts(r, o.name); if (!f) throw new Error('the facts came back incomplete'); return f; });
-      if (no) return { ok: false, reason: 'unsafe' };
-      backdrop = backdropFor(o.palette, `${facts.colours} ${facts.light} ${facts.accent} ${facts.pictures.join(' ')}`);
-      const six = firstFor(facts, backdrop);
-      say({ ideas: six.map((x) => x.idea) });
-      asks = six.map((x) => x.ask);
-    } else {
-      refs = [await studio.upload(o.image)];
-      if (step === 'finish') { asks = [finishPrompt(o)]; params = FINISH; } else {
-        const list = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, versionsPrompt(o, o.change), refs, 6000, paid)), l = r && r.logos; if (!Array.isArray(l) || l.length < LOGOS || l.some((x) => !x || !x.brief)) throw new Error('the versions came back incomplete'); return l.slice(0, LOGOS); });
-        say({ ideas: list.map((x) => clean(x.idea, 70).replace(/\.$/, '')) });
-        asks = list.map((x) => versionPrompt(o, clean(x.brief, 600)));
-        params = ONE;
-      }
-    }
-    return (await drawAll(o.name, asks, { step, params, refs, backdrop, purse: p }, say)) ? null : { ok: false, reason: 'failed' };
+    if (step === 'first') { const n = await first(o, p, say); return n === null ? { ok: false, reason: 'unsafe' } : n ? null : { ok: false, reason: 'failed' }; }
+    const refs = [await studio.upload(o.style === 'full' ? o.image : onPaper(o.image, o.style === 'ink'))];
+    return (await (step === 'finish' ? finish : more)(o, p, say, refs)) ? null : { ok: false, reason: 'failed' };
   }
 
   return {
@@ -249,7 +299,7 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
       const p = purse();
       let end = null;
       try { end = await work(step, o, p, say); } catch (e) { console.error('[logo]', e.message); end = { ok: false, reason: 'failed' }; } finally { await counter.settle(took, step, p.cost); }
-      console.log(`[logo] ${step} cost $${p.cost.toFixed(4)}`);
+      console.log(`[logo] ${step} cost $${p.cost.toFixed(4)}${p.took.length ? `, ${p.took.join(', ')}` : ''}`);
       return end ? (p.out ? { ok: false, reason: 'daily' } : end) : { done: true, left: took.left };
     }
   };

@@ -22,7 +22,7 @@ import { recordFromState } from '../state.js';
 import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, worldPicOf } from '../walk.js';
 import { worldPicStale } from '../world-pic.js';
 import { describeMissing } from './signoff.js';
-import { groundOf } from '../../look/logo-picture.js';
+import { groundOf, turned } from '../../look/logo-picture.js';
 import { lookForDocument } from './walk-look.js';
 
 export const docOf = (ctx) => {
@@ -105,7 +105,7 @@ function coverSheet(doc) {
       'div',
       { class: 'gdd-cover-text' },
       h('p', { class: 'gdd-cover-kicker' }, cover.eyebrow),
-      cover.logo ? h('h2', { class: 'gdd-cover-title is-logo' }, h('img', { src: cover.logo, alt: cover.name })) : h('h2', { class: `gdd-cover-title${cover.theme.upper ? ' is-upper' : ''}` }, cover.name),
+      cover.logo ? h('h2', { class: 'gdd-cover-title is-logo' }, h('img', { src: cover.logo, alt: cover.name, ...(cover.logoTurn ? { style: 'filter:invert(1)' } : {}) })) : h('h2', { class: `gdd-cover-title${cover.theme.upper ? ' is-upper' : ''}` }, cover.name),
       h('p', { class: 'gdd-cover-doc' }, cover.title),
       h('p', { class: 'gdd-cover-tag' }, cover.tagline),
       h('p', { class: 'gdd-cover-meta' }, `${meta.date} · ${doc.completeness.overall}% complete`)
@@ -166,6 +166,8 @@ function block(ctx, doc, b) {
 
 /** A picture of the document. One with a ground (a logo has no background of its own) is shown on the one it can be seen on. */
 function picOf(x) {
+  /* A logo in one ink, in black on a pale ground. */
+  if (x.turn) { const dark = h('img', { alt: x.label, style: `background:${x.ground};padding:14px;box-sizing:border-box` }); turned(x.src).then((src) => { dark.src = src; }, () => {}); return dark; }
   const img = h('img', { src: x.src, alt: x.label, ...(x.ground ? { style: `background:${x.ground};padding:14px;box-sizing:border-box`, on: { load: () => { img.style.background = groundOf(img); } } } : {}) });
   return img;
 }

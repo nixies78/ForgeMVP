@@ -19,6 +19,7 @@ import { toastTone } from './gdd-own.js';
 import { inksOf, paperInksOf } from './mock-screens.js';
 import { placedRecord } from './style/style.js';
 import { mockSpec, MOCK_W, MOCK_H } from './gdd-mockups.js';
+import { paleThere, turned } from './look/logo-picture.js';
 
 /** Where a logo goes on the title screen. */
 const LOGO = { w: 720, h: 250, y: 44 };
@@ -276,7 +277,10 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   /* Their own logo, where the name would be. */
   if (logo) {
     const k = Math.min((LOGO.w * scale) / logo.naturalWidth, (LOGO.h * scale) / logo.naturalHeight), w = logo.naturalWidth * k, h = logo.naturalHeight * k;
-    ctx.drawImage(logo, (canvas.width - w) / 2, LOGO.y * scale + (LOGO.h * scale - h) / 2, w, h);
+    const x = (canvas.width - w) / 2, y = LOGO.y * scale + (LOGO.h * scale - h) / 2;
+    /* One in one ink is white, and black where the picture is pale. */
+    const pale = own.logoInk && paleThere(canvas, x / canvas.width, y / canvas.height, w / canvas.width, h / canvas.height) ? await turned(own.logo).then(loadImage, () => null) : null;
+    ctx.drawImage(pale || logo, x, y, w, h);
   }
 
   if (m.recipe.scan) {

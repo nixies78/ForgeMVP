@@ -30,7 +30,7 @@ export const TITLE = (() => {
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const readable = (R) => (C.contrast(R.light, R.dark) > 4 ? R.light : '#FFFFFF');
   function now() {
-    const logo = S.logo(); if (logo.src) return `<img class="logo art" src="${esc(logo.src)}" alt="${esc(logo.name)}">`; if (logo.svg) return logo.svg;
+    const logo = S.logo(); if (logo.src) return `<img class="logo art${logo.ink ? ' ink' : ''}" src="${esc(logo.src)}" alt="${esc(logo.name)}">`; if (logo.svg) return logo.svg;
     const R = S.roles(); if (S.palType() === 'single') return single(look(), readable(R));
     const src = S.titleArt(); return S.palType() === 'full' ? `<img class="logo art" src="${esc(src)}" alt="GAME TITLE">` : `<canvas class="logo art" data-src="${esc(src)}" data-c="${S.pal().c.join()}" data-logo="1" data-w="720" role="img" aria-label="GAME TITLE"></canvas>`;
   }

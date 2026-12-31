@@ -125,6 +125,29 @@ test('the six start by themselves once for a name: not on coming back, a reload 
   assert.equal(sent.length, 1);
 }));
 
+test('a set is asked for with what was shown before, and a change with how the picked one was made', () => withFetch(() => lines({ ok: false, reason: 'failed' }), async (sent) => {
+  const g = game({ logos: true });
+  g.state.walkStep = 'logo'; g.state.gameName = 'Night Desk'; g.state.logos = { on: true };
+  g.w.logo = { sets: [{ kind: 'first', name: 'Night Desk', items: [{ src: 'a', idea: 'x', style: 'ink', mono: true }, { src: 'b', idea: 'y' }] }], at: 1, shown: ['plain-3'], seen: ['A bell stamp'] };
+  await g.actions.walkLogoPick(1, 0, async () => 'a');
+  assert.deepEqual([g.w.logo.src, g.w.logo.style, g.w.logo.mono], ['a', 'ink', true]);
+  await g.actions.walkLogoDraw('first', {});
+  await g.actions.walkLogoDraw('more', {});
+  assert.deepEqual([sent[0].shown, sent[0].seen, sent[1].style, sent[1].mono], [['plain-3'], ['A bell stamp'], 'ink', true]);
+  await g.actions.walkLogoPick(1, 1, async () => 'b');
+  assert.equal(g.w.logo.style, undefined, 'one from a game from before is used as it is');
+}));
+
+test('in the document a logo in one ink is shown white on dark and black on pale; any other as it is', () => {
+  const g = game();
+  g.state.gameName = 'Night Desk';
+  const doc = (more) => buildProDocument({ dataset, lib, record: recordFromState(g.state), edits: {}, authored: {}, ai: null, front: null, mobs: [], logo: 'L', ...more });
+  const items = (d) => d.sections.flatMap((s) => s.blocks).find((b) => b && b.title === 'The logo').items;
+  assert.deepEqual(items(doc({ logoInk: true })).map((x) => [x.key, Boolean(x.turn), x.ground]), [['Logo', false, '#16161a'], ['LogoPale', true, '#F2EFE8']]);
+  assert.equal(items(doc({})).length, 1);
+  assert.equal(doc({ logoInk: true }).cover.logo, 'L', 'it is on the cover whatever its colour');
+});
+
 test('where Forge can’t draw, nothing is asked for', () => withFetch(() => lines({}), async (sent) => {
   const g = game();
   g.state.walkStep = 'logo'; g.state.gameName = 'Night Desk';

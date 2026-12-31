@@ -17,7 +17,7 @@ import { KIT } from '../../look/kit.js';
 import { LOGO } from '../../look/logo.js';
 import { TITLE } from '../../look/title.js';
 import { node, paint, picture } from '../../look/draw.js';
-import { pictureOfLettering, pngOf } from '../../look/logo-picture.js';
+import { pictureOfLettering, pngOf, turned } from '../../look/logo-picture.js';
 import { LAYOUTS, RANGES, RANGE_NOTE, SKINS } from '../../look/lists.js';
 import { mineOf, palettesOf, suiting } from '../../look/model.js';
 import { S, use } from '../../look/now.js';
@@ -201,7 +201,7 @@ export function menusPage(ctx) {
   };
 }
 
-/** What these pages add to the design document: { logo, look: [{ title, line }] }. Nothing from pages nobody has seen, as in a game from before them. */
+/** What these pages add to the design document: { logo, logoInk (it is in one ink, kept white), look: [{ title, line }] }. Nothing from pages nobody has seen, as in a game from before them. */
 export function lookForDocument(ctx) {
   const w = walkOf(ctx.state), logo = logoOf(ctx.state), look = [];
   let screens = null;
@@ -213,7 +213,7 @@ export function lookForDocument(ctx) {
     look.push({ title: `Menus and HUD: ${SKINS[model.skin].label.toLowerCase()} style`, line: `${SKINS[model.skin].line}. Lettering: ${model.pair.label}.` });
     look.push({ title: `Layout: ${LAYOUTS[model.layout][0].toLowerCase()}`, line: `On screen while playing: ${names(true) || 'nothing'}.${names(false) ? ` Left out: ${names(false)}.` : ''}` });
   }
-  return { logo: logo ? logo.src : null, look, screens };
+  return { logo: logo ? logo.src : null, logoInk: Boolean(logo && logo.style === 'ink'), look, screens };
 }
 
 /* ------------------------------- the logo ------------------------------- */
@@ -221,6 +221,8 @@ export function lookForDocument(ctx) {
 const EMBLEM = [['skull', /zombie|undead|skelet|death|grave|horror/i], ['sword', /sword|knight|blade|warrior|samurai|duel/i], ['crown', /king|queen|castle|kingdom|royal/i], ['wave', /sea|ocean|surf|pirate|ship|boat|river/i], ['leaf', /garden|farm|forest|plant|nature|grow/i], ['paw', /cat|dog|animal|pet|wolf|bear|fox/i], ['moon', /night|moon|dream|sleep/i], ['gear', /robot|machine|factory|engine|steam/i], ['flame', /fire|hell|dragon|volcano|lava/i], ['mountain', /mountain|climb|peak|snow/i], ['bolt', /race|speed|electric|storm|power/i], ['heart', /love|romance|friend|cosy/i], ['key', /mystery|detective|escape|secret/i], ['tree', /island|jungle|survive|wild/i]];
 const WHY = { busy: 'A lot of logos at once. Wait a minute, then try again.', daily: 'That is all the logos Forge can draw today. The simple lettering below still works.', visitor: 'You have had all your new logos for today. The simple lettering below still works.', more: 'You have had all your changes for today. The logos you have still work, and there are more tomorrow.', finish: 'You have finished a logo today. You can finish another tomorrow. This one works as it is.', unsafe: 'We can’t draw a logo for that name. Try another.', empty: 'Type a name first.', failed: 'The logos did not come out. Try again.', off: 'Forge can’t draw logos here. The simple lettering below still works.', gone: 'The drawing was cut off before it was done. Start it again when you like.' };
 const SIX = [0, 1, 2, 3, 4, 5];
+/* One that is not right is not shown. */
+const AGAIN = { letters: 'A letter was wrong. Drawing it again.', cut: 'This one did not come out. Drawing it again.', gone: 'This one did not come out' };
 
 /** Why it has this name, as long as it is this name. */
 const r0 = (d, state) => (d.nameWhy && d.nameWhyFor === String(state.gameName || '').trim() ? d.nameWhy : '');
@@ -253,32 +255,34 @@ export function logoPage(ctx) {
   const lettered = name && letters && !waiting && !busy && !set ? LOGO.nine({ name, roles: model.range === 'single' ? { ...roles, main: '#9B9B9E', second: '#6C6C70' } : roles, fonts, emblem, skin: model.skin, turn }).slice(0, 6) : [];
   const isOn = (i) => Boolean(l.pick && l.pick.set === at && l.pick.i === i && (at || l.pick.turn === undefined || l.pick.turn === turn));
   const cell = (i, inside, idea, run) => h('button', { type: 'button', id: `walk-logo-${i}`, class: `lgt${isOn(i) ? ' on' : ''}`, ...pressed(isOn(i)), title: idea || `Logo ${i + 1}`, on: { click: run } }, inside, idea ? h('span', {}, idea.replace(/^./, (q) => q.toUpperCase())) : null);
-  const drawnCell = (x, i) => (x ? cell(i, h('img', { src: x.src, alt: `Logo ${i + 1} for ${name}` }), x.idea, () => actions.walkLogoPick(at, i, async () => ((state.logoLarge || {})[at] || [])[i] || x.src)) : h('div', { class: 'lgt gone' }, h('span', {}, 'This one did not come out')));
+  const ink = (x) => (x && x.style === 'ink' ? 'ink' : '');
+  const drawnCell = (x, i) => (x ? cell(i, h('img', { class: ink(x), src: x.src, alt: `Logo ${i + 1} for ${name}` }), x.idea, () => actions.walkLogoPick(at, i, async () => ((state.logoLarge || {})[at] || [])[i] || x.src)) : h('div', { class: 'lgt gone' }, h('span', {}, 'This one did not come out')));
   const letterCell = (x, i) => cell(i, node(x.svg), null, () => actions.walkLogoPick(0, i, () => pictureOfLettering(x.svg, fonts[(i + turn * 4) % fonts.length])));
-  const waitCell = (i) => { const g = busy.got[i]; return h('div', { class: `lgt${g ? '' : ' waiting'}`, 'data-wait': String(i) }, g ? h('img', { src: g.small, alt: '' }) : null, h('span', {}, busy.wrong[i] ? 'A letter was wrong. Drawing it again.' : busy.ideas[i] || '')); };
+  const waitCell = (i) => { const g = busy.got[i]; return h('div', { class: `lgt${g ? '' : ' waiting'}`, 'data-wait': String(i) }, g ? h('img', { class: ink(g), src: g.small, alt: '' }) : null, h('span', {}, AGAIN[busy.wrong[i]] || busy.ideas[i] || '')); };
   const grid = (inner, cls = '') => group(`lnine${inner.length > 6 ? '' : ' six'} on-${ground}${isOn((l.pick || {}).i) ? ' lpicked' : ''}${cls}`, 'Logos', ...inner);
   let main;
   if (busy) {
-    const cells = busy.step === 'finish' ? [] : SIX.map(waitCell), left = h('div', { class: 'lwait', role: 'status' }, h('b', {}, busy.step === 'finish' ? 'Drawing the finished logo' : busy.ideas.length ? 'Drawing six logos' : busy.soon && l.job ? 'Picking up your drawing' : 'Thinking about your game'), h('span', {}, busy.step === 'finish' ? 'About a minute.' : 'Usually under a minute for all six. Each one shows as soon as it is ready. You can go on: they keep coming.'));
-    if (busy.step === 'finish') { left.className = 'lfinwait'; if (picked) left.prepend(h('img', { src: picked.src, alt: '' })); main = left; } else main = h('div', { class: 'lnine six' }, ...cells, busy.got.some(Boolean) ? null : left);
+    const cells = busy.step === 'finish' ? [] : SIX.map(waitCell), left = h('div', { class: 'lwait', role: 'status' }, h('b', {}, busy.step === 'finish' ? 'Drawing the finished logo' : busy.ideas.length ? busy.step === 'more' ? 'Drawing six versions' : 'Drawing six logos' : busy.soon && l.job ? 'Picking up your drawing' : busy.step === 'more' ? 'Thinking about your logo' : 'Thinking about your game'), h('span', {}, busy.step === 'finish' ? 'About a minute.' : 'All six come together, in about half a minute. You can go on: they will be here when you are back.'));
+    if (busy.step === 'finish') { left.className = 'lfinwait'; if (picked) left.prepend(h('img', { src: picked.src, alt: '' })); main = left; } else main = h('div', { class: `lnine six on-${ground}` }, ...cells, busy.got.some(Boolean) ? null : left);
     ctx.onLogo = () => { if (busy.step === 'finish') return; const old = [...main.querySelectorAll('[data-wait]')]; old.forEach((x, i) => { if (busy.got[i] && !x.querySelector('img')) x.replaceWith(waitCell(i)); }); if (busy.got.some(Boolean)) left.remove(); };
   } else if (!name) main = h('div', { class: 'lnone' }, h('h2', {}, 'A logo needs a name first'), h('p', {}, canDraw ? 'Name your game, and Forge draws six logos for it. You can also go on without one.' : 'Name your game to see it in six kinds of simple lettering. You can also go on without one.'), toTitle('Go to the title', 'walk-logo-name', 'b1'));
   else if (waiting) main = h('div', { class: 'lnone' });
-  else if (!set && !letters) main = h('div', { class: 'lnone' }, h('h2', {}, `Six logos for ${name}`), h('p', {}, state.logoWhy ? WHY[state.logoWhy] || WHY.failed : 'They usually take under a minute.'), btn(state.logoWhy ? 'Try again' : 'Draw six logos', () => actions.walkLogoDraw('first', brief(ctx, model)), { cls: 'b1', icon: 'pencil', id: 'walk-logo-draw' }));
+  else if (!set && !letters) main = h('div', { class: 'lnone' }, h('h2', {}, `Six logos for ${name}`), h('p', {}, state.logoWhy ? WHY[state.logoWhy] || WHY.failed : 'They come together, in about half a minute.'), btn(state.logoWhy ? 'Try again' : 'Draw six logos', () => actions.walkLogoDraw('first', brief(ctx, model)), { cls: 'b1', icon: 'pencil', id: 'walk-logo-draw' }));
   else main = grid(set ? set.items.map(drawnCell) : lettered.map(letterCell));
 
   /* what they picked */
   const change = h('input', { id: 'walk-logo-change', maxlength: '200', placeholder: 'Make the R a sword, less gold', autocomplete: 'off', on: { input: () => { state.logoSay = change.value; const b = document.getElementById('walk-logo-more'); if (b) b.textContent = change.value.trim() ? 'Make this change' : 'More like this'; } } });
   change.value = state.logoSay || '';
   const again = async (step) => { const say = step === 'more' ? change.value.trim() : ''; state.logoSay = ''; actions.walkLogoDraw(step, { ...brief(ctx, model), image: await pngOf(picked.src) }, { change: say }); };
-  const save = () => { const a = h('a', { href: state.logoFull && picked && picked.finished ? state.logoFull : picked.src, download: `${name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'logo'}.${state.logoFull && picked.finished ? 'png' : 'webp'}` }); a.click(); };
+  /* One in one ink is saved as it is on show: white for a dark ground, black for a pale one. */
+  const save = async () => { const big = state.logoFull && picked.finished, own = big ? state.logoFull : picked.src; const a = h('a', { href: picked.style === 'ink' && ground === 'white' ? await turned(own, big ? 'image/png' : 'image/webp').catch(() => own) : own, download: `${name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'logo'}.${state.logoFull && picked.finished ? 'png' : 'webp'}` }); a.click(); };
   const pick = h('section', { class: 'card lpk' }, ...(picked && !busy ? [
-    h('div', { class: 'lsee' }, h('img', { src: picked.src, alt: `Your logo for ${name}` })),
+    h('div', { class: `lsee on-${ground}` }, h('img', { class: ink(picked), src: picked.src, alt: `Your logo for ${name}` })),
     canDraw ? h('label', { for: 'walk-logo-change' }, h('b', {}, 'Change something?')) : null, canDraw ? change : null,
     canDraw ? btn(state.logoSay ? 'Make this change' : 'More like this', () => again('more'), { cls: 'b1', id: 'walk-logo-more' }) : null,
     canDraw && !picked.finished ? btn('Finish this one', () => again('finish'), { icon: 'check', id: 'walk-logo-finish' }) : null,
     h('div', { class: 'lrow' }, btn('Save the picture', save, { cls: 'link', id: 'walk-logo-save' }), btn('No logo', () => actions.walkLogoNone(), { cls: 'link', id: 'walk-logo-none' }))
-  ] : [h('p', { class: 'lempty' }, name ? 'Click the logo that is closest to what you want. It goes on your title screen and in your design document.' : 'Your pick will show here.')]));
+  ] : picked && busy ? [h('div', { class: `lsee on-${ground}` }, h('img', { class: ink(picked), src: picked.src, alt: `Your logo for ${name}` })), h('p', { class: 'fine' }, busy.step === 'more' ? 'Six new versions of this one are on their way.' : 'This is still your pick.')] : [h('p', { class: 'lempty' }, name ? 'Click the logo that is closest to what you want. It goes on your title screen and in your design document.' : 'Your pick will show here.')]));
   const other = canDraw && name && !busy && set && set.name !== name;
 
   const all = [...(letters ? [['0', 'Simple lettering']] : []), ...sets.map((x, i) => [String(i + 1), x.kind !== 'more' ? `Drawn ${i + 1}` : `Changed ${i + 1}`])];

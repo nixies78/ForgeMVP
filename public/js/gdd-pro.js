@@ -74,7 +74,7 @@ const PACK_STEPS = (n, fights) => [
   'No good match? Change the enemy to one a pack has. Make your own only if the game depends on it.'
 ];
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, worldPic = null, worldPicOld = false, heroPic = null, foePic = null, mobs = null, people = null, crowd = null, logo = null, look = [], screens = null }) {
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, worldPic = null, worldPicOld = false, heroPic = null, foePic = null, mobs = null, people = null, crowd = null, logo = null, logoInk = false, look = [], screens = null }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
   /* The front page in the game's own terms fills "what the game is" and the core loop in words when the detailed draft has not. */
   if (front && (front.overview || front.coreLoop)) ai = { ...(front.overview ? { overview: front.overview } : {}), ...(front.coreLoop ? { coreLoop: front.coreLoop } : {}), ...(ai || {}) };
@@ -249,9 +249,9 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
 
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */
-  const mock = buildMockups({ lib, record, name: base.meta.name, own: own ? { hud: hudPicked(hudOf(own, sheet), screens), ...(logo ? { logo } : {}), ...(((record.people || [])[0] || {}).name ? { speaker: record.people[0].name } : {}), words: screenWords(own, sheet), picture: worldPic && !isRealBrand(record.brandKey) ? worldPic : null } : null });
+  const mock = buildMockups({ lib, record, name: base.meta.name, own: own ? { hud: hudPicked(hudOf(own, sheet), screens), ...(logo ? { logo, logoInk } : {}), ...(((record.people || [])[0] || {}).name ? { speaker: record.people[0].name } : {}), words: screenWords(own, sheet), picture: worldPic && !isRealBrand(record.brandKey) ? worldPic : null } : null });
   section('screens', 'Screens and mock-ups', 'What the player will see: the HUD, the title screen and the pop-ups, drawn from the choices made in the guide.', [
-    logo ? { type: 'pictures', title: 'The logo', wide: true, items: [{ key: 'Logo', src: logo, label: base.meta.name, line: 'For the title screen and the store page.', ground: '#16161a' }] } : null,
+    logo ? { type: 'pictures', title: 'The logo', wide: true, items: [{ key: 'Logo', src: logo, label: base.meta.name, line: logoInk ? 'White, for a dark ground.' : 'For the title screen and the store page.', ground: '#16161a' }, ...(logoInk ? [{ key: 'LogoPale', src: logo, turn: true, label: base.meta.name, line: 'Black, for a pale ground.', ground: '#F2EFE8' }] : [])] } : null,
     look.length ? { type: 'titled', title: 'The look of the screens', items: look } : null,
     own && own.said.noText ? { type: 'callout', text: 'Nothing has to be read in this game. Show each thing below as a picture and say the rest aloud. The names in the list are for whoever builds it, not for the screen; use pictures on the buttons of the title screen too.' } : null,
     mock.ok ? { type: 'mockups', screens: mock.screens, hasKit: mock.hasKit, kit: mock.kitLabel, own: mock.own || null } : { type: 'callout', text: 'The screen mock-ups need the look choices (UI kit, palette, HUD) made first.' },
@@ -452,9 +452,9 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   cover.pic = own || chosen.id === 'shapes' ? null : coverPiece(chosen.id);
   /* A game of their own has its own picture on the cover, or plain colours: never a stock drawing of another game. */
   if (own) { cover.photo = worldPic && !isRealBrand(record.brandKey) ? worldPic : null; cover.art = [{ k: 'rect', x: 0, y: 0, w: 1, h: 1, c: colours.bg }, { k: 'rect', x: 0, y: 0.58, w: 1, h: 0.03, c: colours.a }, { k: 'rect', x: 0, y: 0.61, w: 1, h: 0.012, c: colours.c }]; }
-  /* The logo was chosen on a dark screen: a pale cover keeps the lettered name. */
+  /* The logo was chosen on a dark screen: a pale cover keeps the lettered name, but one in one ink turns black there. */
   const dark = (hex) => { const n = parseInt(String(hex || '').slice(1), 16) || 0; return 0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255) < 140; };
-  if (logo && dark(colours.bg)) Object.assign(cover, { logo, logoGround: colours.bg });
+  if (logo && (logoInk || dark(colours.bg))) Object.assign(cover, { logo, logoGround: colours.bg, logoTurn: Boolean(logoInk && !dark(colours.bg)) });
   cover.tones = toneColours(colours);
   const meta = { ...base.meta, pro: true, category, completeness: completeness.overall, depth: depth ? depth.id : null, purpose: why ? why.id : null };
 

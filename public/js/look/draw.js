@@ -4,6 +4,7 @@
  * functions that make the markup put those words through their own e() or esc() first.
  */
 import { C } from './colour.js';
+import { paleThere } from './logo-picture.js';
 
 /** The markup's one element. */
 export function node(markup) {
@@ -24,6 +25,11 @@ export async function paint(root) {
       else await C.paint(cv, src, c ? c.split(',') : null, w, Math.round((w * 9) / 16), mode);
     } catch { cv.classList.add('bad'); }
     if (performance.now() - t > 40) { await new Promise((done) => setTimeout(done)); t = performance.now(); }
+  }
+  /* A logo in one ink is white, and black where the picture behind it is pale. The single colour screens are darkened behind it. */
+  for (const im of root.querySelectorAll ? root.querySelectorAll('.hlogo img.ink') : []) {
+    const back = all.find((cv) => !cv.dataset.logo && Number(cv.dataset.w) > 300), small = im.closest('.hlogo.l');
+    im.classList.toggle('turn', Boolean(back && !im.closest('.set-single') && (small ? paleThere(back, 0.03, 0.04, 0.27, 0.16) : paleThere(back, 0.17, 0.2, 0.66, 0.38))));
   }
 }
 

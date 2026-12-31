@@ -5,7 +5,8 @@
  * Kept on design.walk, so it is saved with the game:
  *   pal    { range, ids: { full, limited, single }, mine: [{ id, range, name, c }] }
  *   menus  { skin, layout, parts: { 'play:shooter:map': true }, titleLook }
- *   logo   { asked: names the first six were drawn for by themselves, job: { id, step, name, change } while one is being drawn, sets: [{ kind, name, from, change, items: [{ src, idea }] }], at, pick: { set, i }, src, name, finished }
+ *   logo   { asked: names the first six were drawn for by themselves, job: { id, step, name, change } while one is being drawn, sets: [{ kind, name, from, change, items: [{ src, idea, style, mono }] }], at, pick: { set, i }, src, name, style, mono, finished, shown: ways, seen: ideas }
+ *          style 'ink' is one ink, kept white: it is turned black where the ground is pale. 'flat' and 'full' are used as they are, as is one from before
  * A guess is never kept, only a pick, so a changed answer above still moves the guesses.
  */
 import { eightRoles, lookModel, mineOf, paletteNow, rangeOf, skinOf } from '../look/model.js';
@@ -22,7 +23,7 @@ export function lookNow(ctx, { logo = false } = {}) {
   const { state, lib } = ctx;
   const choices = colourChoices(lib, state, recordFromState(state));
   const picked = logo ? logoOf(state) : null;
-  return { choices, model: lookModel({ lib, design: state.design, walk: walkOf(state), choices, heroPic: heroPicOf(state), logo: picked ? { src: picked.src, name: picked.name } : null }) };
+  return { choices, model: lookModel({ lib, design: state.design, walk: walkOf(state), choices, heroPic: heroPicOf(state), logo: picked ? { src: picked.src, name: picked.name, ink: picked.style === 'ink' } : null }) };
 }
 
 const MAX_SETS = 4;
@@ -87,11 +88,11 @@ export function lookActions(ctx, on, { redraw }) {
     walkLogoShow(at) { logo().at = at; on.save(); redraw(); },
     /** The one they like. Its picture goes on the title screen and in the design document. */
     async walkLogoPick(set, i, make) {
-      const l = logo(), name = String(state.gameName || '').trim();
+      const l = logo(), name = String(state.gameName || '').trim(), from = (((l.sets || [])[set - 1] || {}).items || [])[i] || {};
       l.pick = { set, i }; redraw();
       const src = await make().catch(() => null);
       if (!src || !l.pick || l.pick.set !== set || l.pick.i !== i) return;
-      Object.assign(l, { src, name, finished: false }); on.touched(); on.save(); redraw();
+      Object.assign(l, { src, name, style: from.style, mono: from.mono, finished: false }); on.touched(); on.save(); redraw();
     },
     walkLogoNone() { const l = logo(); delete l.pick; delete l.src; on.touched(); on.save(); redraw(); },
 
@@ -126,12 +127,12 @@ export function lookActions(ctx, on, { redraw }) {
       /* A connection that is cut (a reload, a laptop asleep) is not the end of the drawing: the job stays on the save, so the page that comes back picks it
          up, and a page that is still here picks it up itself. What was half done is never kept as if it was all of it. */
       for (let go = 0; go < 4 && !last; go += 1) { if (go) await new Promise((done) => { setTimeout(done, ctx.logoWait || 1500); }); try {
-        const r = await fetch('/api/logo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, name, change, ...body, job: id, ...(resume || go ? { resume: true } : {}) }) });
+        const r = await fetch('/api/logo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, name, change, ...body, ...(step === 'more' || step === 'finish' ? { style: l.style, mono: l.mono } : { shown: l.shown || [], seen: l.seen || [] }), job: id, ...(resume || go ? { resume: true } : {}) }) });
         const lines = r.body.getReader(), read = new TextDecoder(); let rest = '';
         const take = async (line) => {
           if (!line.trim()) return;
           const x = JSON.parse(line);
-          if (x.ideas) { mine.ideas = x.ideas; draw(); } else if (x.wrong) { mine.wrong[x.i] = true; draw(); } else if (x.i !== undefined) { mine.got[x.i] = x.image ? await cutLogo(x.image, step === 'finish' ? 1600 : 1000).catch(() => null) : null; delete mine.wrong[x.i]; if (ctx.onLogo && here()) ctx.onLogo(mine); else draw(); } else last = x;
+          if (x.ideas) { mine.ideas = x.ideas; draw(); } else if (x.wrong) { mine.wrong[x.i] = x.wrong; draw(); } else if (x.i !== undefined) { mine.got[x.i] = x.image ? await cutLogo(x.image, step === 'finish' ? 1600 : 1000).then((c) => ({ ...c, style: x.style, mono: x.mono }), () => null) : null; if (x.way) l.shown = [...(l.shown || []).filter((w) => w !== x.way), x.way].slice(-80); if (x.image) delete mine.wrong[x.i]; else mine.wrong[x.i] = 'gone'; if (ctx.onLogo && here()) ctx.onLogo(mine); else draw(); } else last = x;
         };
         for (;;) { const { done, value } = await lines.read(); rest += done ? '' : read.decode(value, { stream: true }); const all = rest.split('\n'); rest = done ? '' : all.pop(); for (const line of all) await take(line); if (done) break; }
       } catch { last = null; } }
@@ -140,7 +141,8 @@ export function lookActions(ctx, on, { redraw }) {
       if (!last || last.ok === false) state.logoWhy = (last && last.reason) || 'failed';
       const got = mine.got.filter(Boolean);
       if (got.length && step === 'finish') { Object.assign(l, { src: got[0].large, name, finished: true }); state.logoFull = got[0].full; on.touched(); } else if (got.length) {
-        l.sets = [...(l.sets || []), { kind: step, name, change, items: Array.from({ length: Math.max(6, mine.got.length) }, (_, i) => (mine.got[i] ? { src: mine.got[i].small, idea: mine.ideas[i] || '' } : null)) }].slice(-MAX_SETS);
+        l.sets = [...(l.sets || []), { kind: step, name, change, items: Array.from({ length: Math.max(6, mine.got.length) }, (_, i) => (mine.got[i] ? { src: mine.got[i].small, idea: mine.ideas[i] || '', style: mine.got[i].style, mono: mine.got[i].mono } : null)) }].slice(-MAX_SETS);
+        if (step !== 'more') l.seen = [...(l.seen || []), ...mine.ideas].slice(-24);
         l.at = l.sets.length; delete l.pick;
         state.logoLarge = { ...(state.logoLarge || {}), [l.sets.length]: mine.got.map((x) => x && x.large) };
         on.touched();
