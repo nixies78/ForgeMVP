@@ -89,6 +89,18 @@ export const HUD = (() => {
       ['level', 'Level', 'left:68%;top:67%', '<div class="hpanel"><span class="lab">Level</span><strong class="num sm">4</strong></div>'],
       ['timer', 'Timer', 'right:3%;top:16%', chip('', '02:41'), false],
       ['pause', 'Pause', 'right:3%;top:5%', `<div class="hround">${i('pause')}</div>`],
+    ] : S.sort() === 'sport' ? [
+      ['score', 'Score', 'left:50%;top:5%;translate:-50% 0', '<div class="hpanel row"><span class="lab">You</span><strong class="num sm">2 : 1</strong><span class="lab">Them</span></div>'],
+      ['timer', 'Timer', 'left:3%;top:5%', chip('', '02:41')],
+      ['pause', 'Pause', 'right:3%;top:5%', `<div class="hround">${i('pause')}</div>`],
+      ['prompt', 'Button hint', 'left:42%;top:66%', '<div class="hprompt"><b>E</b> Hit it</div>'],
+      ['power', 'How hard', 'left:50%;bottom:5%;translate:-50% 0', bar(60, 'a', 26), false],
+    ] : S.sort() === 'tricks' ? [
+      ['score', 'Score', 'left:3%;top:5%', chip('star', '12,480', true)],
+      ['timer', 'Timer', 'left:50%;top:5%;translate:-50% 0', chip('', '01:24')],
+      ['pause', 'Pause', 'right:3%;top:5%', `<div class="hround">${i('pause')}</div>`],
+      ['combo', 'Tricks in a row', 'left:50%;bottom:14%;translate:-50% 0', '<div class="hcombo"><b>4</b><span>tricks</span></div>'],
+      ['balance', 'Balance', 'left:50%;bottom:5%;translate:-50% 0', bar(55, 'a', 26)],
     ] : [
       ['hearts', 'Lives', 'left:3%;top:5%', `<div class="hhearts">${i('heart')}${i('heart')}${i('heart', 'off')}</div>`],
       ['score', 'Found so far', 'left:50%;top:5%;translate:-50% 0', chip('star', h().score, true)],

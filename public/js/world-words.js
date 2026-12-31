@@ -14,6 +14,7 @@
 
 import { aboutChildren, grownUp, playsRomance } from './grown-ups.js';
 import { readLookWords, refsInText, newRef, notPlastic, tidyRefs, MAX_REFS } from './look-direction.js';
+import { lampsFit, lightAsked } from './look-words.js';
 import { putLookBrief, readRefs } from './look-brief.js';
 import { setWorldSetting, themeSuits, worldOf, MAX_THEMES } from './world-lists.js';
 
@@ -294,6 +295,12 @@ export function applyWorld(design, lib, got, { age = null, newPlay = false } = {
   /* "A pond at dusk" is at dusk, however flat and grey the light is in the film it should look like. */
   const hour = (HOURS.find(([say]) => say.test(String(design.worldText || ''))) || [])[1];
   if (hour && !(got.said || {}).light) got = { ...got, light: hour, said: { ...(got.said || {}), light: true } };
+  /* The light they wrote themselves is the light. "Lamps only" is what a reader makes of any room, so it stays only where the words are about lamps or the dark. */
+  const lit = lightAsked(design);
+  if (lit) got = { ...got, light: lit.id, said: { ...(got.said || {}), light: true } };
+  else if (got.light === 'lamps-only' && !lampsFit(`${design.worldText || ''} . ${design.lookText || ''} . ${design.playText || ''}`)) got = { ...got, light: null, said: { ...(got.said || {}), light: false } };
+  /* A painted film poster is paint you can see. "Hand-painted" is the way Fortnite's own surfaces are made, which is nothing like it. */
+  if (got.style === 'hand-painted' && !/\bhand[- ]?painted\b/i.test(design.lookText || '') && (readLookWords(design.lookText || '').artStyle || {}).value === 'painterly') got = { ...got, style: 'painterly' };
   const c = design.confirmed || {};
   const w = design.walk || (design.walk = {});
   if (!c.setting) {

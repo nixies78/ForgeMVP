@@ -159,6 +159,20 @@ test('enemies: known from the game or the words, left out of a calm one, and ask
   assert.equal(role('Jump across platforms like Mario', { play: 'A grumpy monster' }), 'enemy');
 });
 
+test('no page of enemies in a game that clearly has nobody to fight, and one click adds it', () => {
+  const role = (text, o) => { const r = W.foeOf(arch, walk(text, o).state.design); return r && r.role; };
+  assert.equal(role('Metal Gear Solid, but with a shadow puppet art style and no combat'), null, 'said beside the game they named');
+  assert.equal(role('a calm puzzle game where you match coloured tiles', { where: "The last train leaving a freezing city. It isn't a war story: the enemy is the cold and the choices." }), null, 'the cold is nobody to draw');
+  const g = walk('Metal Gear Solid, but with no combat');
+  assert.ok(!g.steps().includes('mobs'));
+  g.state.walkStep = g.steps().at(-1);
+  assert.ok(g.actions.walkFoesOffer(), 'offered on the page before the menus');
+  g.actions.walkFoesAdd();
+  assert.ok(g.steps().includes('mobs'));
+  assert.equal(g.state.walkStep, 'mobs');
+  assert.ok(!g.actions.walkFoesOffer());
+});
+
 test('the one question: Yes opens the enemies, No ends there, and the answer can be changed', async () => {
   const g = walk('deliver letters in a village', { play: 'A trash robot trying to escape' });
   assert.equal(g.steps().at(-1), 'fight');
@@ -218,7 +232,7 @@ test('a ready-made kind: picked like the rest, and nothing on the page moves for
   const g = walk('Doom but with updated graphics');
   g.actions.walkMobsStart();
   const order = (x = g) => x.actions.walkFoes().best.map((m) => m.id), first = order(), m = g.actions.walkFoes().best[0];
-  assert.ok(first.length >= 8);
+  assert.ok(first.length >= 4);
   g.actions.walkMobPick({ title: m.label, text: m.text, does: m.does, job: m.job, kind: m.id });
   g.actions.walkPerson('mobs', 'Tall mops that slap you with wet strings');
   assert.deepEqual([order(), g.w.mobs[0].kind, g.calls.length], [first, m.id, 0], 'and nothing is asked of the AI');

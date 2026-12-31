@@ -94,6 +94,7 @@ export function buildIdeaPrompt(a) {
     'Never ask about the story, the lore, the reason for anything, how many or how long, levels, the look, sound, names, controls, prices, or how it is built. Never ask who the player or the enemies are.',
     '"hints": 3 or 4 plain ways it is usually done in games of this kind, 1 to 5 words each, that are truly different from each other: ["shops", "winning battles", "chests"]. They stand in the empty box as examples, so they are ordinary, never clever, and never invent anything for this game.',
     'Plain words a ten-year-old uses. No brands, no names of other games.',
+    /^- Nothing is played online/m.test(a.facts || '') && /^- On one screen/m.test(a.facts || '') ? 'EVERYONE PLAYS ON ONE SCREEN: never ask about lag, joining strangers or playing online. How players share the screen is worth asking.' : /^- Nothing is played online/m.test(a.facts || '') ? 'NOBODY PLAYS ONLINE: never ask about lag, joining strangers or other players.' : '',
     /one battle at a time/i.test(a.facts || '') ? 'FIGHTS HERE ARE ONE BATTLE AT A TIME: the opponents wait in each battle and take their turn. Never ask how they find, notice, follow or chase the player, or where they walk. If anything about them is worth asking it is "turn": how an opponent picks its move, or whether you can see it before you choose.' : '',
     ratingLines(a.age), SUBJECTS,
     '',

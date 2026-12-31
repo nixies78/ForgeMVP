@@ -23,10 +23,11 @@ import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../
 import { RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { ageSlider } from '../render/age-slider.js';
 import { MAX_LIKE, MAX_WORDS, bothBoxes, boxesOf, cleanWords } from '../../two-boxes.js';
-import { archOf, settleRoute, isFirm, stepOfKey, chooseKind, chooseSetup, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
+import { archOf, settleRoute, isFirm, stepOfKey, chooseKind, chooseModes, chooseSetup, playModes, keyOf, kindOf, kindsToOffer, setupChoices, stepDone, unguess, v2Of, v2Question, v2Resolve } from '../../route/v2-route.js';
 import { isDerivedRule, isGuess, reviewAnswers } from '../../route/review.js';
 import { isRealBrand, valueLabel } from '../../design-record.js';
 import { fixNames, gamesTyped } from '../../route/game-names.js';
+import { PLAY_MODES, hasOnline, onlySolo } from '../../play-modes.js';
 import { FAMILIES, KIND_BY_ID } from '../../route/kinds.js';
 import { depthOf, depthFor } from '../../project-scope.js';
 
@@ -310,6 +311,12 @@ const SHORT_ASK = { win: 'How does a game end?', session: 'How long is one sitti
 /** A page whose every change is the creator's: `mark` notes it on route.v2, so no guess is put over it. */
 const marking = (ctx, mark) => ({ ...ctx, actions: { ...ctx.actions, routeChange: (mutate, options) => ctx.actions.routeChange((r) => { mutate(r); mark(v2Of(r)); }, options) } });
 
+/** A picture for each way to play: the ones the design questions have already. */
+const MODE_ICON = {
+  solo: () => v2AnswerIcon('players', 'solo'), 'couch-coop': () => v2AnswerIcon('players', 'couch'), 'couch-versus': () => v2AnswerIcon('camera', 'split'),
+  'online-coop': () => v2AnswerIcon('players', 'online-small'), 'online-pvp': () => v2AnswerIcon('sides', 'duel')
+};
+
 /** The route's own questions, drawn the same way. Each is asked when it is open, or opened from the review screen. */
 const ASK = {
   pack(ctx) {
@@ -337,10 +344,34 @@ const ASK = {
 
   players(ctx) {
     const { a, actions } = ctx;
+    const v = v2Of(a), theirs = v.modesGuess === false, asking = isAsking(ctx, 'players') && !theirs;
+    const { modes, guess } = playModes(a);
+    const on = asking ? [] : modes;
+    const options = PLAY_MODES.map((m) => ({
+      value: m.id, label: m.label, icon: MODE_ICON[m.id](), note: noteOf(m.note, m.like), on: on.includes(m.id), guess: guess && on.includes(m.id),
+      onPick: () => { const next = on.includes(m.id) ? on.filter((x) => x !== m.id) : [...on, m.id]; actions.routeChange((r) => { if (next.length) chooseModes(r, next); else { chooseModes(r, on); v2Of(r).modesNote = 'One of them has to stay on. Tick another one first.'; } }); }
+    }));
+    /* One player is one player, and a crowd is not on one sofa. */
+    const sizes = !on.length || onlySolo(on) ? [] : D.BANDS.filter((b) => !b.hidden && b.id !== 'solo' && (b.id !== 'big' || hasOnline(on)));
     const guessed = !isFirm(a, 'players');
-    const setBand = (r, id) => { if (r.band !== id) Object.assign(r, { band: id, showAll: false, phases: null }); };
-    const options = D.BANDS.filter((b) => !b.hidden).map((b) => ({ value: b.id, label: b.label, icon: routeIcon('b', b.id), note: b.sub, on: a.band === b.id, guess: guessed && a.band === b.id, onPick: () => actions.routeAnswer('players', (r) => setBand(r, b.id)) }));
-    return askPage(ctx, { key: 'players', title: 'How many play at once?', options });
+    const setBand = (r, id) => { if (r.band !== id) Object.assign(r, { band: id, showAll: false, phases: null }); r.bandGuess = false; chooseModes(r, on); };
+    const amount = sizes.map((b) => ({ value: b.id, label: b.label, icon: routeIcon('b', b.id), note: b.sub, on: a.band === b.id, guess: guessed && a.band === b.id, onPick: () => actions.routeChange((r) => setBand(r, b.id)) }));
+    const save = () => actions.routeAnswer('players', (r) => { chooseModes(r, playModes(r).modes); });
+    const notes = Boolean(ctx.state.askNotes);
+    return {
+      title: 'Who plays, and how many?',
+      help: [asking ? whyAsked(a, 'players') : '', 'Tick every way it can be played.'].filter(Boolean).join(' '),
+      ...(asking ? { footer: [notSure(save)] } : {}),
+      nodes: [
+        pictures({ options, name: 'Ways to play', multi: true, notes }),
+        theirs && v.modesNote ? h('p', { class: 'g-meta-line g-modes-note', role: 'status' }, v.modesNote) : null,
+        amount.length ? sectionHeading('How many play at once?', { small: true }) : null,
+        amount.length ? h('div', { class: 'g-modes-size' }, pictures({ options: amount, name: 'How many play at once?', notes })) : null,
+        notesLink([...options, ...amount], ctx)
+      ],
+      ready: on.length > 0,
+      commit: save
+    };
   },
 
   type(ctx) {
@@ -457,6 +488,7 @@ function rowPicture(row, a) {
   switch (row.icon) {
     case 'pack': return packIcon(row.id);
     case 'band': return routeIcon('b', row.id);
+    case 'who': return v2AnswerIcon('players', row.id);
     case 'gametype': return gameTypeIcon(row.id);
     case 'v2': return v2AnswerIcon(row.key, row.id);
     case 'mode': return routeIcon('m', row.id);
@@ -929,6 +961,10 @@ const STEPS = {
                     const set = new Set(cur);
                     if (on) set.add(o.value);
                     else set.delete(o.value);
+                    const none = q.options.some((x) => x.value === 'none');
+                    /* "Nothing" goes with no other; and the last one taken away is "nothing", not our guess back again. */
+                    if (none && on) { if (o.value === 'none') { set.clear(); set.add('none'); } else set.delete('none'); }
+                    if (none && !set.size) set.add('none');
                     r.q[q.id] = [...set];
                     if (!r.q[q.id].length) delete r.q[q.id];
                   } else r.q[q.id] = o.value;
@@ -1009,7 +1045,7 @@ function verbSetups({ a, actions }) {
 /** The picture for one answer on the rules page: the route's own sets, a folded setup's arrangement, or the type's own answer picture. */
 function ruleIcon(q, option, a) {
   switch (q.id) {
-    case 'loop_earn': return routeIcon('e', option.value);
+    case 'loop_earn': return routeIcon('e', option.value === 'none' ? 'fun' : option.value);
     case 'loop_rounds': return routeIcon('o', option.value);
     case 'loop_win': return routeIcon('w', option.value);
     case 'loop_scare': return routeIcon('x', option.value);

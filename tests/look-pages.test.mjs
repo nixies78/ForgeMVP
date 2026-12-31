@@ -19,6 +19,7 @@ const { LOGO } = await import('../public/js/look/logo.js');
 const { FOES, FOE_DIR } = await import('../public/js/look/foes.js');
 const words = await import('../server/logo-words.mjs');
 const D = await import('../server/logo-draw.mjs');
+const C = await import('../server/logo-cut.mjs');
 /* The lettering only asks the page for its fonts and a canvas to measure on. */
 if (!globalThis.document) globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (t) => ({ width: String(t).length * 60, actualBoundingBoxAscent: 70, actualBoundingBoxDescent: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(t).length * 60 }) }) }), fonts: { load: async () => [], check: () => true } };
 const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
@@ -55,37 +56,41 @@ test('the pictures the pages show are in the project', async () => {
   for (const f of FOES) await access(new URL(`../public/${/\//.test(f.pic) ? f.pic : `${FOE_DIR}/${f.pic}${/\./.test(f.pic) ? '' : '.webp'}`}`, import.meta.url));
 });
 
-/* ------------------------------- the nine drawn ones ------------------------------- */
+/* ------------------------------- the six drawn ones ------------------------------- */
 
 const FACTS = { kind: 'cosy farming game', line: 'a game where you grow huge vegetables', fans: 'put on mugs', mood: 'warm, funny, proud', colours: 'cream letters, leaf green, orange', light: 'cream', accent: 'orange', voice: 'Warm and round',
   pictures: ['A giant pumpkin', 'A muddy spade', 'A proud snail', 'A greenhouse'], shapes: ['They are heavy and round. They lean on each other.', 'They are tall and thin. They end in leaves.'],
   traditions: [{ name: '1950s seed packets', how: 'seed packets of the 1950s were lettered, round and sunny.' }, { name: 'Village show signs', how: 'signs at a village show were painted, by hand and proud.' }] };
 
-test('nine logos: five finished products, two traditions, two of letter shapes, and each spells the name out', () => {
-  const nine = words.nineFor(words.cleanFacts(FACTS, 'Big Veg'));
+test('six logos: four finished products, a tradition and letter shapes, and each gives the name as it is', () => {
+  const nine = words.firstFor(words.cleanFacts(FACTS, 'Big Veg'));
   const count = (way) => nine.filter((x) => x.way === way).length;
-  assert.deepEqual([nine.length, count('product'), count('tradition'), count('letters')], [9, 5, 2, 2]);
-  assert.ok(nine.every((x) => x.ask.includes('B-I-G, then V-E-G') && x.idea));
+  assert.deepEqual([nine.length, count('product'), count('tradition'), count('letters')], [6, 4, 1, 1]);
+  assert.ok(nine.every((x) => x.ask.includes('"Big Veg"') && !x.ask.includes('B-I-G') && x.idea));
   assert.equal(words.cleanFacts({ ...FACTS, pictures: ['one'] }, 'Big Veg'), null);
   assert.equal(words.cleanFacts(null, 'x'), null);
+  assert.deepEqual([['BIG VEG', 'Big Veg'], ['B-I-G VEG', 'Big Veg'], ['CO-OP', 'Co-op'], ['BIG VEGG', 'Big Veg']].map(([a, b]) => words.same(a, b)), [true, false, true, false]);
 });
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.alloc(80)]);
+/* A cream block with a hole in it on a flat blue backdrop: what the artist of the first six sends. */
+const flat = (paint = () => null, w = 60, h = 40) => { const px = new Uint8Array(w * h * 3); for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) px.set(paint(x, y) || [18, 110, 240], (y * w + x) * 3); return C.writePng({ w, h, n: 3, px }); };
+const block = (x, y) => (x > 12 && x < 48 && y > 8 && y < 32 && !(x > 26 && x < 34 && y > 16 && y < 24) ? [245, 235, 210] : null);
+const PNG = flat(block);
 const env = { GENMEDIA_API_KEY: 'test', GENMEDIA_BASE_URL: 'https://example.test/api', FORGE_LOGOS: 'on' };
 function studio({ facts = FACTS, reads = () => 'BIG VEG', fail = () => false } = {}) {
   const seen = { asks: [], reads: 0 };
   return { seen, async text(model, prompt) { if (prompt === words.READ_PROMPT) return { read: reads(seen.reads++) }; return facts; }, async image(ask) { seen.asks.push(ask); if (fail(seen.asks.length)) throw new Error('no'); return PNG; }, async upload() { return 'x'; } };
 }
-const make = async (s, body = {}, more = {}) => { const said = []; const last = await D.createLogoDraw({ env, studio: s, ...more }).make({ step: 'nine', name: 'Big Veg', ...body }, 'me', (x) => said.push(x)); return { said, last }; };
+const make = async (s, body = {}, more = {}) => { const said = []; const last = await D.createLogoDraw({ env, studio: s, ...more }).make({ step: 'first', name: 'Big Veg', palette: ['#14120C', '#D9431E', '#F4EFD2'], ...body }, 'me', (x) => said.push(x)); return { said, last }; };
 
-test('a press draws nine, a misspelt one is drawn again, and the page hears each as it is ready', async () => {
+test('a press draws six, a misspelt one is drawn again, and the page hears each as it is ready', async () => {
   const s = studio({ reads: (n) => (n === 0 ? 'BIG VEGG' : 'BIG VEG') });
   const { said, last } = await make(s);
   assert.equal(last.done, true);
-  assert.equal(said[0].ideas.length, 9);
+  assert.equal(said[0].ideas.length, 6);
   assert.equal(said.filter((x) => x.wrong).length, 1);
-  assert.equal(s.seen.asks.length, 10);
-  assert.equal(new Set(said.filter((x) => x.image).map((x) => x.i)).size, 9);
+  assert.equal(s.seen.asks.length, 7);
+  assert.equal(new Set(said.filter((x) => x.image).map((x) => x.i)).size, 6);
 });
 
 test('nothing is drawn without a name, for a hateful one, when it is off, or past the limit for a day', async () => {
@@ -95,9 +100,9 @@ test('nothing is drawn without a name, for a hateful one, when it is off, or pas
   assert.equal((await make(s, {}, { env: { ...env, FORGE_LOGOS: 'off' } })).last.reason, 'off');
   assert.equal((await make(studio({ facts: { no: true } }))).last.reason, 'unsafe');
   assert.equal(s.seen.asks.length, 0);
-  const one = D.createLogoDraw({ env: { ...env, FORGE_LOGO_VISITOR: '1' }, studio: s });
-  assert.equal((await one.make({ step: 'nine', name: 'Big Veg' }, 'a', () => {})).done, true);
-  assert.equal((await one.make({ step: 'nine', name: 'Big Veg' }, 'a', () => {})).reason, 'visitor');
+  const one = D.createLogoDraw({ env: { ...env, FORGE_LOGO_FIRST: '1' }, studio: s });
+  assert.equal((await one.make({ step: 'first', name: 'Big Veg', palette: ['#14120C', '#D9431E', '#F4EFD2'] }, 'a', () => {})).done, true);
+  assert.equal((await one.make({ step: 'first', name: 'Big Veg', palette: ['#14120C', '#D9431E', '#F4EFD2'] }, 'a', () => {})).reason, 'visitor');
 });
 
 test('the live site never offers to draw: on only when it says so, or on a local copy', () => {

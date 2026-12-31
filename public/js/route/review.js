@@ -11,8 +11,9 @@
 import E from './engine.js';
 import D from './route-data.js';
 import { allQuestions } from '../architecture/questions.js';
-import { ownRuleOf, GUIDE_SKIP, kindOf, setupOf, sourceOf, stepFor, stillView, v2Resolve, whyOf } from './v2-route.js';
+import { ownRuleOf, GUIDE_SKIP, isFirm, kindOf, playModes, setupOf, sourceOf, stepFor, stillView, v2Resolve, whyOf } from './v2-route.js';
 import { ratingOf } from '../age-rating.js';
+import { hasCouch, modesText, onlySolo } from '../play-modes.js';
 
 /** A few words for each question, where its prompt is long. */
 export const SHORT_LABEL = {
@@ -84,7 +85,12 @@ export function answerRows(arch, a, { world = [] } = {}) {
   const kind = kindOf(a);
   add({ key: 'pack', step: 'pack', group: 'game', label: 'Kind of game', answer: kind ? kind.name : v.pack === 'none' ? 'A mix of kinds' : 'Not picked', id: kind ? kind.id : 'none', icon: 'pack' });
   const band = D.BANDS.find((b) => b.id === a.band);
-  if (band) add({ key: 'players', step: 'players', group: 'game', label: 'How many play', answer: band.label, id: band.id, icon: 'band' });
+  /* Who plays and how many are one panel (2026-12-31, the owner: "alongside the amount of players"): a guess while either of them is. */
+  if (band) {
+    const { modes } = playModes(a), unsure = isFirm(a, 'players') && !isFirm(a, 'modes');
+    const answer = onlySolo(modes) || !modes.length ? band.label : `${modesText(modes)}, ${band.short.charAt(0).toLowerCase()}${band.short.slice(1)}`;
+    add({ key: 'players', step: 'players', group: 'game', label: 'Who plays', answer: onlySolo(modes) ? 'Solo only' : answer, id: hasCouch(modes) ? 'couch' : band.id, icon: hasCouch(modes) ? 'who' : 'band', ...(unsure ? { source: sourceOf(a, 'modes'), why: whyOf(a, 'modes') } : {}) });
+  }
   if (a.age) add({ key: 'age', step: 'age', group: 'game', label: 'Age rating', answer: ratingOf(a.age) ? ratingOf(a.age).pegi : '', id: a.age, icon: 'age' });
   const setup = setupOf(a.type);
   if (setup) add({ key: 'type', step: 'type', group: 'game', label: 'Closest Fortnite setup', answer: setup.t.label, id: (setup.t.maps || [])[0] || a.type, icon: 'gametype' });

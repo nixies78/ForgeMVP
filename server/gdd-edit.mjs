@@ -22,10 +22,12 @@ export function buildPrompt({ name, fields, instruction, history, lists = [] }) 
   return withoutLiving([
     'You change a game design document for the person whose game it is. The document is made of the numbered items below; changing an item changes the real document.',
     'Do exactly what they ask, all of it, in plain, concrete, friendly words. Change EVERY item that has to change for the request to be true everywhere: asked for shorter matches, change the length and every other item that gives the old one; asked for another place, change where it is set and every item that describes the old place. Leave all other items out of your answer.',
+    'A request to change one sentence into another is about the FACT in it: every other item that still gives the old fact is changed too. "One vicar" instead of "wardens and clergy" is one vicar in every rule, level, system and goal, and the wardens that are listed as enemies are taken out.',
+    'Before you answer, go through all the items once more and look for the old fact in other words. A title stays a title of a few words: a sentence goes in the line after it. A rule, person or part that is there already is changed under its own id, never added a second time.',
     'Something new is said ONCE, in the item it belongs to (a new rule in the rules), worked into it: a number, a meter or a win that no longer fits is changed with it. Never put the same sentence at the end of several items.',
     'Give an item\'s whole new text, and only its text: never its label or a heading in front of it. Where an item is written "title | line", keep that shape. To take an item out, give "" as its text.',
     'The items "Their own words" are changed only where the request makes them untrue (another place, another number of players), and then only those few words. The name is changed only when they ask for another name. Change nothing the request is not about. Do not invent payouts or Epic rules.',
-    'You cannot change pictures, colours, fonts, chapters or the order of the document. Whatever part of the request you cannot do goes in "couldnt", in plain words. Never say that something is done that is not in your answer.',
+    'The light and the style of the menus have an item each: change those when the request is about them. You cannot change pictures, colours, fonts, chapters or the order of the document. Whatever part of the request you cannot do goes in "couldnt", in plain words. Never say that something is done that is not in your answer.',
     SUBJECTS,
     `Game: ${cleanStr(name, 80) || '(no name yet)'}`,
     '',
@@ -60,15 +62,16 @@ const askedParts = (list) => (Array.isArray(list) ? list : []).map((p) => ({ ask
  * Read the changed document once more for each thing they asked for (2026-12-30: "happily alone" and "nothing explicit" were left out of a request with five
  * things in it, and the chat said "Changed" about the other three). Another read, because the one that made the changes always thinks it did them all.
  */
-export function buildPartsPrompt({ parts, lines }) {
+export function buildPartsPrompt({ parts, lines, was = [] }) {
   return withoutLiving([
     'Below is a finished game design document, one numbered line each, and a list of things its owner asked to have changed in it. For each thing, say whether the document is now the way they asked.',
     '"yes" only when a line says it plainly, or, for something that should not be there, when no line has it any more. Give the number of the line that shows it. "no" when it is missing, only partly there, or another line still says the opposite; then say in at most 14 plain words what is missing.',
     'Something about pictures, colours, fonts or the order of chapters cannot be seen here: "no".',
     SUBJECTS,
     '', 'WHAT THEY ASKED FOR', ...parts.map((p, i) => `${i + 1}. ${p}`),
+    ...(was.length ? ['', 'WHAT WAS CHANGED FOR IT, before and after', ...was.map((x) => JSON.stringify(x)), '', 'Then go through the document once more for the OLD facts these changes replaced: a line that still has the people, the number, the place, the light or the rule that is not true any more, also in other words. Not a line that is right now, and not one that only speaks of the same subject.'] : []),
     '', 'THE DOCUMENT', ...lines.map((l, i) => `[${i + 1}] ${l}`),
-    '', `Reply with ONE JSON object only: {"parts": an array of exactly ${parts.length} {"n": its number, "there": "yes" or "no", "line": the line's number or 0, "missing": what is missing, or ""}}.`
+    '', `Reply with ONE JSON object only: {"parts": an array of exactly ${parts.length} {"n": its number, "there": "yes" or "no", "line": the line's number or 0, "missing": what is missing, or ""}${was.length ? ', "old": the numbers of the lines that still give an old fact, or []' : ''}}.`
   ].join('\n'));
 }
 
@@ -81,6 +84,9 @@ export function checkParts(obj, parts, count) {
     return { ask, there, missing: there === false ? cleanStr(p.missing, 140) : '' };
   });
 }
+
+/** The lines that still give the old fact, as they stand in the document. */
+export const oldLines = (obj, lines) => [...new Set(Array.isArray(obj && obj.old) ? obj.old : [])].filter((n) => Number.isInteger(n) && lines[n - 1]).slice(0, 20).map((n) => lines[n - 1]);
 
 export function checkReply(obj, fields, lists = []) {
   const ids = new Set(fields.map((f) => f.id));
@@ -108,9 +114,11 @@ export function createGddEdit({ env = process.env, fetchImpl = fetch, pollMs = 7
     const careful = cfg.provider === 'genmedia' && !env.FORGE_AI_MODEL ? CHECK_MODEL : cfg.model;
     if (Array.isArray(body.verify)) {
       const parts = body.verify.map((p) => cleanStr(p, 140)).filter(Boolean).slice(0, 8), lines = (Array.isArray(body.lines) ? body.lines : []).map((l) => cleanStr(l, 700)).filter(Boolean).slice(0, 200);
+      const was = (Array.isArray(body.was) ? body.was : []).filter((x) => x && typeof x === 'object').map((x) => ({ before: cleanStr(x.before, 300), after: cleanStr(x.after, 300) })).filter((x) => x.before).slice(0, 12);
       if (!parts.length || !lines.length) return { ok: false, error: 'There is nothing to read.' };
       try {
-        return { ok: true, parts: checkParts(parseJsonReply(await callGenMedia({ model: careful, prompt: buildPartsPrompt({ parts, lines }), env, fetchImpl, pollMs, maxTokens: 1500, temperature: 0, timeoutMs: 45000, reasoning: 'off', application: 'ForgeMVP design document chat' })), parts, lines.length) };
+        const said = parseJsonReply(await callGenMedia({ model: careful, prompt: buildPartsPrompt({ parts, lines, was }), env, fetchImpl, pollMs, maxTokens: 1500, temperature: 0, timeoutMs: 45000, reasoning: 'off', application: 'ForgeMVP design document chat' }));
+        return { ok: true, parts: checkParts(said, parts, lines.length), old: was.length ? oldLines(said, lines) : [] };
       } catch (e) { return { ok: false, error: cleanStr(e && e.message, 120) }; }
     }
     const fields = cleanFields(body.fields);

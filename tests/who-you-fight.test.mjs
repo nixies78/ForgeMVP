@@ -31,7 +31,7 @@ test('only those that fit: cats in a garden, a war, a haunted house, a cult in a
   assert.ok(!war.some((id) => FOES.find((f) => f.id === id).group === 'monsters'));
   assert.equal(best({ text: 'A haunted house', setting: 'gothic-mansion', themes: ['ghosts-and-paranormal'], age: 12 })[0], 'ghosts');
   assert.equal(best({ foes: 'pirates', setting: 'age-of-sail', themes: ['pirates'], age: 7 })[0], 'pirates');
-  for (const o of [CATS, {}, { age: 3 }, { setting: 'hellscape', age: 18 }, { setting: 'spaceship-and-station', themes: ['space-opera'], age: 12 }]) { const r = foesFor(o); assert.ok(r.best.length >= 8 && r.best.length <= 10, JSON.stringify(o)); assert.equal(new Set([...r.best, ...r.rest]).size, r.best.length + r.rest.length); }
+  for (const o of [CATS, {}, { age: 3 }, { setting: 'hellscape', age: 18 }, { setting: 'spaceship-and-station', themes: ['space-opera'], age: 12 }]) { const r = foesFor(o); assert.ok(r.best.length >= 4 && r.best.length <= 10, JSON.stringify(o)); assert.equal(r.fits, Boolean(o.setting), 'nothing known, nothing said to fit'); assert.equal(new Set([...r.best, ...r.rest]).size, r.best.length + r.rest.length); }
 });
 
 test('the rating, a no, and a real war are kept to; what they wrote is offered whatever the mood', () => {
@@ -43,4 +43,14 @@ test('the rating, a no, and a real war are kept to; what they wrote is offered w
   const real = foesFor({ text: 'a ww2 shooter', setting: 'military-warzone', themes: ['war-military'], history: true, age: 16 });
   assert.equal(real.best[0].id, 'soldiers');
   for (const f of [...real.best, ...real.rest]) assert.ok(['people', 'machines', 'animals'].includes(f.group), f.id);
+});
+
+test('only ones that fit are said to fit, and what has no picture is said', async () => {
+  const { notPictured } = await import('../public/js/look/foes.js');
+  assert.equal(foesFor({}).fits, false, 'nothing known: some to start from');
+  const hotel = best({ foes: 'Suspects', text: 'A snowed-in ski hotel in the French Alps', setting: 'gothic-mansion', themes: ['detective-mystery'], age: 12 });
+  assert.ok(!hotel.includes('ice') && !hotel.includes('workers'), 'snow is not a snow monster');
+  assert.ok(!best({ text: 'Guide forty ghosts to the crypt', setting: 'dark-gothic-fantasy', themes: ['ghosts-and-paranormal'], age: 12 }).includes('ghosts'), 'the ones you guide are not the ones you fight');
+  assert.deepEqual(notPictured('Garden pests: slow slugs, armoured beetles, and very organised snails'), ['garden pests', 'slugs', 'beetles', 'snails']);
+  assert.deepEqual(notPictured('Skeletons and knights'), []);
 });

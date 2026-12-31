@@ -13,14 +13,14 @@ import { recordFromState } from '../state.js';
 import { MAX_THEMES, themeGroupsFor, themeList, worldOf } from '../../world-lists.js';
 import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
 import { lookList } from '../../design-looks.js';
-import { MAX_CAST, MAX_PLAY, MAX_WHERE, isSomebody } from '../../world-words.js';
+import { MAX_CAST, MAX_PLAY, MAX_WHERE } from '../../world-words.js';
 import { archOf } from '../../route/v2-route.js';
 import { doesOf, jobOf } from '../../enemy-jobs.js';
 import { RATINGS, ratingOf } from '../../age-rating.js';
 import { RULES_LINE, RULES_LINK, TONED, cleanToned, roomierAge } from '../../real-history.js';
 import { MAX_TITLES, SCENE_BOXES, SCENE_FIELD, SCENE_TITLE, ideaParts, isPicked, moreWords, ownLook, pickedIn, romanceIn, sceneExample, sceneOf, titleRows, titleTyped, titlesIn } from '../scene.js';
 import { createPeek, searchUrl } from '../title-peek.js';
-import { GENDERS, PLAY_ASKS, genderFrom, heroOf, isGroup } from '../../who-plays.js';
+import { GENDERS, PLAY_ASKS, asksGender, genderFrom, heroOf, isGroup } from '../../who-plays.js';
 import { briefOf, briefTitles, unknownLooks } from '../../look-brief.js';
 import { MAX_ART, artIsOlder, artLines, artRows, canGoBack } from '../../art-style.js';
 import { nameSaid } from '../../doc-front.js';
@@ -46,11 +46,14 @@ export function renderWalk(ctx) {
   const at = steps.indexOf(walkMain(step));
   const last = at === steps.length - 1;
   const ready = page.ready !== undefined ? page.ready : walkReady(state, step);
+  /* Under the heading: below the page it was behind the bar with the buttons. */
+  const offer = actions.walkFoesOffer() ? h('p', { class: 'g-meta-line', id: 'walk-foes-offer' }, 'It looks like nobody fights the player here, so we skip that page. ', link('Is somebody against them? Add them', () => actions.walkFoesAdd(), 'walk-foes-add')) : null;
   return frag(
     /* `plain`: the age and the feeling, a page each in the look they had before, as asked. */
     ...(page.plain ? [eyebrow(`Your design · step ${at + 1}`), pageTitle(page.title, { className: 'is-oneline' }), page.help ? lead(page.help) : null, ...page.nodes] : [h('div', { class: `dl ${page.cls || 'px'}` },
       h('header', { class: 'ph' }, pageTitle(page.title, { className: 'is-oneline' }), page.help ? lead(page.help) : null, eyebrow(last ? 'Last step' : `Step ${at + 1} of ${steps.length}`)),
-      ...page.nodes)]),
+      offer, ...page.nodes)]),
+    page.plain ? offer : null,
     buttonRow([
       h('div', { class: 'g-btnrow-inner' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         page.skipLabel ? button({ label: page.skipLabel, variant: 'quiet', onClick: page.skip }) : null),
@@ -199,7 +202,7 @@ const PAGES = {
     function drawGender() {
       const got = genderFrom(d);
       const now = got && got.value;
-      genders.hidden = isGroup(hero) || Boolean(String(d.playText || '').trim() && !isSomebody(d.playText));
+      genders.hidden = !asksGender(d);
       const back = document.activeElement && genders.contains(document.activeElement) ? document.activeElement.id : null;
       genders.replaceChildren(...GENDERS.map(([id, label]) => h('button', { type: 'button', id: `walk-gender-${id}`, class: `g-scene-pill${now === id ? ' is-on' : ''}`, 'aria-pressed': now === id ? 'true' : 'false', on: { click: () => { actions.walkGender(id); drawGender(); } } }, label)), ...(got && got.from === 'guess' ? [h('span', { class: 'g-meta-line g-scene-guess' }, 'Our guess')] : []));
       if (back) document.getElementById(back)?.focus({ preventScroll: true });
@@ -786,7 +789,7 @@ function mobsPage(ctx) {
   const box = h('textarea', { id: 'walk-mobs', class: 'g-textarea g-describe-box', rows: '2', maxlength: String(MAX_HERO), placeholder: fights ? 'For example: a rusty robot that guards, then hits very hard' : 'For example: small rusty patrol robots that roll in groups', on: { input: () => { actions.walkPerson('mobs', box.value); redrawAll(); } } });
   box.value = w.mobOwn || '';
   /* Worked out once for the page: the ones that fit this game, and the rest behind "See all". */
-  const { best = [], rest = [], sure = false } = actions.walkFoes() || {};
+  const { best = [], rest = [], sure = false, fits = true, without = [] } = actions.walkFoes() || {};
   let everyone = Boolean(state.foesAll);
   /* A kind picked from "See all" stays on show with the ones that fit. */
   const shown = () => [...best, ...rest.filter((m) => (walkOf(state).mobs || []).some((p) => p.kind === m.id))];
@@ -804,7 +807,8 @@ function mobsPage(ctx) {
   const all = [...best, ...rest], groups = GROUPS.map(([id, label]) => [label, all.filter((m) => m.group === id)]).filter(([, list]) => list.length);
   const swap = () => { everyone = !everyone; state.foesAll = everyone; redrawAll(); const box = document.querySelector('.foeleft'); if (box) box.scrollTop = 0; focus('walk-foes-all'); };
   const foesNode = () => h('section', { class: 'foeset', 'aria-label': 'Ready-made kinds' },
-    h('p', { class: 'foehead' }, h('span', {}, everyone ? 'All of them' : 'These fit your game'), rest.length ? link(everyone ? 'Only the ones that fit' : `See all ${all.length}`, swap, 'walk-foes-all') : null),
+    h('p', { class: 'foehead' }, h('span', {}, everyone ? 'All of them' : fits && !walkOf(ctx.state).addFoes ? 'These fit your game' : 'Some to start from'), rest.length ? link(everyone ? 'Only the ones that fit' : `See all ${all.length}`, swap, 'walk-foes-all') : null),
+    without.length ? h('p', { class: 'fine', id: 'walk-foes-without' }, `We have no picture of ${both(without)} yet. What you write in “Your own words” counts just as much.`) : null,
     everyone ? groups.map(([label, list]) => h('div', { class: 'foegroup' }, h('h2', {}, label), h('div', { class: 'foes', role: 'group', 'aria-label': label }, ...list.map(tile)))) : h('div', { class: `foes few${shown().length > 8 ? '' : ' four'}`, role: 'group', 'aria-label': 'Kinds that fit your game' }, ...shown().map(tile)));
   const picksNode = () => {
     const now = walkOf(state), picks = now.mobs || [], n = mobTypes(now).length, mine = picks.filter((p) => p.auto);
@@ -817,7 +821,7 @@ function mobsPage(ctx) {
   let parts = { foes: foesNode(), picks: picksNode() };
   function redrawAll() { const next = { foes: foesNode(), picks: picksNode() }; for (const k of Object.keys(next)) if (parts[k].parentNode) parts[k].replaceWith(next[k]); parts = next; }
   return {
-    title: 'Who you fight', cls: 'p5',
+    title: w.addFoes ? 'Who is against the player' : 'Who you fight', cls: 'p5',
     help: `${fights ? 'The ones you fight in your battles, again and again.' : 'The ones who fight, chase or get in your way again and again.'} Pick up to ${NUMBER[MAX_MOBS]} kinds.`,
     nodes: [h('div', { class: 'fit foefit' }, h('div', { class: 'foeleft', 'data-keep': 'foes' }, parts.foes, rulesLine(state)),
       h('aside', { class: 'card picks', 'data-keep': 'picks' }, parts.picks, h('div', { class: 'addown' }, h('label', { for: 'walk-mobs' }, 'Your own words'), box), bossNode()))],

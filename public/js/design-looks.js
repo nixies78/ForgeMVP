@@ -29,8 +29,8 @@ import { paletteGuess, rolesFor, sixFromRoles, parseOwn, ownToRoles, ROLES8, ROL
 import { uiKitGuess, minimapGuess, kitIdOf } from './style/style.js';
 import { letteringById, letteringLine } from './lettering.js';
 import { briefAnswer, briefOf, briefSource, ledName, pickedByHand, promptBrief, touchLine } from './look-brief.js';
-import { lookHints, plainColour, styleGuide } from './look-direction.js';
-import { agreesWith, coloursSaid, lookSaid, paletteMisses } from './look-words.js';
+import { lightLine, lookHints, plainColour, styleGuide } from './look-direction.js';
+import { agreesWith, coloursAsked, lightAsked, lookSaid, paletteMisses } from './look-words.js';
 
 const isRealBrand = (brandKey) => Boolean(brandKey && brandKey !== 'original');
 
@@ -341,16 +341,21 @@ export function artDirection(lib, record, { place = {}, brandLabel = '' } = {}) 
   if (led.palette) rows.push({ title: 'Colours', line: `${led.palette.line} The colours below are the nearest set to start from.` });
   else rows.push({ title: 'Colours', line: brand ? `Set by ${brandLabel}.` : record.palette === 'own' ? `Your own colours${record.paletteMade ? ' (made with a colour harmony rule)' : ''}, shown below.` : `${(entry('palette') || {}).label || 'The setting’s colours'}. Shown below.` });
   /* Colours they wrote down that the set does not have: said openly. */
-  const missed = mine && !led.palette && colours.length ? paletteMisses(coloursSaid(mine), colours.flatMap((x) => [x.name, plainColour(x.hex)])) : [];
-  if (missed.length) rows.push({ title: 'Your words and this set of colours', line: `You asked for ${missed.join(', ')}, and this set has ${missed.length > 1 ? 'none of those' : 'none of that'}. The pictures follow your words. Use the set for the title, the buttons and the screens, or pick another one.` });
+  const missed = !brand && !led.palette && colours.length ? paletteMisses(coloursAsked(record), colours.filter((x) => !['warning', 'success', 'life'].includes(x.role)).flatMap((x) => [x.name, plainColour(x.hex)])) : [];
+  if (missed.length) rows.push({ title: 'Your words and this set of colours', line: `You wrote ${missed.join(', ')}, and this set has ${missed.length > 1 ? 'none of those' : 'none of that'}. The pictures follow your words. Use the set for the title, the buttons and the screens, or pick another one.` });
   const letters = brand ? null : letteringById(record.lettering);
   if (letters) rows.push({ title: 'Lettering', line: letteringLine(letters) });
-  if (led.light) rows.push({ title: 'Light', line: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line, led.fog ? led.fog.line : ''].filter(Boolean).join(' ') });
-  else if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
+  const later = (lightAsked(record) || {}).later;
+  if (led.light && !later) rows.push({ title: 'Light', line: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line, led.fog ? led.fog.line : ''].filter(Boolean).join(' ') });
+  else if (light && !brand && lightAsked(record)) {
+    const asked = lightAsked(record), byHand = !later && pickedByHand(record, 'light');
+    rows.push({ title: 'Light', line: byHand && light.id !== asked.id ? `${light.label}, which you picked. ${endDot(light.line)} You also wrote “${asked.words}”: change one of them if they should not both be true.` : lightLine(asked, light) });
+  } else if (light) rows.push({ title: 'Light', line: `${light.label}${fog && fog.id !== 'none' ? `, ${lower(fog.label)}` : ''}. ${endDot(light.line)}` });
   if (world) rows.push({ title: 'World', line: `${world.label}. ${endDot(world.doc)}` });
   const people = [outfit ? endDot(outfit.doc) : '', characters && record.camera !== 'no-character' ? `Characters you add: ${characters.label}. ${endDot(characters.doc)}` : ''].filter(Boolean).join(' ');
   if (people) rows.push({ title: 'Characters', line: people });
-  if (menus) rows.push({ title: 'UI style', line: `${menus.label}. ${endDot(menus.doc)}` });
+  const menuWords = String(((record.over || {}).look || {}).menus || '').trim();
+  if (menus) rows.push({ title: 'UI style', line: menuWords ? `${menus.label}, to your words: ${endDot(menuWords)}` : `${menus.label}. ${endDot(menus.doc)}` });
   if (hudAmount) rows.push({ title: 'HUD', line: `${hudAmount.label}${hud.length ? `: ${hud.map((h) => lower(h.label)).join(', ')}` : ''}. ${endDot(hudAmount.doc)}${minimapKind ? ` Minimap: ${lower(minimapKind.label)}. ${endDot(minimapKind.doc)}` : ''}` });
   if (led.finish) rows.push({ title: 'Finish', line: led.finish.line });
   else if (finish) rows.push({ title: 'Finish', line: `${finish.label}. ${endDot(finish.line)}` });

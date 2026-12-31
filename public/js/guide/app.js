@@ -60,6 +60,7 @@ import { agreeLook } from '../look-match.js';
 import { carryWorld, lookPartOf, worldPartOf } from '../world-words.js';
 import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, walkActions, walkStepOf, worldPicOf, lastSettled } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
+import { groundOf } from '../look/logo-picture.js';
 import { lookForDocument } from './screens/walk-look.js';
 import { renderTone } from './screens/tone.js';
 import { renderPictured, renderRefs, renderLookPick, renderKeepNever, renderStyleGuide, setFound } from './screens/direction.js';
@@ -195,6 +196,8 @@ const els = {
 
 /** Set immediately: the page's watchdog uses this to tell "still loading" from "module never ran". */
 document.documentElement.dataset.appReady = 'true';
+/* Every file arrived: the next dropped one gets its own two tries (index.html guideDropped). */
+try { window.sessionStorage.removeItem('forge.guide.reloads'); } catch { /* no storage */ }
 
 /* ------------------------------------ boot ------------------------------------ */
 
@@ -1657,13 +1660,30 @@ function createActions(ctx) {
      */
     async askDocEdit(text) {
       const chat = (state.docChat = state.docChat || { messages: [], busy: false, log: [] });
+      const run = (chat.run = {});
+      try { await actions.makeDocEdit(text, chat); } catch (e) {
+        console.error('[changes]', e && e.message ? e.message : e);
+        if (chat.busy && chat.run === run) chat.messages.push({ role: 'ai', text: 'Something went wrong while I was working on that. Read what is in the document now, and ask again for what is not there.' });
+      } finally {
+        /* Whatever happened, "Working on it" never stays: nothing else could be asked for after it. */
+        if (chat.busy && chat.run === run) { chat.busy = false; if (state.docChat === chat) renderScreen(ctx); }
+      }
+    },
+    async makeDocEdit(text, chat) {
       const design = state.design;
       chat.messages.push({ role: 'you', text });
       chat.busy = true;
+      /* What it is doing now, said on the page. */
+      const now = (stage) => { chat.stage = stage; if (state.docChat === chat) renderScreen(ctx); };
+      /* An answer that never comes is no answer: the server gives up before these do. */
+      const within = (call, seconds) => { let t; return Promise.race([call, new Promise((r) => { t = setTimeout(() => r({ ok: false, error: 'That took too long, so nothing was changed. Try asking again.' }), seconds * 1000); })]).finally(() => clearTimeout(t)); };
+      chat.stage = ctx.frontJob ? 'Waiting for the document to be finished first…' : 'Making the change…';
       state.docDraft = '';
       renderScreen(ctx);
       /* While the document is still being written there is nothing to change yet. Reading it back is a job of its own, started when the writing is done. */
       for (let job = null; ctx.frontJob && ctx.frontJob !== job;) { job = ctx.frontJob; await job.catch(() => null); }
+      if (state.design !== design) return;
+      now('Making the change…');
       const [{ docOf }, { ownGame }, C, { linesToCheck }] = await Promise.all([import('./screens/document.js'), import('../own-game.js'), import('../doc-changes.js'), import('../gdd-check.js')]);
       if (state.design !== design) return;
       const sheetNow = () => (design.front && design.front.data && design.front.data.sheet === 2 ? design.front.data : null);
@@ -1671,11 +1691,11 @@ function createActions(ctx) {
       const name = state.gameName;
       const changed = [];
       /* One request to the AI, put into the document. `ask` is what they said, or only the part of it that was not done the first time. */
-      const change = async (ask) => {
+      const change = async (ask, only = null) => {
         const own = ownGame(recordFromState(state), data), sheet = sheetNow();
         const items = C.itemsOf({ name: state.gameName, design, doc: docOf(ctx), own, sheet });
         const called = ask === text ? C.askedName(text) : '';
-        const result = called ? { ok: true, changes: [{ id: 'name', text: called }] } : await postJson('/api/gdd-edit', { instruction: ask, name: state.gameName, fields: items, lists: sheet ? C.ADD_LISTS : [], history: chat.messages.slice(-6, -1).map((m) => ({ role: m.role, text: m.text })) }).catch(() => null);
+        const result = called ? { ok: true, changes: [{ id: 'name', text: called }] } : await within(postJson('/api/gdd-edit', { instruction: ask, name: state.gameName, fields: only ? only(items) : items, lists: sheet && !only ? C.ADD_LISTS : [], history: chat.messages.slice(-6, -1).map((m) => ({ role: m.role, text: m.text })) }), ask === text ? 225 : 90).catch(() => null);
         if (state.design !== design || !result || !result.ok) return result;
         const target = { name: state.gameName, design };
         const now = C.changeDesign(target, items, C.onlyAsked(text, items, result));
@@ -1686,9 +1706,12 @@ function createActions(ctx) {
         if (design.front && design.front.data) design.front.stamp = frontStamp(state, data);
         return result;
       };
+      let old = []; /* lines that still give the fact that was changed */
       /* Each thing they asked for, looked up in the document as it is now. */
       const readBack = async (asks) => {
-        const got = await postJson('/api/gdd-edit', { instruction: text, verify: asks, lines: linesToCheck(docOf(ctx).sections, recordFromState(state), 180, sheetNow()) }).catch(() => null);
+        const doc = docOf(ctx), lines = [...linesToCheck(doc.sections, recordFromState(state), 180, sheetNow()), ...C.lookLines(doc)];
+        const got = await within(postJson('/api/gdd-edit', { instruction: text, verify: asks, lines, was: changed.filter((c) => c.before && c.id !== 'name').map((c) => ({ before: c.before, after: c.after })).slice(-12) }), 60).catch(() => null);
+        old = got && got.ok && Array.isArray(got.old) ? got.old : [];
         return got && got.ok && Array.isArray(got.parts) ? got.parts : [];
       };
       const result = await change(text);
@@ -1704,14 +1727,20 @@ function createActions(ctx) {
       if (changed.length) design.changes = [...(design.changes || []), text.slice(0, 300)].slice(-8);
       let parts = [];
       if ((result.parts || []).length) {
+        now('Checking that it is right everywhere…');
         parts = await readBack(result.parts.map((p) => p.ask));
         if (state.design !== design) return;
         /* What it said it did and did not do is asked for once more, on its own. */
         const again = parts.filter((p, i) => p.there === false && (result.parts[i] || {}).done);
-        if (again.length) {
-          await change(`Of what I asked, this is not in the document yet: ${again.map((p) => `${p.ask}${p.missing ? ` (missing: ${p.missing})` : ''}`).join('; ')}. Do only this.`);
+        if (again.length || old.length) {
+          now(old.length ? `Putting ${old.length} more line${old.length > 1 ? 's' : ''} right…` : 'Doing the part that was missed…');
+          const lines = old, still = lines.length ? `I asked: "${text.slice(0, 250)}". These lines still give the old fact, put them right too, changing only what is not true any more: ${lines.map((l) => `"${l.slice(0, 60)}"`).join('; ')}`.slice(0, 590) : '';
+          if (again.length) await change(`Of what I asked, this is not in the document yet: ${again.map((p) => `${p.ask}${p.missing ? ` (missing: ${p.missing})` : ''}`).join('; ')}. Do only this.`);
           if (state.design !== design) return;
-          const second = await readBack(again.map((p) => p.ask));
+          if (still) await change(still, (items) => { const those = C.itemsIn(items, lines); return those.length ? those : items; });
+          if (state.design !== design) return;
+          now('Checking it once more…');
+          const second = await readBack((again.length ? again : parts).map((p) => p.ask));
           if (state.design !== design) return;
           parts = parts.map((p) => second.find((x) => x.ask === p.ask) || p);
         }
@@ -1727,7 +1756,7 @@ function createActions(ctx) {
         chat.log.push({ before, name, labels: once.map((c) => c.label) });
         invalidateSignoff(ctx);
       }
-      chat.messages.push({ role: 'ai', text: C.sayDone({ done, missed }, result.couldnt, parts), changes: done.map((c) => ({ label: c.label, before: c.before, after: c.after })) });
+      chat.messages.push({ role: 'ai', text: C.sayDone({ done, missed }, result.couldnt, parts, old), changes: done.map((c) => ({ label: c.label, before: c.before, after: c.after })) });
       renderScreen(ctx);
     },
 
@@ -2844,7 +2873,7 @@ async function pictureJpegs(doc) {
       const w = Math.min(img.naturalWidth, Math.round(img.naturalHeight * (x.shape || Infinity))), left = (img.naturalWidth - w) / 2;
       const canvas = Object.assign(document.createElement('canvas'), { width: w, height: img.naturalHeight });
       const g = canvas.getContext('2d');
-      g.fillStyle = x.ground || '#ffffff';
+      g.fillStyle = x.key === 'Logo' && x.ground ? groundOf(img) : x.ground || '#ffffff';
       g.fillRect(0, 0, canvas.width, canvas.height);
       g.drawImage(img, -left, 0);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));

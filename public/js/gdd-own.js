@@ -17,6 +17,7 @@ export const typeOf = (own, sheet) => (sheet && sheet.typeLabel ? cap(sheet.type
 /** The rows of "Rules of play": who, how long, how it ends, then every answer that somebody gave or the named game settles. */
 export function ruleRows(own, sheet) {
   const rows = [['Players', `${own.players || 'Not decided yet'}${own.players && isOpen(own, 'players') && !isToDecide(own, 'players') ? ' (a guess: this is still open)' : ''}`]];
+  if (own.ways) rows.push(['Ways to play', `${own.ways}${own.modesGuess ? ' (a guess)' : ''}`]);
   if (own.sides) rows.push(['Sides', own.sides]);
   rows.push(['How long', own.session || 'Not decided yet']);
   if (own.view) rows.push(['View', own.view]);
@@ -110,6 +111,24 @@ export function battleBlock(own, sheet = null) {
   ].filter(Boolean) };
 }
 
+/** Two or more on one screen: what somebody has to build for it, and the one thing to know in UEFN. Null when nobody shares a screen. */
+export function couchBlocks(own, sheet = null) {
+  if (!own || !own.ways || !own.couch) return [];
+  const line = (t) => `${t} (a suggestion)`, camera = own.at('camera'), view = own.at('view')[0], versus = own.modes.includes('couch-versus');
+  const split = camera.includes('split') || view === 'first-person' || view === 'third-person', board = ['screen', 'arena', 'tiles'].includes(own.at('worldShape')[0]);
+  /* What the rules written for this game settle already is not said a second way. */
+  const told = [...((sheet && sheet.rules) || []), ...((sheet && sheet.risks) || [])].map((r) => `${r.title || ''}. ${r.line || ''}`), ruled = (re) => told.some((t) => re.test(t));
+  return [
+    { type: 'titled', title: 'Playing on one screen', items: [
+      !camera.includes('split') && ruled(/\b(?:split[- ]?screen|(?:shared|single|one|same) (?:screen|view|camera))\b/i) ? null : { title: 'The view', line: camera.includes('split') ? 'Split screen: each player has their own part.' : line(split && !board ? `Split the screen, so ${versus ? 'players can be far apart' : 'nobody has to wait for the others'}. Test it with the picture at half size.` : 'One view for everyone. It moves out when players move apart, and nobody can leave the edge.') },
+      ruled(/\bjoins?\b[^.]*\b(?:button|controller)|\b(?:button|controller)\b[^.]*\bjoins?\b/i) ? null : { title: 'Controllers', line: line('One for each player. The second player joins by pressing a button on theirs, on the title screen or while the game runs.') },
+      { title: 'What each player sees', line: line('Give every player a colour and their own part of the HUD, always in the same place. Show what they share only once.') },
+      { title: 'When someone stops', line: line(versus ? 'Pause and ask: go on without them, or end the match.' : 'The others play on, and they can come back at any time.') }
+    ].filter(Boolean) },
+    { type: 'callout', text: 'If you make this in UEFN: Fortnite has split screen for two players on some consoles, and not every island works with it. Test it on a console before you build around it.' }
+  ];
+}
+
 /** How each system works: the heart of the document. */
 export function rulesBlocks(own, sheet) {
   if (!sheet || !sheet.rules.length) return [];
@@ -169,6 +188,30 @@ export function hudOf(own, sheet) {
   if (own.at('matchStructure').some((x) => ['rounds', 'show', 'cup'].includes(x))) a('round', 'Round', '1 of 3', 'Which round this is.');
   return out;
 }
+
+/* What a part of the Menus and HUD page is on the document's screen (look/hud.js PLAY). A part with no line here is only drawn there. */
+const PART_KIND = { health: 'health', bars: 'health', life: 'health', me: 'health', wrist: 'health', p1: 'health', hearts: 'lives', ammo: 'ammo', map: 'minimap', quest: 'objective', wave: 'objective', prompt: 'prompt', timer: 'timer', coins: 'money', gold: 'money', res: 'money', score: 'score', prog: 'progress', talk: 'talk', pick: 'choices', hand: 'cards', lap: 'round' };
+const PART_ITEM = { health: ['Health', '80%', 'How much health is left.'], lives: ['Lives', '3', 'Lives left before the game is over.'], ammo: ['Ammo', '24', 'What is left to shoot.'], minimap: ['Map', '', 'Where the player is.'], objective: ['Goal', '', 'What to do now.'], prompt: ['Button hint', '', 'Which button does it.'], timer: ['Time', '2:30', 'Time left.'], money: ['Money', '120', 'What the player can spend.'], score: ['Score', '120', 'The score so far.'], progress: ['Progress', '35%', 'How far they are.'],
+  talk: ['What they say', '', 'Who is talking, and their line.'], choices: ['Choices', '', 'What the player can answer.'], cards: ['Your cards', '', 'The cards in hand.'], round: ['Round', '1 of 3', 'Which round this is.'] };
+/** The parts that make a layout what it is: a story without somebody talking is no story. */
+const LAYOUT_NEEDS = { story: ['talk', 'choices'], cards: ['cards'] };
+/**
+ * The HUD on the document's example screen: what this game has (hudOf), less what they switched off on the Menus and HUD page, and with what they
+ * switched on there. `screens` is lookForDocument's, or null in a game from before that page.
+ */
+export function hudPicked(hud, screens) {
+  if (!screens) return hud;
+  const kinds = (test) => new Set(screens.parts.filter(test).map((p) => PART_KIND[p.id]).filter(Boolean));
+  const off = kinds((p) => p.picked === false), on = kinds((p) => p.picked === true);
+  for (const k of LAYOUT_NEEDS[screens.layout] || []) if (kinds((p) => p.on).has(k)) on.add(k);
+  const out = hud.filter((x) => !off.has(x.kind));
+  for (const kind of on) if (!out.some((x) => x.kind === kind)) { const [label, value, note] = PART_ITEM[kind]; out.push({ kind, label, value, note }); }
+  return out;
+}
+/** "Passenger succumbed to the cold" is no reason for a green tick. */
+const BAD_NEWS = /\b(?:los[ts]\w*|lose|di(?:e[sd]?|ying)|dead|death|succumb\w*|kill\w*|fail\w*|broke\w*|break\w*|out of|low|empty|gone|missed|wrong|caught|spotted|seen|danger\w*|warning|careful|attack\w*|flood\w*|collaps\w*|starv\w*|sick|hungry|cold|leak\w*|damage\w*|hurt|refused|rejected|angry|blocked|stolen|escaped|late|over|ended|crack\w*)\b/i;
+const GOOD_NEWS = /\b(?:done|complete\w*|found|won|win|unlock\w*|saved|earned|collected|new|solved|finished|safe|rescued|built|ready|joined|learned|open(?:ed)?|perfect|great|well)\b/i;
+export const toastTone = (text) => (BAD_NEWS.test(text) ? 'warning' : GOOD_NEWS.test(text) ? 'success' : 'accent');
 
 /** Text on the mock-up screens. No name yet: the title screen says so rather than calling the game something. */
 export const screenWords = (own, sheet) => ({

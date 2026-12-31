@@ -340,7 +340,7 @@ test('the pages load their scripts as ES modules', async () => {
     const html = await readFile(path.join(PUBLIC_DIR, page), 'utf8');
     assert.match(html, /<link rel="stylesheet" href="css\/styles\.css"/, `${page} loads the stylesheet`);
     // index.html's app is the guide, whose module lives under js/guide/.
-    assert.match(html, /<script type="module" src="js\/[a-z/]+\.js"><\/script>/, `${page} loads a module script`);
+    assert.match(html, /<script type="module" src="js\/[a-z/]+\.js"(?: onerror="[^"]+")?><\/script>/, `${page} loads a module script`);
   }
 });
 

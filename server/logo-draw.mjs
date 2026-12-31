@@ -1,41 +1,55 @@
 /**
- * logo-draw.mjs - nine logos for the creator's game, nine more like the one they picked, and the finished one (2026-12-30, the design walk's last page).
+ * logo-draw.mjs - six logos for the creator's game, six more like the one they picked, and the finished one (2026-12-31, the design walk's logo page).
  *
- * It costs real money (about $0.41 for nine, $0.12 for the finished one), so:
- *   - it is OFF unless FORGE_LOGOS=on; the local --live copy has it on (FORGE_LOGOS=off stops that). The live site cannot reach the picture service,
- *     so there the page offers its own lettered logos, which cost nothing;
- *   - FORGE_LOGO_DAILY pictures a day from everyone together, FORGE_LOGO_VISITOR presses a day for one visitor;
- *   - the page starts the nine once for a name, and every other drawing is a press. A page that was reloaded picks up the drawing that is going on
+ * The first six are drawn by FLUX 3 Klein, a small and cheap model, on a flat backdrop that is taken off here (logo-cut.mjs); "more like this" and the
+ * finished one by GPT Image 2.6 Flare, which works from the picked logo. About $0.06 for the first six, words and spelling check included.
+ *
+ * It costs real money, so:
+ *   - FORGE_LOGOS is the switch: 'on' draws, anything else does not, and without it nothing is drawn. Only the local --live copy draws without being told
+ *     (FORGE_LOGOS=off stops that). Where it is off, or past a limit, the page offers its own lettered logos, which cost nothing;
+ *   - everyone together has FORGE_LOGO_DOLLARS a day (4). What a press can cost at most is set aside before it starts and put right when it is done, so
+ *     presses at the same moment cannot go over together. The count is one small file in the site's own storage bucket (FEEDBACK_BUCKET), so it
+ *     holds over restarts and over several copies of the server; a live copy without a bucket, or that cannot read it, does not draw;
+ *   - one visitor has FORGE_LOGO_FIRST first sets a day (3), FORGE_LOGO_MORE more-like-this (2) and FORGE_LOGO_FINISH finished ones (1);
+ *   - the page starts the first set once for a name, and every other drawing is a press. A page that was reloaded picks up the drawing that is going on
  *     (`job`), so it is never paid for twice.
+ * Which service draws follows the site's own provider switch (genmedia.mjs): GenMedia, or OpenRouter, and that one only on the live site (K_SERVICE).
  *
  * GET  /api/logo -> { on }
- * POST /api/logo { step: 'nine' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, change, why, kind, job, resume }
+ * POST /api/logo { step: 'first' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, change, why, kind, job, resume }
  *   -> one JSON object a line, as each thing is ready, so the page can show a logo the moment it is drawn:
- *      { ideas: [9] }   { i, image: 'data:image/png;base64,...' }   { i, wrong: true } (misspelt, a new one is coming)   { done: true, left }
+ *      { ideas: [6] }   { i, image: 'data:image/png;base64,...' }   { i, wrong: true } (misspelt, a new one is coming)   { done: true, left }
  *   job is a word of the page's own for this drawing; with resume: true it only picks that one up, or says { ok: false, reason: 'gone' }.
- *   or { ok: false, reason: 'off' | 'busy' | 'empty' | 'unsafe' | 'daily' | 'visitor' | 'failed' } when nothing was drawn.
- * No error says where the picture service is or what it answered.
+ *   or { ok: false, reason: 'off' | 'busy' | 'empty' | 'unsafe' | 'daily' | 'visitor' | 'more' | 'finish' | 'failed' } when nothing was drawn.
+ * No error or log line says where the picture service is, what it answered, or anything of a key.
  */
-import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { clientAddress, createLimiter, genmediaBase, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
-import { createSketchCount } from './character-sketch.mjs';
-import { READ_PROMPT, clean, cleanFacts, factsPrompt, finishPrompt, nineFor, same, versionPrompt, versionsPrompt } from './logo-words.mjs';
+import { bucketStore } from './feedback.mjs';
+import { backdropFor, cutOut, onGrey } from './logo-cut.mjs';
+import { READ_PROMPT, clean, cleanFacts, factsPrompt, finishPrompt, firstFor, same, versionPrompt, versionsPrompt } from './logo-words.mjs';
 
 export const LOGO_PATH = '/api/logo';
-export const LOGO_MODEL = 'gpt-image-2.6-flare';
+export const FIRST_MODEL = 'flux-3-klein', LOGO_MODEL = 'gpt-image-2.6-flare', LOGOS = 6;
 const PLAN_MODEL = 'gemini-3.8-flash', READ_MODEL = 'gemini-3.5-flash-lite';
-const ONE = { size: '1536x1024', quality: 'high', background: 'transparent', output_format: 'png' };
-const FINISH = { ...ONE, size: '3840x2160' };
-const MAX_BODY = 6 * 1024 * 1024, MAX_REDRAWN = 3;
+const FIRST = { first: true }, ONE = { size: '1536x1024', quality: 'high' }, FINISH = { size: '3840x2160', quality: 'high' };
+const MAX_BODY = 6 * 1024 * 1024;
+/* How many of a set are drawn again when misspelt or when the backdrop will not come off, so that a press cannot creep up. */
+const REDRAWN = { first: 2, more: 1, finish: 1 };
+/* Dollars, as listed on 31 December 2026: used where the service does not say itself what a call cost. */
+const COST = { first: 0.009, one: 0.05, finish: 0.13, plan: 0.005, read: 0.0007 };
+/** The most one press can cost: set aside before it starts. */
+export const MOST = { first: 0.10, more: 0.45, finish: 0.40 };
 
 export const logosOn = (env = process.env, local = false) => {
   const v = String(env.FORGE_LOGOS || '').trim().toLowerCase();
   return v ? v === 'on' : Boolean(local && !env.K_SERVICE);
 };
 
-/* ------------------------------- the service ------------------------------- */
+/* ------------------------------- the two services ------------------------------- */
 
-export function createStudio({ env = process.env, fetchImpl = fetch, pollMs = 600, timeoutMs = 150000 } = {}) {
+/* text and image take a last argument, paid(dollars), called when the service says what it cost. */
+function genmediaStudio({ env, fetchImpl, pollMs, timeoutMs }) {
   const key = () => String(env.GENMEDIA_API_KEY || '').trim();
   async function call(path, opt = {}) {
     let r;
@@ -52,12 +66,12 @@ export function createStudio({ env = process.env, fetchImpl = fetch, pollMs = 60
       if (j.status === 'failed') throw new Error('it was not made');
       if (j.status === 'completed') return (await call(`/media/${j.media_item_ids[0]}`)).json();
     }
-    throw new Error('it took too long');
+    throw Object.assign(new Error('it took too long'), { mayCost: true });
   }
   return {
     async text(model, prompt, refs = [], maxTokens = 4000) { return parseJsonReply((await run({ provider_id: model, prompt, params: { thinking_level: 'LOW', max_output_tokens: maxTokens }, ...(refs.length ? { reference_images: refs } : {}) })).text); },
-    async image(prompt, params = ONE, refs = []) {
-      const m = await run({ provider_id: LOGO_MODEL, prompt, params, ...(refs.length ? { reference_images: refs } : {}) });
+    async image(prompt, params, refs = []) {
+      const m = await run({ prompt, ...(params.first ? { provider_id: 'fal:blackforestlabs/flux-3/klein/text-to-image', params: { image_size: 'landscape_4_3', output_format: 'png' } } : { provider_id: LOGO_MODEL, params: { ...params, background: 'transparent', output_format: 'png' } }), ...(refs.length ? { reference_images: refs } : {}) });
       const d = await call(`/media/download?gcs_uri=${encodeURIComponent(m.gcsuri || m.gcs_uri)}`);
       return Buffer.from(await d.arrayBuffer());
     },
@@ -65,35 +79,86 @@ export function createStudio({ env = process.env, fetchImpl = fetch, pollMs = 60
   };
 }
 
-/* ------------------------------- a logo on grey, so that white letters can be read ------------------------------- */
-
-const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc = (b) => { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-function chunk(type, body) { const head = Buffer.from(type, 'latin1'), out = Buffer.alloc(12 + body.length); out.writeUInt32BE(body.length, 0); head.copy(out, 4); body.copy(out, 8); out.writeUInt32BE(crc(out.subarray(4, 8 + body.length)), 8 + body.length); return out; }
-
-/** An RGBA PNG laid on middle grey and made smaller, as an RGB PNG. The picture itself when it cannot be read. */
-export function onGrey(buf, step = 2, grey = 110) {
-  if (!Buffer.isBuffer(buf) || buf.length < 60 || buf.readUInt32BE(0) !== 0x89504e47 || buf[24] !== 8 || buf[25] !== 6 || buf[28] !== 0) return buf;
-  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20), data = [];
-  if (w * h > 12e6) return buf;
-  for (let at = 8; at + 12 <= buf.length;) { const n = buf.readUInt32BE(at); if (buf.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(buf.subarray(at + 8, at + 8 + n)); at += 12 + n; }
-  let raw; try { raw = zlib.inflateSync(Buffer.concat(data)); } catch { return buf; }
-  const row = w * 4, W = Math.floor(w / step), H = Math.floor(h / step), out = Buffer.alloc((W * 3 + 1) * H);
-  if (raw.length < (row + 1) * h) return buf;
-  let prev = new Uint8Array(row);
-  for (let y = 0; y < h; y += 1) {
-    const kind = raw[y * (row + 1)], line = Uint8Array.from(raw.subarray(y * (row + 1) + 1, (y + 1) * (row + 1)));
-    for (let i = 0; i < row; i += 1) {
-      const a = i >= 4 ? line[i - 4] : 0, b = prev[i], c = i >= 4 ? prev[i - 4] : 0;
-      if (kind === 1) line[i] += a; else if (kind === 2) line[i] += b; else if (kind === 3) line[i] += (a + b) >> 1;
-      else if (kind === 4) { const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c); line[i] += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
-    }
-    prev = line;
-    if (y % step || y / step >= H) continue;
-    for (let x = 0, o = (y / step) * (W * 3 + 1) + 1; x < W; x += 1) { const i = x * step * 4, al = line[i + 3] / 255; for (let k = 0; k < 3; k += 1) out[o++] = Math.round(line[i + k] * al + grey * (1 - al)); }
+/* Only ever on the live site: createStudio does not hand it out anywhere else. */
+function openrouterStudio({ env, fetchImpl, timeoutMs }) {
+  async function call(path, body, paid) {
+    let r;
+    try {
+      r = await fetchImpl(`https://openrouter.ai/api/v1${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${String(env.OPENROUTER_API_KEY || '').trim()}`, 'X-Title': 'ForgeMVP logos' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) { throw Object.assign(new Error('the picture service could not be reached'), { mayCost: Boolean(e && e.name === 'TimeoutError') }); }
+    /* 402 and 403: the account or the key has nothing left to spend. */
+    if (r.ok === false) throw Object.assign(new Error(`the picture service answered ${r.status}`), { status: r.status, spent: r.status === 402 || r.status === 403 });
+    let j; try { j = await r.json(); } catch { throw Object.assign(new Error('the picture service sent something unreadable'), { mayCost: true }); }
+    const cost = j && j.usage && j.usage.cost;
+    if (paid && Number.isFinite(cost)) paid(cost);
+    return j;
   }
-  const head = Buffer.alloc(13); head.writeUInt32BE(W, 0); head.writeUInt32BE(H, 4); head.set([8, 2, 0, 0, 0], 8);
-  return Buffer.concat([buf.subarray(0, 8), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(out, { level: 6 })), chunk('IEND', Buffer.alloc(0))]);
+  const seen = (url) => ({ type: 'image_url', image_url: { url } });
+  return {
+    async text(model, prompt, refs = [], maxTokens = 4000, paid = null) {
+      const j = await call('/chat/completions', { model: `google/${model}`, max_tokens: maxTokens, reasoning: { effort: 'low' }, usage: { include: true }, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }, ...refs.map(seen)] }] }, paid);
+      return parseJsonReply(((((j.choices || [])[0] || {}).message) || {}).content || '');
+    },
+    async image(prompt, params, refs = [], paid = null) {
+      const input = refs.length ? { input_references: refs.map(seen) } : {}, flare = { model: `openai/${LOGO_MODEL}`, prompt, quality: params.quality, background: 'transparent', output_format: 'png', ...input };
+      let j;
+      if (params.first) j = await call('/images', { model: 'black-forest-labs/flux-3-image-klein', prompt, resolution: '1K', aspect_ratio: '4:3', output_format: 'png' }, paid);
+      /* Its listing names shapes and not sizes: when the size is turned down (which costs nothing), the shape is asked for. */
+      else try { j = await call('/images', { ...flare, size: params.size }, paid); } catch (e) { if (e.status !== 400) throw e; j = await call('/images', { ...flare, aspect_ratio: params === FINISH ? '16:9' : '3:2' }, paid); }
+      const b = ((j.data || [])[0] || {}).b64_json;
+      if (!b) throw Object.assign(new Error('no picture came back'), { mayCost: true });
+      return Buffer.from(b, 'base64');
+    },
+    async upload(buf) { return `data:image/png;base64,${buf.toString('base64')}`; }
+  };
+}
+
+/** The service this server may draw with, or null. */
+export function createStudio({ env = process.env, fetchImpl = fetch, pollMs = 600, timeoutMs = 150000 } = {}) {
+  const c = genmediaConfig(env, 'read');
+  if (!c.ready) return null;
+  if (c.provider === 'genmedia') return genmediaStudio({ env, fetchImpl, pollMs, timeoutMs });
+  return env.K_SERVICE ? openrouterStudio({ env, fetchImpl, timeoutMs }) : null;
+}
+
+/* ------------------------------- the money ------------------------------- */
+
+const cents = (v) => Math.round(v * 1e5) / 1e5;
+/**
+ * What was spent today by everyone, and how often each visitor pressed. shared: a store with read() and write(list, generation), for more than one server.
+ * A visitor is a code made for that day, never an address.
+ */
+export function createMoneyCount({ dollars = 4, visitor = { first: 3, more: 2, finish: 1 }, shared = null, now = () => Date.now(), waitMs = 400 } = {}) {
+  let own = null;
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const change = async (fn, tries = 6) => {
+    for (let i = 0; i < tries; i += 1) {
+      const day = today();
+      if (!shared) { if (!own || own.day !== day) own = { day, spent: 0, by: {} }; return fn(own, day); }
+      let got; try { got = await shared.read(); } catch (e) { if (i === tries - 1) throw e; await new Promise((done) => { setTimeout(done, waitMs * (i + 1)); }); continue; }
+      const c = got.list && got.list.day === day ? { day, spent: Number(got.list.spent) || 0, by: { ...got.list.by } } : { day, spent: 0, by: {} };
+      const out = fn(c, day);
+      if (out.stop || out.same) return out;
+      /* Somebody else wrote first, or the store asks for a moment between two writes. */
+      let ok = false; try { ok = await shared.write(c, got.generation); } catch { ok = false; }
+      if (ok) return out;
+      await new Promise((done) => { setTimeout(done, waitMs * (i + 1) * (0.6 + Math.random())); });
+    }
+    throw new Error('the logo count could not be kept');
+  };
+  return {
+    /** Sets the most a press can cost aside: { ok, left, day } or { stop: 'daily' | 'visitor' | 'more' | 'finish' }. */
+    take: (who, step) => change((c, day) => {
+      const k = crypto.createHash('sha256').update(`${day}|logo|${who}`).digest('hex').slice(0, 16), mine = { ...(c.by[k] || {}) };
+      if ((mine[step] || 0) >= visitor[step]) return { stop: step === 'first' ? 'visitor' : step };
+      if (c.spent + MOST[step] > dollars + 1e-9) return { stop: 'daily' };
+      c.spent = cents(c.spent + MOST[step]); mine[step] = (mine[step] || 0) + 1; c.by[k] = mine;
+      return { ok: true, left: visitor[step] - mine[step], day };
+    }),
+    /** The press is done and cost this much. If it cannot be written the full amount stays set aside, never less. */
+    settle: (took, step, cost) => change((c, day) => { if (day !== took.day) return { same: true }; c.spent = cents(Math.max(0, c.spent - MOST[step] + cost)); return { ok: true }; }).catch(() => ({ ok: false })),
+    spent: () => change((c) => ({ same: true, spent: c.spent }))
+  };
 }
 
 /* ------------------------------- the three presses ------------------------------- */
@@ -113,30 +178,61 @@ export function cleanLogoAsk(b) {
   return o;
 }
 
-export function createLogoDraw({ env = process.env, local = false, fetchImpl = fetch, pollMs = 600, limits = null, studio = createStudio({ env, fetchImpl, pollMs }) } = {}) {
-  const counter = limits || createSketchCount({ daily: Number(env.FORGE_LOGO_DAILY) || 400, visitor: Number(env.FORGE_LOGO_VISITOR) || (local ? 25 : 3) });
-  const on = () => { const c = genmediaConfig(env, 'read'); return logosOn(env, local) && c.ready && c.provider === 'genmedia'; };
-  const twice = async (fn) => { try { return await fn(); } catch { return fn(); } };
-  const png = (b) => `data:image/png;base64,${b.toString('base64')}`;
-  const allowed = async () => !(await counter.again()).stop;
+const num = (v, or) => { const n = Number(v); return String(v ?? '').trim() !== '' && Number.isFinite(n) && n >= 0 ? n : or; };
 
-  /** Draws every ask at once and says each as it comes. A misspelt one is drawn once more, for up to three of them. */
-  async function drawAll(name, asks, params, refs, say) {
-    let redrawn = 0, drawn = 0;
-    const draw = async (ask) => { if (!(await allowed())) return null; return studio.image(ask, params, refs); };
-    const wrong = async (b) => { try { const r = await studio.text(READ_MODEL, READ_PROMPT, [await studio.upload(onGrey(b, params === FINISH ? 5 : 2))], 1000); return Boolean(r && r.read) && !same(r.read, name); } catch { return false; } };
+export function createLogoDraw({ env = process.env, local = false, fetchImpl = fetch, pollMs = 600, limits = null, shared = null, studio = createStudio({ env, fetchImpl, pollMs }) } = {}) {
+  const live = Boolean(env.K_SERVICE), store = shared || (env.FEEDBACK_BUCKET ? bucketStore(env.FEEDBACK_BUCKET, { fetchImpl, object: 'logo-count.json' }) : null), easy = local && !live;
+  const counter = limits || createMoneyCount({ shared: store, dollars: num(env.FORGE_LOGO_DOLLARS, easy ? 15 : 4), visitor: { first: num(env.FORGE_LOGO_FIRST, easy ? 40 : 3), more: num(env.FORGE_LOGO_MORE, easy ? 25 : 2), finish: num(env.FORGE_LOGO_FINISH, easy ? 25 : 1) } });
+  /* A count that a restart forgets is no stop: a live server without its store does not draw. */
+  const on = () => logosOn(env, local) && Boolean(studio) && genmediaConfig(env, 'read').ready && (!live || Boolean(store || limits));
+  const twice = async (fn) => { try { return await fn(); } catch (e) { if (e && e.spent) throw e; return fn(); } };
+  const png = (b) => `data:image/png;base64,${b.toString('base64')}`;
+
+  /** What a press has cost so far: what the service says, or the list price. A call that failed is not billed, unless we stopped waiting for it. */
+  const purse = () => {
+    const p = { cost: 0, out: false, async pay(price, fn) { let said = null; try { const got = await fn((v) => { said = v; }); p.cost += said ?? price; return got; } catch (e) { if (said !== null) p.cost += said; else if (e && e.mayCost) p.cost += price; if (e && e.spent) p.out = true; throw e; } } };
+    return p;
+  };
+
+  /** Draws every ask at once and says each as it comes. A misspelt one is drawn once more, for as many as REDRAWN says. */
+  async function drawAll(name, asks, { step, params, refs, backdrop, purse: p }, say) {
+    let again = 0, drawn = 0;
+    const price = step === 'first' ? COST.first : step === 'finish' ? COST.finish : COST.one;
+    const draw = async (ask) => { const b = await p.pay(price, (paid) => studio.image(ask, params, refs, paid)); return backdrop ? cutOut(b, backdrop) : b; };
+    const wrong = async (b) => { try { const seen = await studio.upload(onGrey(b, step === 'finish' ? 5 : step === 'first' ? 1 : 2)), r = await p.pay(COST.read, (paid) => studio.text(READ_MODEL, READ_PROMPT, [seen], 1000, paid)); return Boolean(r && r.read) && !same(r.read, name); } catch { return false; } };
     await Promise.all(asks.map(async (ask, i) => {
       let b = null;
-      try { b = await twice(() => draw(ask)); } catch (e) { console.error('[logo]', e.message); }
-      if (!b) { say({ i, image: null }); return; }
-      drawn += 1;
-      say({ i, image: png(b) });
-      if (!(await wrong(b)) || redrawn >= MAX_REDRAWN) return;
-      redrawn += 1;
-      say({ i, wrong: true });
-      try { const again = await draw(ask); say({ i, image: again && !(await wrong(again)) ? png(again) : png(b) }); } catch { say({ i, image: png(b) }); }
+      try { b = await twice(() => draw(ask)); } catch (e) { console.error('[logo]', e.message); say({ i, image: null }); return; }
+      if (b) { drawn += 1; say({ i, image: png(b) }); if (!(await wrong(b))) return; }
+      if (again >= REDRAWN[step]) { if (!b) say({ i, image: null }); return; }
+      again += 1;
+      if (b) say({ i, wrong: true });
+      let next = null; try { next = await draw(ask); } catch { /* the first one stays */ }
+      if (next && !b) { drawn += 1; say({ i, image: png(next) }); } else say({ i, image: next && !(await wrong(next)) ? png(next) : b ? png(b) : null });
     }));
     return drawn;
+  }
+
+  async function work(step, o, p, say) {
+    let asks, params = FIRST, refs = [], backdrop = null;
+    if (step === 'first') {
+      let no = false;
+      const facts = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, factsPrompt(o), [], 4000, paid)); if (r && r.no === true) { no = true; return null; } const f = cleanFacts(r, o.name); if (!f) throw new Error('the facts came back incomplete'); return f; });
+      if (no) return { ok: false, reason: 'unsafe' };
+      backdrop = backdropFor(o.palette, `${facts.colours} ${facts.light} ${facts.accent} ${facts.pictures.join(' ')}`);
+      const six = firstFor(facts, backdrop);
+      say({ ideas: six.map((x) => x.idea) });
+      asks = six.map((x) => x.ask);
+    } else {
+      refs = [await studio.upload(o.image)];
+      if (step === 'finish') { asks = [finishPrompt(o)]; params = FINISH; } else {
+        const list = await twice(async () => { const r = await p.pay(COST.plan, (paid) => studio.text(PLAN_MODEL, versionsPrompt(o, o.change), refs, 6000, paid)), l = r && r.logos; if (!Array.isArray(l) || l.length < LOGOS || l.some((x) => !x || !x.brief)) throw new Error('the versions came back incomplete'); return l.slice(0, LOGOS); });
+        say({ ideas: list.map((x) => clean(x.idea, 70).replace(/\.$/, '')) });
+        asks = list.map((x) => versionPrompt(o, clean(x.brief, 600)));
+        params = ONE;
+      }
+    }
+    return (await drawAll(o.name, asks, { step, params, refs, backdrop, purse: p }, say)) ? null : { ok: false, reason: 'failed' };
   }
 
   return {
@@ -144,29 +240,17 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
     /** say(line) is told each thing as it is ready. Resolves to the last line. */
     async make(body, who, say) {
       if (!on()) return { ok: false, reason: 'off' };
-      const step = ['nine', 'more', 'finish'].includes(body && body.step) ? body.step : null;
+      /* 'nine' is what a page from before the change still asks for. */
+      const said = body && body.step === 'nine' ? 'first' : body && body.step, step = ['first', 'more', 'finish'].includes(said) ? said : null;
       const o = cleanLogoAsk(body);
-      if (!step || !o || (step !== 'nine' && !o.image)) return { ok: false, reason: 'empty' };
-      const took = await counter.take(who);
+      if (!step || !o || (step !== 'first' && !o.image)) return { ok: false, reason: 'empty' };
+      let took; try { took = await counter.take(who, step); } catch (e) { console.error('[logo]', e.message); return { ok: false, reason: 'off' }; }
       if (took.stop) return { ok: false, reason: took.stop };
-      let asks, params = ONE, refs = [];
-      if (step === 'nine') {
-        let no = false;
-        const facts = await twice(async () => { const r = await studio.text(PLAN_MODEL, factsPrompt(o)); if (r && r.no === true) { no = true; return null; } const f = cleanFacts(r, o.name); if (!f) throw new Error('the facts came back incomplete'); return f; });
-        if (no) return { ok: false, reason: 'unsafe' };
-        const nine = nineFor(facts);
-        say({ ideas: nine.map((x) => x.idea) });
-        asks = nine.map((x) => x.ask);
-      } else {
-        refs = [await studio.upload(o.image)];
-        if (step === 'finish') { asks = [finishPrompt(o)]; params = FINISH; } else {
-          const list = await twice(async () => { const r = await studio.text(PLAN_MODEL, versionsPrompt(o, o.change), refs, 6000), l = r && r.logos; if (!Array.isArray(l) || l.length < 9 || l.some((x) => !x || !x.brief)) throw new Error('the versions came back incomplete'); return l.slice(0, 9); });
-          say({ ideas: list.map((x) => clean(x.idea, 70).replace(/\.$/, '')) });
-          asks = list.map((x) => versionPrompt(o, clean(x.brief, 600)));
-        }
-      }
-      const drawn = await drawAll(o.name, asks, params, refs, say);
-      return drawn ? { done: true, left: took.left } : { ok: false, reason: 'failed' };
+      const p = purse();
+      let end = null;
+      try { end = await work(step, o, p, say); } catch (e) { console.error('[logo]', e.message); end = { ok: false, reason: 'failed' }; } finally { await counter.settle(took, step, p.cost); }
+      console.log(`[logo] ${step} cost $${p.cost.toFixed(4)}`);
+      return end ? (p.out ? { ok: false, reason: 'daily' } : end) : { done: true, left: took.left };
     }
   };
 }
@@ -174,7 +258,7 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
 export function createLogoHandler(options = {}) {
   const maker = options.maker || createLogoDraw(options);
   const limiter = options.limiter || createLimiter({ perMinute: 6 });
-  /* Drawings going on or just done: { lines, tell: who is reading along }. Kept a few minutes, and only a few: nine logos are some 15 MB. */
+  /* Drawings going on or just done: { lines, tell: who is reading along }. Kept a few minutes, and only a few: six logos are some 5 MB, more of them 10. */
   const jobs = new Map(), KEEP = options.keepMs || 4 * 60000;
   return async (req, res) => {
     if (req.method === 'GET') return sendJson(res, 200, maker.status());

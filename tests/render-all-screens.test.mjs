@@ -249,7 +249,9 @@ test('the other pages (players, age, kind of game, setup, rules) open from the r
         const nodes = allNodes(draw(step));
         const done = nodes.find((n) => n.tagName === 'BUTTON' && /^(Next|Done|Continue)$/.test(textOf(n).trim()));
         assert.ok(done && !('disabled' in done.attrs), `${text}, ${step}: Done is on`);
-        if (['players', 'pack', 'type'].includes(step)) assert.equal(pressed(nodes).length, 1, `${text}, ${step}: the answer is highlighted`);
+        /* The ways to play, any number of them, and the size unless it is for one. */
+        if (step === 'players') { const { modes } = V.playModes(ctx.state.design.route); assert.ok(modes.length); assert.equal(pressed(nodes).length, modes.length + (modes.join() === 'solo' ? 0 : 1), `${text}, ${step}: the answer is highlighted`); }
+        if (['pack', 'type'].includes(step)) assert.equal(pressed(nodes).length, 1, `${text}, ${step}: the answer is highlighted`);
       }
     }
   } finally { dataset.arch = null; }

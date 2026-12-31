@@ -5,6 +5,18 @@
 const canvas = (width, height) => Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width)), height: Math.max(1, Math.round(height)) });
 async function open(src) { const im = new Image(); im.src = src; await im.decode(); return im; }
 
+/** The ground a logo can be seen on: dark for a pale one, pale for a dark one. A pale logo was gone on the white document (2026-12-31). */
+export function groundOf(im) {
+  try {
+    const c = canvas(80, 80 * (im.naturalHeight / im.naturalWidth || 0.5)), g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(im, 0, 0, c.width, c.height);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let sum = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { sum += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255; n += 1; }
+    return n && sum / n < 0.3 ? '#F2EFE8' : '#16161A';
+  } catch { return '#16161A'; }
+}
+
 /** The part of a picture that is not empty: { x, y, w, h }. */
 function edges(im) {
   const k = Math.min(1, 400 / im.naturalWidth), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d', { willReadFrequently: true });

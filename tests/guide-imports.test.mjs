@@ -95,3 +95,21 @@ test('the "scripts did not load" notice never sends a visitor to localhost, and 
   assert.doesNotMatch(box, /localhost/i);
   assert.match(box, /id="scriptRetry"/);
 });
+
+test('one dropped script file does not leave an empty page: it loads itself again, twice at most', async () => {
+  const html = await readFile(path.resolve(JS, '..', 'index.html'), 'utf8');
+  assert.match(html, /<script type="module" src="js\/guide\/app\.js" onerror="guideDropped\(\)">/);
+  const source = html.match(/function guideDropped\(\) \{[\s\S]*?\n    \}/)[0];
+  const kept = new Map(), notice = { hidden: true };
+  let reloads = 0;
+  const run = new Function('sessionStorage', 'document', 'location', 'setTimeout', `${source}; guideDropped();`);
+  const go = (storage) => run(storage, { getElementById: () => notice }, { reload: () => { reloads += 1; } }, (f) => f());
+  const storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
+  go(storage); go(storage);
+  assert.deepEqual([reloads, notice.hidden], [2, true]);
+  go(storage);
+  assert.deepEqual([reloads, notice.hidden], [2, false], 'then it says so');
+  notice.hidden = true;
+  go({ getItem() { throw new Error('blocked'); } });
+  assert.deepEqual([reloads, notice.hidden], [2, false], 'with no storage it never loops');
+});

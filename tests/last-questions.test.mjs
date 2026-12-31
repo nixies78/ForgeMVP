@@ -96,7 +96,7 @@ const factsOf = (g) => ownFactsText(ownGame(recordFromState(g.state), dataset));
 
 test('it is looked over from the menus on, once, and its page is the last one before the document', async () => {
   const g = game(GHOSTS, { reply: { ok: true, list: NEW } });
-  g.state.walkStep = 'colour';
+  g.state.walkStep = 'world';
   g.actions.walkNext();
   assert.equal(g.calls.length, 0, 'not before everything about the game is said');
   assert.deepEqual(g.steps().slice(-3), ['menus', 'name', 'logo'], 'and no page is counted on');

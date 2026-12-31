@@ -677,6 +677,11 @@ export function startServer({ port = resolvePort(), host = process.env.HOST || D
     process.exit(1);
   });
 
+  /* Node closes a quiet connection after 5 seconds, just when a browser may be sending the next request on it, and that file is lost. Longer than the
+   * load balancer in front of the site keeps one, so it is never this side that hangs up. */
+  server.keepAliveTimeout = 620_000;
+  server.headersTimeout = 630_000;
+
   server.listen(port, host, () => {
     const actual = server.address().port;
     console.log('');

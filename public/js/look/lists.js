@@ -100,6 +100,8 @@ export const LAYOUTS = {
   story: ['Visual novel or point-and-click', 'Talk, read and decide']
 };
 /** The usual layout for a kind of game (route/kinds.js): its own first, then its pack's. */
-const BY_KIND = { 'looter-shooter': 'shooter', 'party-crpg': 'turns', jrpg: 'turns', 'monster-collector': 'turns', 'four-x': 'command', 'board-games': 'arcade', moba: 'abilities', 'auto-battler': 'command', mmorpg: 'abilities', 'space-sim': 'vehicle', 'arpg-loot': 'abilities', 'beat-em-up': 'versus', 'vehicle-combat': 'vehicle', detective: 'story' };
+const BY_KIND = { 'looter-shooter': 'shooter', 'party-crpg': 'turns', jrpg: 'turns', 'monster-collector': 'turns', 'four-x': 'command', 'board-games': 'arcade', moba: 'abilities', 'auto-battler': 'command', mmorpg: 'abilities', 'space-sim': 'vehicle', 'arpg-loot': 'abilities', 'beat-em-up': 'versus', 'vehicle-combat': 'vehicle', detective: 'story', 'skate-extreme': 'arcade' };
 const BY_PACK = { 'solo-shooter': 'shooter', 'team-shooter': 'shooter', 'battle-royale': 'shooter', 'action-rpg': 'adventure', 'action-roguelike': 'abilities', 'horror-stealth': 'survival', fighting: 'versus', 'story-rpg': 'story', 'turn-strategy': 'turns', 'rts-moba': 'command', 'tower-defence': 'command', 'shared-world': 'adventure', 'life-sim': 'adventure', 'build-sandbox': 'adventure', management: 'command', 'card-game': 'cards', racing: 'vehicle' };
+/** Kinds without lives that are shown with the same few parts: a match has two scores, tricks have a combo. */
+export const sortOf = (kind, pack) => (kind === 'skate-extreme' ? 'tricks' : pack === 'sports' ? 'sport' : null);
 export const layoutFor = (kind, pack) => BY_KIND[kind] || BY_PACK[pack] || 'arcade';

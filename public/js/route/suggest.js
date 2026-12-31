@@ -30,7 +30,7 @@ export const ARCHETYPES = KINDS.map((k) => ({ id: k.id, ref: k.name, pack: k.pac
 const OVERRIDES = [
   [/\bsolo\b|single[- ]?player|\bby (my|them|your)self\b|\bone player\b/, { players: ['solo'], sides: ['coop'] }, 'you described a single-player game'],
   [/\bco-?op\b|\bwith (a )?friends?\b|\b(play|work|explore|survive|fight|build|cook|escape|team up)\w*( \w+){0,2} together\b/, { sides: ['coop'] }, 'you described playing together'],
-  [/\bmultiplayer\b|\bonline\b/, { players: ['online-small'] }, 'you described an online game'],
+  [/\bmultiplayer\b|\bonline\b(?! (?:shop|store|dating|bank|forum|leader|score|high|rank|chat|market|order|seller|review|blog|video|article|date))/, { players: ['online-small'] }, 'you described an online game'],
   [/\b(vs|versus|against each other|pvp)\b/, { sides: ['ffa'] }, 'you described players against each other'],
   [/turn[- ]?based|\b(in|take|takes|taking) turns\b|\b(each|every|per|your) turn\b/, { time: ['turns'] }, 'you described turn-based play'],
   [/first[- ]person|\bfps\b/, { view: ['first-person'] }, 'you described first person'],

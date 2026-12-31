@@ -251,6 +251,12 @@
   // ---------- the HUD of the creator's own game (m.own: [{ kind, label, value }], m.ownGoal): only what that game has, in this kit's own parts ----------
   const TOP = ['team-scores', 'timer', 'round', 'score'], LOW = ['health', 'lives', 'progress'];
   function share(value, d) { const n = (String(value).match(/[\d.]+/g) || []).map(Number); if (/%/.test(value) && n.length) return Math.min(1, n[0] / 100); return n.length > 1 && n[1] > 0 ? Math.min(1, n[0] / n[1]) : d; }
+  // a story: who is talking and their line, and what can be answered; a card game: the cards in hand
+  const TELL = {
+    talk: (X, h, at) => at('left:150px;bottom:26px', 980, 170, boxed(X, 'dialog', 980, 170, '<div style="height:114px;display:flex;flex-direction:column;justify-content:center;gap:6px;line-height:1.2"><b style="font-size:27px;color:' + inksFor(X, 'dialog').main + '">' + esc(X.m.speaker || 'Who is talking') + '</b><span style="font-size:24px">Their line goes here, one or two sentences at a time.</span></div>', { pad: 28, color: inksFor(X, 'dialog').text })),
+    choices: (X, h, at) => at('right:60px;top:220px', 400, 236, ['Say what you think', 'Ask about it', 'Say nothing'].map((t, n) => btn(X, t, n ? 'secondary' : 'accent', 400, 66, n ? '' : 'hover', 'margin:0 0 14px;font-size:.95em')).join('')),
+    cards: (X, h, at) => at('left:330px;bottom:14px', 620, 180, '<div class="kv-row" style="gap:12px;justify-content:center">' + [0, 1, 2, 3, 4].map(n => '<div style="width:112px;height:168px;transform:translateY(' + Math.abs(n - 2) * 8 + 'px) rotate(' + (n - 2) * 4 + 'deg)">' + '<div style="box-sizing:border-box;width:112px;height:168px;border-radius:12px;padding:12px;background:' + X.c.panel + ';border:3px solid ' + (n === 2 ? X.c.accent : X.c.secondary) + ';box-shadow:0 4px 10px rgba(0,0,0,.4)"><i style="display:block;height:74px;border-radius:6px;background:' + X.c.main + ';opacity:.55"></i></div></div>').join('') + '</div>')
+  };
   function ownHud(X) {
     const c = X.c, seen = {}, zones = { top: [], right: [], low: [] };
     let o = '';
@@ -258,10 +264,11 @@
     const card = (h, w) => boxed(X, 'strip', w, 84, '<div style="height:68px;display:flex;flex-direction:column;justify-content:center;align-items:center;line-height:1.1;white-space:nowrap;overflow:hidden"><small style="font-size:17px;opacity:.85">' + esc(h.label) + '</small><b style="font-size:30px;color:' + ink(X, 'text') + '">' + esc(h.value || '') + '</b></div>', { pad: 8, color: ink(X, 'text') });
     const wide = h => Math.max(150, Math.min(330, 56 + Math.max(String(h.label).length * 10, String(h.value || '').length * 18)));
     (X.m.own || []).forEach((h, i) => {
+      if (TELL[h.kind]) { o += TELL[h.kind](X, h, (pos, w, h_, inner) => at(i, pos, w, h_, inner)); return; }
       if (h.kind === 'objective' || h.kind === 'minimap' || h.kind === 'prompt') { if (seen[h.kind]) return; seen[h.kind] = 1; }
       if (h.kind === 'objective') { const t = X.m.ownGoal || h.value || h.label, two = t.length > 26, H_ = two ? 118 : 88; o += at(i, 'left:26px;top:18px', 400, H_, boxed(X, 'strip', 400, H_, '<div style="padding:2px 10px;height:' + (H_ - 16) + 'px;display:flex;flex-direction:column;justify-content:center;line-height:1.15"><small style="font-size:17px;color:' + ink(X, 'accent') + '">' + esc(h.label) + '</small><b style="font-size:25px">' + esc(t) + '</b></div>', { pad: 8, color: ink(X, 'text') })); }
       else if (h.kind === 'minimap') { o += at(i, 'right:26px;top:18px', 170, 170, mapEl(X, { s: 170 }, 'square').html); }
-      else if (h.kind === 'prompt') { const p = String(h.value || h.label), w = Math.max(240, Math.min(520, 130 + p.length * 15)); o += at(i, 'left:' + (W - w) / 2 + 'px;bottom:120px', w, 76, boxed(X, 'strip', w, 76, '<div class="kv-row" style="gap:12px;justify-content:center;height:56px"><i class="kv-key" style="background:' + X.U('keycap', 64, 64) + ';color:' + (X.kit.keyInk ? c[X.kit.keyInk] : onColor(c.accent)) + ';text-shadow:' + HALO + '">E</i>' + T(p, 'font-size:24px;white-space:nowrap') + '</div>', { pad: 10, color: ink(X, 'text') })); }
+      else if (h.kind === 'prompt') { const p = String(h.value || h.label), w = Math.max(240, Math.min(520, 130 + p.length * 15)); o += at(i, 'left:' + (W - w) / 2 + 'px;bottom:' + ((X.m.own || []).some(q => q.kind === 'talk' || q.kind === 'cards') ? 216 : 120) + 'px', w, 76, boxed(X, 'strip', w, 76, '<div class="kv-row" style="gap:12px;justify-content:center;height:56px"><i class="kv-key" style="background:' + X.U('keycap', 64, 64) + ';color:' + (X.kit.keyInk ? c[X.kit.keyInk] : onColor(c.accent)) + ';text-shadow:' + HALO + '">E</i>' + T(p, 'font-size:24px;white-space:nowrap') + '</div>', { pad: 10, color: ink(X, 'text') })); }
       else (TOP.includes(h.kind) && zones.top.length < 3 ? zones.top : LOW.includes(h.kind) ? zones.low : zones.right).push([h, i]);
     });
     const goal = seen.objective ? 440 : 26, total = zones.top.reduce((n, z) => n + wide(z[0]) + 14, -14);
@@ -269,7 +276,7 @@
     zones.top.forEach(z => { const w = wide(z[0]); o += at(z[1], 'left:' + x + 'px;top:18px', w, 84, card(z[0], w)); x += w + 14; });
     let y = seen.minimap ? 204 : 18;
     zones.right.forEach(z => { const w = wide(z[0]); if (x > W - 26 - w && y < 110) y = 116; o += at(z[1], 'right:26px;top:' + y + 'px', w, 84, card(z[0], w)); y += 96; });
-    let b = 28;
+    let b = (X.m.own || []).some(h => h.kind === 'talk') ? 214 : (X.m.own || []).some(h => h.kind === 'cards') ? 210 : 28;
     zones.low.forEach(z => {
       const h = z[0], n = Number((String(h.value).match(/\d+/) || [])[0]);
       if (h.kind === 'lives' && n > 0 && n <= 6) { o += at(z[1], 'left:26px;bottom:' + b + 'px', 330, 78, '<div style="font-size:20px;height:26px;text-shadow:' + HALO + '">' + esc(h.label) + '</div><div class="kv-row" style="gap:6px">' + [...Array(n)].map(() => mask(X, 'health', 44, c.life, 'filter:drop-shadow(0 2px 2px rgba(0,0,0,.6))')).join('') + '</div>'); b += 92; }
@@ -341,8 +348,9 @@
     const items = [['Play', 'accent', 'hover'], ['Options', 'secondary'], ['Quit', 'secondary']];
     const head = '<div class="kv-title" data-roles="main" style="font-size:' + (3.4 * ((X.m.lettering || {}).size || 1)).toFixed(2) + 'em;line-height:1.05;text-align:center;color:' + ((X.m.inks || {}).title || c.main) + ';text-shadow:0 3px 0 ' + c.background + ',0 0 24px ' + c.accent + '66">' + name + '</div>' +
       '<div class="kv-ttl-bar" data-roles="accent" style="background:' + c.accent + ';margin:14px auto 0;width:220px"></div>';
-    const rows = items.map((it, i) => abs('left:' + (W - bw) / 2 + 'px;top:' + (330 + i * (bh + 16)) + 'px', btn(X, it[0], it[1], bw, bh, it[2]), 'width:' + bw + 'px;height:' + bh + 'px')).join('');
-    return abs('left:0;top:90px', head, 'width:' + W + 'px;text-align:center') + rows + abs('left:0;top:' + (H - 52) + 'px', '<small style="color:' + c.text + ';opacity:.7">Version 0.1</small>', 'width:' + W + 'px;text-align:center');
+    if (X.m.logoBox) { const L = X.m.logoBox; return abs('left:' + (W - L.w) / 2 + 'px;top:' + L.y + 'px', '<div class="kv-title" style="width:' + L.w + 'px;height:' + L.h + 'px"></div>', 'width:' + L.w + 'px') + rowsAt(320); }
+    return abs('left:0;top:90px', head, 'width:' + W + 'px;text-align:center') + rowsAt(330);
+    function rowsAt(top) { return items.map((it, i) => abs('left:' + (W - bw) / 2 + 'px;top:' + (top + i * (bh + 16)) + 'px', btn(X, it[0], it[1], bw, bh, it[2]), 'width:' + bw + 'px;height:' + bh + 'px')).join('') + abs('left:0;top:' + (H - 52) + 'px', '<small style="color:' + c.text + ';opacity:.7">Version 0.1</small>', 'width:' + W + 'px;text-align:center'); }
   }
   // ---------- the four mock-ups of the Colours page (mock-screens.js): title, main menu, results; the HUD is hudHTML ----------
   // the title in the chosen lettering: its size follows the length of the name, its finish the lettering

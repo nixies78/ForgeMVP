@@ -5,7 +5,7 @@
  * Kept on design.walk, so it is saved with the game:
  *   pal    { range, ids: { full, limited, single }, mine: [{ id, range, name, c }] }
  *   menus  { skin, layout, parts: { 'play:shooter:map': true }, titleLook }
- *   logo   { asked: names the nine were drawn for by themselves, job: { id, step, name, change } while one is being drawn, sets: [{ kind, name, from, change, items: [{ src, idea }] }], at, pick: { set, i }, src, name, finished }
+ *   logo   { asked: names the first six were drawn for by themselves, job: { id, step, name, change } while one is being drawn, sets: [{ kind, name, from, change, items: [{ src, idea }] }], at, pick: { set, i }, src, name, finished }
  * A guess is never kept, only a pick, so a changed answer above still moves the guesses.
  */
 import { eightRoles, lookModel, mineOf, paletteNow, rangeOf, skinOf } from '../look/model.js';
@@ -96,7 +96,7 @@ export function lookActions(ctx, on, { redraw }) {
     walkLogoNone() { const l = logo(); delete l.pick; delete l.src; on.touched(); on.save(); redraw(); },
 
     /**
-     * They are on the page: the nine are drawn once for a name, without a press. Coming back, a reload or Back never draws again: what was going on is
+     * They are on the page: the first six are drawn once for a name, without a press. Coming back, a reload or Back never draws again: what was going on is
      * picked up, and a new name is offered new ones by a button. Returns what is going on: 'draw', 'resume' or ''.
      */
     walkLogoArrive(body) {
@@ -104,21 +104,21 @@ export function lookActions(ctx, on, { redraw }) {
       if (busy || !name || !state.logos || !state.logos.on) return '';
       const later = (fn) => { Promise.resolve().then(fn); };
       if (l.job) { const j = l.job; later(() => actions.walkLogoDraw(j.step, {}, { change: j.change, resume: j })); return 'resume'; }
-      /* Whoever has a logo already, from before this page, is not charged for nine others. */
+      /* Whoever has a logo already, from before this page, is not charged for six others. */
       if ((l.asked || []).length || (l.sets || []).length || l.src) return '';
       l.asked = [name];
       on.save();
-      later(() => actions.walkLogoDraw('nine', body));
+      later(() => actions.walkLogoDraw('first', body));
       return 'draw';
     },
 
-    /** step: 'nine', 'more' (from the one they picked, with the change they asked for) or 'finish'. Each is shown the moment it is drawn. */
+    /** step: 'first' (six; 'nine' in a game from before), 'more' (from the one they picked, with the change they asked for) or 'finish'. Each is shown the moment it is drawn. */
     async walkLogoDraw(step, body, { change = '', resume = null } = {}) {
       if (busy) return;
       const l = logo(), name = resume ? resume.name : String(state.gameName || '').trim(), mine = busy = { step, name, ideas: [], got: [], wrong: {}, t: resume ? resume.t || Date.now() : Date.now() };
       const id = resume ? resume.id : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
       l.job = { id, step, name, change, t: mine.t };
-      if (step === 'nine') l.asked = [...new Set([...(l.asked || []), name])].slice(-20);
+      if (step !== 'more' && step !== 'finish') l.asked = [...new Set([...(l.asked || []), name])].slice(-20);
       on.save();
       const design = state.design, draw = () => { if (here() && state.design === design) redraw(); };
       state.logoWhy = null; draw();
@@ -140,7 +140,7 @@ export function lookActions(ctx, on, { redraw }) {
       if (!last || last.ok === false) state.logoWhy = (last && last.reason) || 'failed';
       const got = mine.got.filter(Boolean);
       if (got.length && step === 'finish') { Object.assign(l, { src: got[0].large, name, finished: true }); state.logoFull = got[0].full; on.touched(); } else if (got.length) {
-        l.sets = [...(l.sets || []), { kind: step, name, change, items: Array.from({ length: 9 }, (_, i) => (mine.got[i] ? { src: mine.got[i].small, idea: mine.ideas[i] || '' } : null)) }].slice(-MAX_SETS);
+        l.sets = [...(l.sets || []), { kind: step, name, change, items: Array.from({ length: Math.max(6, mine.got.length) }, (_, i) => (mine.got[i] ? { src: mine.got[i].small, idea: mine.ideas[i] || '' } : null)) }].slice(-MAX_SETS);
         l.at = l.sets.length; delete l.pick;
         state.logoLarge = { ...(state.logoLarge || {}), [l.sets.length]: mine.got.map((x) => x && x.large) };
         on.touched();

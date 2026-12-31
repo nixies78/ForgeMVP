@@ -13,6 +13,8 @@
 import { answerRows, ruleRows } from './gdd-own.js';
 import { renamed } from './doc-front.js';
 import { playersLine, saidFacts } from './own-words.js';
+import { SKINS } from './look/lists.js';
+import { lightSaid } from './look-words.js';
 import { IDEA_PARTS, gapAnswers, ideaAnswers, ideaPlaces } from './idea-how.js';
 
 const TEXTS = { typeLabel: 'Kind of game', tagline: 'Line on the cover', pitch: 'The pitch', overview: 'What the game is', audience: 'Who it is for', fun: 'What is fun', twist: 'Its own twist', coreLoop: 'The core loop', win: 'Rule: win', lose: 'Rule: lose', controls: 'Rule: controls', progression: 'Progression', place: 'The place, in its look', layout: 'Layout', goalLine: 'Goal on the screen', toast: 'Short notification', sound: 'Sound' };
@@ -24,6 +26,13 @@ const FACTS = { Players: 'players', Sides: 'sides', 'How long': 'session', View:
 
 const norm = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const str = (v) => String(v === undefined || v === null ? '' : v).trim();
+
+/** The look that is said in words: the light and the menus. The document prints them in one list, and nothing else in it could change them. */
+const LOOK_TITLE = 'The look, one choice at a time';
+const lookRow = (doc, title) => str((((doc.sections || []).flatMap((s) => s.blocks || []).find((b) => b && b.title === LOOK_TITLE) || {}).items || []).reduce((t, x) => t || (x.title === title ? x.line : ''), ''));
+const MENU_STYLES = Object.values(SKINS).map((x) => x.label);
+/** For the reading back: what the document says about them now. */
+export const lookLines = (doc) => [['Light', 'Light'], ['UI style', 'Style of the menus and HUD']].map(([row, label]) => [label, lookRow(doc, row)]).filter((x) => x[1]).map((x) => x.join(': '));
 
 /** Everything that can be changed by asking. `own` and `sheet` are null for a game that is one of the setups. */
 export function itemsOf({ name, design, doc, own, sheet }) {
@@ -49,6 +58,13 @@ export function itemsOf({ name, design, doc, own, sheet }) {
     add(`i:${i}:said`, `${x.about || 'The special idea'}: what they said`, x.answer);
     for (const [k, label] of IDEA_PARTS) add(`i:${i}:${k}`, `${x.about || 'The special idea'}: ${label.toLowerCase()}`, ((((sheet || {}).special || [])[i]) || {})[k]);
   });
+  if (own) {
+    const said = (design.over || {}).look || {}, menus = lookRow(doc, 'UI style');
+    add('l:light', 'The light in the game', said.light || lookRow(doc, 'Light').replace(/\s*Those are your words, and they lead\..*$/, ''));
+    if (menus) add('l:menus', `Menus and HUD, "style | how they look". The style is one of ${MENU_STYLES.join(', ')}`, `${menus.split(/[.,]/)[0]} | ${said.menus || ''}`);
+    const at = out.find((x) => x.id === 'l:menus');
+    if (at) at.say = 'Style of the menus and HUD';
+  }
   const w = design.walk || {};
   add('h:hero', 'The main character', w.hero);
   if (!w.foeSkip) add('h:foe', 'The boss or main rival', w.foe);
@@ -112,7 +128,7 @@ export function changeDesign(state, items, answer) {
     if (c.id === 'f:players') { const now = saidFacts(text); if (now.sides) text = playersLine(now); }
     if (norm(text) === norm(item.text) && text === item.text) continue;
     const [kind, key, n] = c.id.split(':');
-    const note = () => done.push({ id: c.id, label: item.label, before: item.text, after: text });
+    const note = () => done.push({ id: c.id, label: item.say || item.label, before: item.text.replace(/\s*\|\s*$/, ''), after: text });
     if (c.id === 'name') {
       if (!text) continue;
       rename(state, state.name, text);
@@ -143,6 +159,19 @@ export function changeDesign(state, items, answer) {
         answers[at] = { pick: null, own: text };
       } else if (sheet && (sheet.special || [])[Number(key)]) sheet.special[Number(key)][n] = text; else continue;
       note();
+    } else if (kind === 'l') {
+      if (!text) continue;
+      const look = (over().look = { ...(over().look || {}) });
+      if (key === 'light') {
+        look.light = text;
+        const near = (lightSaid(text) || {}).id;
+        if (near) Object.assign(design, { light: near, confirmed: { ...(design.confirmed || {}), light: false }, fromDesc: { ...(design.fromDesc || {}), light: 'said' } });
+      } else {
+        const [style, line] = parts(text), skin = Object.keys(SKINS).find((k) => norm(SKINS[k].label) === norm(style));
+        look.menus = line === null ? (skin ? '' : text) : line;
+        if (skin) { design.menus = SKINS[skin].kit; design.confirmed = { ...(design.confirmed || {}), menus: true }; design.walk = { ...(design.walk || {}), menus: { ...((design.walk || {}).menus || {}), skin } }; }
+      }
+      note();
     } else if (kind === 'h') { design.walk[key] = text; note(); } else if (kind === 'p') {
       const w = design.walk, i = Number(n), was = w[key][i], sk = key === 'people' ? 'peopleSketch' : 'mobSketch';
       const keptOf = (k) => k.of === `${was.title}: ${was.text}` || (was.title && k.name === was.title);
@@ -163,7 +192,19 @@ export function changeDesign(state, items, answer) {
   }
   if (sheet) for (const a of answer.add || []) {
     if (!a || !ADD_LISTS.includes(a.list) || !str(a.title || a.line)) continue;
+    /* "Grumpy goose | One goose…" as the line, with the title beside it already. */
+    if (str(a.title) && norm(parts(a.line)[0]) === norm(a.title) && parts(a.line)[1]) a.line = parts(a.line)[1];
     const [label, t, l] = LISTS[a.list];
+    /* "New", with the name of one that is there: that one, changed. Two rules called "Offering care", one with four kinds of help and one with five, is the old fact kept. */
+    const at = t && str(a.line) ? (sheet[a.list] || []).findIndex((x) => norm(x[t]) === norm(a.title)) : -1;
+    if (at >= 0) {
+      const was = sheet[a.list][at];
+      if (norm(was[l]) === norm(a.line)) continue;
+      sheet[a.list][at] = { ...was, [l]: str(a.line), ...(was.from ? { from: 'said' } : {}) };
+      clearEdit(design, was[l]);
+      done.push({ id: `s:${a.list}:${at}`, label: `${label} "${str(was[t])}"`, before: `${was[t]} | ${was[l] || ''}`, after: `${was[t]} | ${str(a.line)}` });
+      continue;
+    }
     sheet[a.list] = [...(sheet[a.list] || []), t ? { [t]: str(a.title), [l]: str(a.line), ...(['rules', 'parts'].includes(a.list) ? { from: 'said' } : {}) } : str(a.title || a.line)];
     done.push({ id: `s:${a.list}:+`, label: `${label} (new)`, before: '', after: [str(a.title), str(a.line)].filter(Boolean).join(' | ') });
   }
@@ -206,7 +247,7 @@ const low = (t) => t.charAt(0).toLowerCase() + t.slice(1);
  * What is said back: from what was checked, never from what the AI says it did. `parts` is each thing they asked for, read back in the finished
  * document ({ ask, there, missing }): the ones that are not there are named.
  */
-export function sayDone({ done, missed }, couldnt = '', parts = []) {
+export function sayDone({ done, missed }, couldnt = '', parts = [], old = []) {
   const out = [];
   if (done.length) out.push(`Changed: ${names(done.map((c) => low(c.label.replace(/^Rule: /, 'the rule for '))))}.`);
   if (missed.length) out.push(`I tried to change ${names(missed.map((c) => low(c.label)))}, but it does not show in the document, so count that as not done.`);
@@ -216,8 +257,15 @@ export function sayDone({ done, missed }, couldnt = '', parts = []) {
   if (no) out.push(`I could not do this: ${no.replace(/[.\s]*$/, '')}.`);
   const left = parts.filter((p) => p.there === false && !(p.admitted && no));
   if (left.length) out.push(`Not done yet: ${left.map((p) => `“${str(p.ask).replace(/[.\s]*$/, '')}”${p.missing && !no ? ` (${str(p.missing).replace(/[.\s]*$/, '')})` : ''}`).join('; ')}. Ask for ${left.length > 1 ? 'those' : 'that'} again on ${left.length > 1 ? 'their' : 'its'} own, or change the paragraph with its Edit button.`);
+  if (old.length) out.push(`${old.length > 1 ? 'These lines still say' : 'This line still says'} it the old way: ${old.slice(0, 3).map((l) => `“${l.length > 140 ? `${l.slice(0, 137).replace(/\s+\S*$/, '')}…` : l}”`).join(' ')}${old.length > 3 ? ` and ${old.length - 3} more` : ''}. Change ${old.length > 1 ? 'them' : 'it'} with the Edit button beside ${old.length > 1 ? 'each' : 'it'}.`);
   if (!out.length) out.push('Nothing was changed. Try saying which part you mean and what it should say.');
   return out.join(' ');
+}
+
+/** The items that print these lines of the document ("title: line"): the ones to put right when the lines still give the old fact. */
+export function itemsIn(items, lines) {
+  const said = lines.map((l) => ` ${norm(l)} `);
+  return items.filter((x) => { const bits = x.text.split('|').map(norm).filter((b) => b.split(' ').length > 2); return bits.some((b) => said.some((l) => l.includes(` ${b.split(' ').slice(0, 12).join(' ')} `) || (l.trim().split(' ').length > 3 && b.includes(l.trim().replace(/^.*?: /, ''))))); });
 }
 
 /** All the words a document prints, for checkDone. */

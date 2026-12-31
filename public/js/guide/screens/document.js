@@ -22,6 +22,7 @@ import { recordFromState } from '../state.js';
 import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, worldPicOf } from '../walk.js';
 import { worldPicStale } from '../world-pic.js';
 import { describeMissing } from './signoff.js';
+import { groundOf } from '../../look/logo-picture.js';
 import { lookForDocument } from './walk-look.js';
 
 export const docOf = (ctx) => {
@@ -158,9 +159,15 @@ function block(ctx, doc, b) {
     case 'classes': return classesBlock(b);
     case 'callout': return h('p', { class: 'gdd-callout' }, b.text);
     case 'mockups': return mockupsBlock(b);
-    case 'pictures': return h('div', { class: 'gdd-blk' }, titleOf(b), h('div', { class: 'gdd-pics' }, ...(b.items || []).filter((x) => x.src).map((x) => h('figure', { class: `gdd-pic${b.plain ? ' is-plain' : ''}${b.wide ? ' is-wide' : ''}` }, h('img', { src: x.src, alt: x.label }), h('figcaption', {}, h('strong', {}, x.label), x.line ? h('span', {}, x.line) : null)))), b.note ? h('p', { class: 'gdd-note' }, b.note) : null);
+    case 'pictures': return h('div', { class: 'gdd-blk' }, titleOf(b), h('div', { class: 'gdd-pics' }, ...(b.items || []).filter((x) => x.src).map((x) => h('figure', { class: `gdd-pic${b.plain ? ' is-plain' : ''}${b.wide ? ' is-wide' : ''}` }, picOf(x), h('figcaption', {}, h('strong', {}, x.label), x.line ? h('span', {}, x.line) : null)))), b.note ? h('p', { class: 'gdd-note' }, b.note) : null);
     default: return null;
   }
+}
+
+/** A picture of the document. One with a ground (a logo has no background of its own) is shown on the one it can be seen on. */
+function picOf(x) {
+  const img = h('img', { src: x.src, alt: x.label, ...(x.ground ? { style: `background:${x.ground};padding:14px;box-sizing:border-box`, on: { load: () => { img.style.background = groundOf(img); } } } : {}) });
+  return img;
 }
 
 let mockCtx = null;
@@ -350,7 +357,7 @@ function chatPanel(ctx, doc) {
   return h('div', { class: 'gdd-chat' },
       h('h4', { class: 'gdd-side-h' }, 'Ask for changes'),
       h('div', { class: 'gdd-chat-log', role: 'log', 'aria-live': 'polite' }, ...chat.messages.map((m) => h('div', { class: `gdd-msg is-${m.role}` }, h('p', {}, m.text), ...(m.changes || []).map((c) => h('div', { class: 'gdd-diff' }, h('strong', {}, c.label), h('del', {}, c.before), h('ins', {}, c.after)))))),
-      chat.busy ? h('p', { class: 'g-meta-line' }, 'Working on it… It reads the whole document, so this can take a minute or two.') : null,
+      chat.busy ? h('p', { class: 'g-meta-line' }, `Working on it. ${chat.stage || ''} This usually takes about a minute, sometimes two or three. You can keep reading: the document changes by itself when it is done.`) : null,
       input,
       buttonRow([
         button({ label: chat.busy ? 'Working…' : 'Send', variant: 'secondary', disabled: chat.busy, onClick: send }),

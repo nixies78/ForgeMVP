@@ -228,7 +228,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
         : null,
       /* The world and the starter pack (2026-12-21, world-lists.js): setting, theme, asset base, gameplay kit, the pack's pieces. */
       !brand && !own && worldDocLines(lib, record).length ? { type: 'titled', title: 'World and starter pack', items: worldDocLines(lib, record) } : null,
-      { type: 'titled', title: 'The look, one choice at a time', items: own ? direction.rows.filter((x) => x.title !== 'HUD').map((x) => (x.title === 'Characters' ? { ...x, line: whoRow(record, own, x.line) } : x.title === 'UI style' ? { ...x, line: `${sentences(x.line, 60).split('. ')[0].replace(/\.$/, '')}. What is on the screen is under Screens and mock-ups.` } : x)) : direction.rows },
+      { type: 'titled', title: 'The look, one choice at a time', items: own ? direction.rows.filter((x) => x.title !== 'HUD').map((x) => (x.title === 'Characters' ? { ...x, line: whoRow(record, own, x.line) } : x.title === 'UI style' ? { ...x, line: `${((record.over || {}).look || {}).menus ? x.line.replace(/\.$/, '') : sentences(x.line, 60).split('. ')[0].replace(/\.$/, '')}. What is on the screen is under Screens and mock-ups.` } : x)) : direction.rows },
       { type: 'swatches', items: own ? colourUses(own, sheet, direction.colours) : direction.colours },
       s.typeAndColour && s.typeAndColour.colourRule ? para(s.typeAndColour.colourRule, 'colourRule') : null,
       s.typeAndColour ? { type: 'fonts', items: s.typeAndColour.fonts } : null,

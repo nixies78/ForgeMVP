@@ -124,7 +124,11 @@ test('the review shows every answer once, says where each came from, and marks t
   assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, 'one fact, one row');
   for (const m of main) assert.ok(rows.some((r) => r.key === m.key), `${m.key} is under See all answers too`);
   for (const r of rows) assert.ok(r.answer && r.source, `${r.key} has an answer and a source`);
-  assert.ok(!isGuess(rows.find((r) => r.key === 'players')), 'their own words are not a guess');
+  /* They said how many, not where: that half of the panel is our guess (tests/play-modes.test.mjs). */
+  assert.equal(V.sourceOf(a, 'players'), 'said', 'their own words are not a guess');
+  assert.ok(isGuess(rows.find((r) => r.key === 'players')));
+  const sofa = settled('A cosy farming game where you fix up an old island, couch co-op for two to four friends');
+  assert.ok(!isGuess(reviewAnswers(arch, sofa).main.find((r) => r.key === 'players')), 'both said: no guess');
   assert.ok(rows.filter(isGuess).length > 10, 'what was filled in says so');
   picks(a, 'view', (r) => { r.v2.answers.view = 'isometric'; });
   assert.ok(!isGuess(answerRows(arch, a).find((r) => r.key === 'view')), 'an answer they picked is not a guess');

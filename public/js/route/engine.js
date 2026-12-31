@@ -220,6 +220,8 @@ const RouteEngine = (function () {
         opts.push(loopOpt('gear', 'Currency to buy items and gear', 'Earning: players collect currency and spend it on items and gear.'));
         opts.push(loopOpt('areas', 'New items or areas to unlock', 'Earning: players unlock new items or areas as they go.'));
         opts.push(loopOpt('cosmetic', 'Cosmetics to show off', 'Earning: players unlock cosmetics to show off.'));
+        /* The only one that goes with no other (route.js): in a test of 20 games two had nothing to earn and could not say so. */
+        opts.push(loopOpt('none', 'Nothing to earn, buy or unlock', 'Earning: nothing. There is no money in the game, and nothing to buy or unlock.'));
         out.push({ id: 'loop_earn', prompt: 'What do players earn, buy or unlock?', multi: true, options: opts });
       } else {
         out.push({ id: 'loop_earn', prompt: 'What do players get for playing?', options: [

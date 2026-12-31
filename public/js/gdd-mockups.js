@@ -31,7 +31,7 @@ const WIDGET = {
 };
 
 /* the same for a game of their own (gdd-own.js hudOf): what each kind is built with */
-const OWN_WIDGET = { health: 'Progress Bar', progress: 'Progress Bar', lives: 'Horizontal Box (icons)', minimap: 'Image + Overlay', objective: 'Border + Text Block', prompt: 'Horizontal Box (key + Text Block)' };
+const OWN_WIDGET = { health: 'Progress Bar', progress: 'Progress Bar', lives: 'Horizontal Box (icons)', minimap: 'Image + Overlay', objective: 'Border + Text Block', prompt: 'Horizontal Box (key + Text Block)', talk: 'Border + Text Block', choices: 'Vertical Box (Buttons)', cards: 'Horizontal Box (Buttons)' };
 
 const PIECE = (id, label, widget, note) => ({ id, label, widget, note });
 

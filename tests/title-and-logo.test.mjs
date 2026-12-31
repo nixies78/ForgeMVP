@@ -1,6 +1,6 @@
 /**
  * The title and the logo, a page each (2026-12-31, the owner: "have a page just for the title, where they need to justify the title and some
- * suggestions, and then a page for the logo"). A name comes with its reason; the nine logos start by themselves and are never paid for twice.
+ * suggestions, and then a page for the logo"). A name comes with its reason; the first six logos start by themselves and are never paid for twice.
  *
  * Run:  node tests/title-and-logo.test.mjs
  */
@@ -104,7 +104,7 @@ test('names that are a pattern, too close to a game, invented, seen or empty pra
 const lines = (...l) => ({ body: new ReadableStream({ start(c) { for (const x of l) c.enqueue(new TextEncoder().encode(`${JSON.stringify(x)}\n`)); c.close(); } }) });
 async function withFetch(answer, fn) { const old = globalThis.fetch, sent = []; globalThis.fetch = async (url, o) => { sent.push(JSON.parse(o.body)); return answer(sent.length); }; try { return await fn(sent); } finally { globalThis.fetch = old; } }
 
-test('the nine start by themselves once for a name: not on coming back, a reload or a new name', () => withFetch(() => lines({ ideas: ['a'] }, { ok: false, reason: 'failed' }), async (sent) => {
+test('the six start by themselves once for a name: not on coming back, a reload or a new name', () => withFetch(() => lines({ ideas: ['a'] }, { ok: false, reason: 'failed' }), async (sent) => {
   const g = game({ logos: true });
   g.state.walkStep = 'logo';
   g.actions.walkLogoStatus();
@@ -114,7 +114,7 @@ test('the nine start by themselves once for a name: not on coming back, a reload
   assert.equal(g.actions.walkLogoArrive({ why: 'x' }), 'draw');
   await tick();
   assert.equal(sent.length, 1);
-  assert.deepEqual([sent[0].step, sent[0].name, sent[0].why], ['nine', 'Night Desk', 'x']);
+  assert.deepEqual([sent[0].step, sent[0].name, sent[0].why], ['first', 'Night Desk', 'x']);
   assert.equal(g.actions.walkLogoArrive({}), '', 'not again, also when it failed');
   g.state.gameName = 'Check Out';
   assert.equal(g.actions.walkLogoArrive({}), '', 'a new name is offered new ones, by a button');
@@ -170,7 +170,7 @@ test('the server draws one job once, whoever reads along, and never starts one i
   let made = 0, go;
   const wait = new Promise((r) => { go = r; });
   const handler = createLogoHandler({ maker: { status: () => ({ on: true }), make: async (b, who, say) => { made += 1; say({ ideas: ['a'] }); await wait; say({ i: 0, image: 'x' }); return { done: true }; } } });
-  const ask = { step: 'nine', name: 'Night Desk', job: 'abcdefgh-1' };
+  const ask = { step: 'first', name: 'Night Desk', job: 'abcdefgh-1' };
   const one = call(handler, ask);
   await tick();
   const two = call(handler, { ...ask, resume: true });

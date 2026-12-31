@@ -54,6 +54,10 @@ export function heroOf(design) {
 export const storyOf = (design) => { const s = answersOf((design || {}).route).story; return STORIES.includes(s) ? s : null; };
 /** The player has several people, not one. */
 export const isGroup = (hero) => hero === 'pick' || hero === 'team';
+/** "You are never seen", "simple shapes that players put together": nobody whose being a man or a woman would show. */
+export const NEVER_SHOWN = /\b(?:never|not|isn'?t|aren'?t|can(?:'t|not) be) (?:\w+ )?(?:seen|shown|visible|on (?:the )?screen)\b|\b(?:un-?seen|invisible|off[- ]?screen|faceless|bodiless|disembodied)\b|\bno body\b|\bnever see (?:yourself|them|him|her|the player)\b|^\W*(?:\w+ ){0,2}(?:shapes?|blobs?|cubes?|squares?|circles?|triangles?|balls?|cursors?|hands?)\b(?=\W*$|[,.;:]| (?:that|which|who|with|on|of|made|moving|rolling|floating)\b)/i;
+/** Is male or female worth asking here? Not of a side, a river, a shape, or somebody nobody sees; their own click still counts. */
+export const asksGender = (design) => { const t = String((design || {}).playText || '').trim(); return !isGroup(heroOf(design)) && heroOf(design) !== 'none' && !(t && (!isSomebody(t) || NEVER_SHOWN.test(t))); };
 /** What the box on "Set the scene" asks. With no character it is not there. */
 export const PLAY_ASKS = { set: 'Who do you play as?', pick: 'Who can players pick from?', team: 'Who is in your team?', make: 'What sort of person do players start as?' };
 const HERO_SAYS = { set: 'One set character.', pick: 'Players pick from a few characters.', team: 'A team the player swaps between.', make: 'Players make their own character.', none: 'No character: the player acts on the game directly.' };
@@ -126,7 +130,7 @@ export function genderFrom(design) {
   const hero = heroOf(d);
   if (hero === 'none' || isGroup(hero)) return null;
   /* A river is not male or female. */
-  if (String(d.playText || '').trim() && !isSomebody(d.playText)) return null;
+  if (!asksGender(d)) return null;
   if (w.gender === 'clear') return null;
   if (genderId(w.gender)) return { value: w.gender, from: 'you' };
   const as = (value, from) => (value ? { value, from } : null);

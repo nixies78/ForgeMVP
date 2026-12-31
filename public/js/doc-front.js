@@ -3,7 +3,8 @@
  * In a test of 20 games five documents lost all of it for good after one failed call; the asking, the second tries and the last check are in
  * guide/app.js, everything they are made of is here. Pure: no DOM, no network.
  */
-import { lookForWriters } from './look-words.js';
+import { coloursAsked, lookForWriters } from './look-words.js';
+import { plainColour } from './look-direction.js';
 import { doesOf } from './enemy-jobs.js';
 import { ownFactsText, ownGame } from './own-game.js';
 import { ratingLabel } from './age-rating.js';
@@ -12,6 +13,15 @@ import { heroOf } from './who-plays.js';
 const line = (...parts) => parts.map((x) => String(x || '').trim()).filter(Boolean).join('. ');
 const LOGIC = { devices: 'by placing Fortnite devices, with no code', ai: 'an AI assistant writes the Verse code', mcp: 'an AI assistant helps with the Verse code', verse: 'they write Verse code themselves', mix: 'an AI assistant and the creator write the Verse code' };
 
+/** The colours they picked on the colour page, so the text does not name others: "one neon colour" had become neon pink over an orange game. */
+export function coloursPicked(record) {
+  const own = record.palette === 'own' && (record.confirmed || {}).palette ? String(record.paletteOwn || '').split(',').map((x) => x.trim()) : [];
+  if (own.length !== 8 || coloursAsked(record).basic.some((c) => !['black', 'white', 'grey'].includes(c))) return '';
+  const [main, second, accent, ground] = own.map(plainColour);
+  const list = [...new Set([main, accent, second, ground])];
+  return `The game's colours, picked by them: ${list.join(', ')}. Where the text names a colour of the look, it is one of these.`;
+}
+
 /** Everything the AI is told, or null when nobody described a game (then the older, short first page is asked for). */
 export function sheetAsk(record, dataset) {
   const own = ownGame(record, dataset);
@@ -19,7 +29,7 @@ export function sheetAsk(record, dataset) {
   const hero = heroOf(record);
   return {
     ownText: ownFactsText(own), name: record.name || '', desc: record.desc || '', playsLike: record.playsLike || '', world: record.worldText || record.settingText || '',
-    hero: hero === 'none' ? 'nobody: there is no character on screen' : record.playText || '', cast: record.castText || '', look: lookForWriters(record), feel: record.feelText || String(record.tone || '').replace(/-/g, ' '),
+    hero: hero === 'none' ? 'nobody: there is no character on screen' : record.playText || '', cast: record.castText || '', look: [lookForWriters(record).slice(0, 900), coloursPicked(record)].filter(Boolean).join('. '), feel: record.feelText || String(record.tone || '').replace(/-/g, ' '),
     age: record.ageBand ? ratingLabel(record.ageBand) || '' : '', people: (record.people || []).map((p) => line(p.title || p.name, p.text || p.who, p.look)), enemies: (record.enemies || []).map((e) => line(e.name || e.title, e.look || e.text, doesOf(e, own.battles))),
     crowd: (record.crowd || {}).who || '', boss: own.noFoes ? '' : record.foeText || '', build: LOGIC[record.logicBy] || '', devices: Object.keys(dataset.deviceLibrary || {}), romance: record.romance === true, changes: record.changes || [],
     /* Only when there are any: a document written before this page is not written again for nothing. */

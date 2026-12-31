@@ -42,7 +42,7 @@ import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 import { ownGame, pitchOf } from './own-game.js';
 import { sentences } from './own-words.js';
 import { ideaBlocks } from './idea-how.js';
-import { FACES_LINE, answerRows, askedBlock, battleBlock, openQuestions, buildParts, dot, hudOf, levelBlocks as ownLevels, progressLine, readsFaces, rulesBlocks as ownRules, screenWords, typeOf, withoutLine } from './gdd-own.js';
+import { FACES_LINE, answerRows, askedBlock, battleBlock, couchBlocks, openQuestions, buildParts, dot, hudOf, hudPicked, levelBlocks as ownLevels, progressLine, readsFaces, rulesBlocks as ownRules, screenWords, typeOf, withoutLine } from './gdd-own.js';
 import { checkSections, fitSheet } from './gdd-check.js';
 
 /** Prose at most `n` long, and never cut in the middle of a word. */
@@ -74,7 +74,7 @@ const PACK_STEPS = (n, fights) => [
   'No good match? Change the enemy to one a pack has. Make your own only if the game depends on it.'
 ];
 
-export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, worldPic = null, worldPicOld = false, heroPic = null, foePic = null, mobs = null, people = null, crowd = null, logo = null, look = [] }) {
+export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, worldPic = null, worldPicOld = false, heroPic = null, foePic = null, mobs = null, people = null, crowd = null, logo = null, look = [], screens = null }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
   /* The front page in the game's own terms fills "what the game is" and the core loop in words when the detailed draft has not. */
   if (front && (front.overview || front.coreLoop)) ai = { ...(front.overview ? { overview: front.overview } : {}), ...(front.coreLoop ? { coreLoop: front.coreLoop } : {}), ...(ai || {}) };
@@ -135,6 +135,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   section('exec', 'Executive summary', 'The whole game on one page.', [
     { type: 'facts', items: [
       { label: 'Game type', value: base.meta.typeLabel }, { label: 'Players', value: own ? own.players || 'Not decided yet' : [facts.playerCount, facts.players].filter(Boolean).join(', ') || 'Not chosen' },
+      ...(own && own.ways ? [{ label: 'Ways to play', value: own.ways }] : []),
       { label: own ? 'How long' : 'Session', value: (own ? own.session : facts.session) || 'Not chosen' }, { label: 'Age range', value: facts.ageLabel || 'Not chosen' },
       { label: 'Made for', value: `${sc.label[0].toUpperCase()}${sc.label.slice(1)}` },
       ...(why ? [{ label: 'Why it is made', value: why.label }] : []),
@@ -167,6 +168,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     ...(own ? ideaBlocks(record.ideaHow || [], sheet) : []),
     ...(own ? ownRules(own, sheet) : []),
     battleBlock(own, sheet),
+    ...couchBlocks(own, sheet),
     own && own.typedRules.length ? { type: 'titled', title: 'What the creator wrote about the rules', items: own.typedRules.map((t, i) => ({ title: i ? 'And' : 'In their own words', line: dot(t) })) } : null,
     ...rulesBlocks.filter((b) => b.type === 'table').map((b) => (own ? { ...b, rows: [...b.rows, ...answerRows(own, sheet)] } : b)),
     own && withoutLine(own, record) ? { type: 'para', text: withoutLine(own, record) } : null,
@@ -247,7 +249,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
 
   /* ================= 3b. Screens and mock-ups ================= */
   /* Drawn from the creator's own picks (UI kit, palette, HUD, minimap, camera). With no kit loaded the pictures are left out and the element lists stay. */
-  const mock = buildMockups({ lib, record, name: base.meta.name, own: own ? { hud: hudOf(own, sheet), words: screenWords(own, sheet), picture: worldPic && !isRealBrand(record.brandKey) ? worldPic : null } : null });
+  const mock = buildMockups({ lib, record, name: base.meta.name, own: own ? { hud: hudPicked(hudOf(own, sheet), screens), ...(logo ? { logo } : {}), ...(((record.people || [])[0] || {}).name ? { speaker: record.people[0].name } : {}), words: screenWords(own, sheet), picture: worldPic && !isRealBrand(record.brandKey) ? worldPic : null } : null });
   section('screens', 'Screens and mock-ups', 'What the player will see: the HUD, the title screen and the pop-ups, drawn from the choices made in the guide.', [
     logo ? { type: 'pictures', title: 'The logo', wide: true, items: [{ key: 'Logo', src: logo, label: base.meta.name, line: 'For the title screen and the store page.', ground: '#16161a' }] } : null,
     look.length ? { type: 'titled', title: 'The look of the screens', items: look } : null,

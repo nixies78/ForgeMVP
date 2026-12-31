@@ -64,7 +64,7 @@ import { SCENE_BOXES, SCENE_FIELD, keepScene, placeKey, romanceIn, ownWords, pic
 import { askAgain } from './ask-again.js';
 import { crowdGuess } from './crowd.js';
 import { feelingsFor } from './feelings.js';
-import { MAX_SURE, foesFor, foesSure, kindNamed } from '../look/foes.js';
+import { MAX_SURE, foesFor, foesSure, kindNamed, notPictured } from '../look/foes.js';
 import { MAX_PEOPLE, meetsOf } from './people.js';
 import { bodyIn, castIn, castKey, keepRead, onlyThese, readFor } from '../cast-list.js';
 import { genderId, genderOf, heroOf, isGroup, storyOf } from '../who-plays.js';
@@ -138,6 +138,9 @@ const FRIENDLY_WORDS = /\b(friends?|friendly|famil(y|ies)|couple|villagers?|neig
 
 /** What they wrote about others being against them: not "no enemies", and not who the player is ("you are a ghost"). */
 const aboutOthers = (text) => String(text || '')
+  /* "The enemy is the cold and the choices": nothing to fight. "A hawk that is not evil, only hungry" is no villain. */
+  .replace(/\b(?:the |your |our )?(?:only |real |main |true )*enem(?:y|ies) (?:is|are|was) (?:only |just )?(?:the |your |its |a )?(?:cold|weather|winter|clock|time|hunger|dark(?:ness)?|gravity|sea|snow|storm|water|heat|choices?|yourself|boredom|loneliness|distance|traffic|budget|bills?|rent)\b/gi, ' ')
+  .replace(/\b(?:not|isn'?t|aren'?t|never|no) (?:really |very |an? |at all )?(?:evil|villains?|scary)\b/gi, ' ')
   .replace(/\b(no|without|not any|never any|zero)\s+(\w+\s+){0,2}?(?=enem|villain|rival|monster|zombie|boss|ghost|demon|bandit|guard)\w+/gi, ' ')
   .replace(/\b(you are|you're|you play( as)?|play as|playing as|(the|our) hero is|i am|i'm)\s+(an?|the|one of the)?\s*[^.,;!?]*/gi, (m) => m.replace(/^(\S+\s+){1,3}?(an?|the)\s+(\S+\s*){1,3}/i, ' '));
 const against = (text) => HOSTILE_WORDS.test(aboutOthers(text));
@@ -192,11 +195,17 @@ export function foeOf(arch, design) {
   const others = cast || ids.includes('townsfolk') || (a && a.band && a.band !== 'solo');
   const none = own && others ? { role: 'other', instead: true } : null;
   const yes = { role: 'enemy', instead: own };
+  /* "Add them" on a game Forge took to have nobody to fight. */
+  if (walk.addFoes) return yes;
   if (hostile.length && hostile.every((id) => id === 'rivals')) return { role: 'rival', instead: own };
   /* One against one: whoever stands opposite is a rival, not a crowd of enemies. */
   if (FIGHTERS.has(kind) && how !== 'you') return { role: 'rival', instead: own };
   if (walk.fight) return walk.fight === 'yes' ? yes : none;
   const theirs = how === 'you' || how === 'said';
+  /* Somebody they picked or wrote on the page of enemies is not taken out from under them. */
+  const kept = !walk.mobSkip && ((walk.mobs || []).some((x) => !x.auto) || (String(walk.mobOwn || '').trim() && walk.mobOwn !== walk.mobFrom));
+  /* "Metal Gear, but no combat": said, so it counts for more than what such a game usually has. Whoever they picked before stays. */
+  if (how !== 'you' && !kept && NO_FIGHT.test([design.playsLike, (a || {}).playsLike, design.desc].filter(Boolean).join('. '))) return none;
   /* "No enemies" on the page of answers: nobody asks again what they fight. */
   if (how === 'you' && !hostile.length) return none;
   if (hostile.length && theirs) return yes;
@@ -204,12 +213,19 @@ export function foeOf(arch, design) {
   const said = [(design || {}).worldText, play && `You are ${play}`, (design || {}).desc];
   if (NO_FIGHT.test(said.join('. '))) return none;
   if (BETWEEN_PLAYERS.has(kind) && !hostile.length) return none;
+  /* A pet monster, a ghost for a neighbour: in a calm kind of game a creature is not an enemy for being one. It takes a word of being against somebody. */
+  const tame = CALM.has(kind) && !hostile.length && how !== 'unsure' && !TENSE.test(said.join('. ').replace(NOT_TENSE, ' ')) && ![...said, cast].some((t) => /\b(?:enem(?:y|ies)|villains?|evil|hunt(?:s|ed|ing|ers?)?|chas(?:e|es|ing)|attack\w*|invaders?|bandits?|zombies?|bosses|killers?|thie(?:f|ves)|fight\w*)\b/i.test(aboutOthers(t)));
+  if (tame && !kept) return none;
   const read = readFor(walk, cast);
   if (read ? read.some((x) => x.side === 'foe') : HOSTILE_WORDS.test(cast) && !FRIENDLY_WORDS.test(cast)) return yes;
   if (said.some(against)) return yes;
+  /* A game like theirs has nobody to fight, and their words name nobody either. */
+  if (!hostile.length && how === 'game' && ids.length && !HOSTILE_WORDS.test(aboutOthers(cast)) && !TENSE.test(said.join('. ').replace(NOT_TENSE, ' '))) return none;
   if (!kind || (ids.length && !hostile.length && theirs)) return hostile.length ? yes : none;
   const tense = TENSE.test(said.join('. ').replace(NOT_TENSE, ' '));
   if (CALM.has(kind)) return tense ? { role: 'ask', instead: own } : none;
+  /* Romance in a kind of game that usually has fights ("Hades crossed with a dating game"): their words are about people, so it is asked. */
+  if (hostile.length && how !== 'game' && !tense && romanceIn(design)) return { role: 'ask', instead: own };
   if (hostile.length) return how === 'unsure' || (LOOSE.has(kind) && how !== 'game' && !tense) ? { role: 'ask', instead: own } : yes;
   return EITHER.has(kind) ? { role: 'ask', instead: own } : none;
 }
@@ -504,9 +520,27 @@ export function ageShown(state) {
 const FOR_ADULTS = /\b(for|aimed at) (the )?(grown[ -]?ups?|adults?)\b|\badults? only\b|\bmature (audience|players|rating)\b/i;
 const FOR_LITTLE = /\b(for|with) (my |the |our |your |little |young |small |whole )*(kids?|children|family|toddlers?)\b|\b[2-6] ?-?year ?-?olds?\b/i;
 const FOR_CHILDREN = /\b(kids?|child(ren)?|all ages|whole family|for (the |my )?family)\b/i;
+/** The age they wrote down for who plays it: "for ages 10 and up", "14+", "aged 4 to 7", "teenagers". Somebody in the game who is sixteen is not that. */
+export function ageWritten(text) {
+  const t = String(text || '');
+  const m = [
+    /\b(?:for|to|aimed at|suitable for|meant for|audience:?)\s+(?:[a-z]+\s+){0,3}?age[sd]?\s+(?:of\s+)?(\d{1,2})\b/i,
+    /\bage[sd]?:?\s+(\d{1,2})\s*(?:\+|and (?:up|over|older)|or (?:over|older)|to \d|[-–]\s?\d)/i,
+    /\bfor\s+(?:[a-z]+\s+){0,2}?(\d{1,2})(?:\s?(?:to|[-–])\s?\d{1,2})?[\s-]?years?[\s-]?olds?\b/i,
+    /\b(\d{1,2})\s(?:and|or) (?:over|older|above)\b/i,
+    /\b(?:rated|pegi)\s+(\d{1,2})\b/i,
+    /(?:^|[\s(])(\d{1,2})\s?\+(?!\s*(?:players?|minutes?|mins|hours?|levels?|friends?|people|rounds?|points?|\d))(?=[\s.,;)]|$)/
+  ].reduce((got, re) => got || re.exec(t), null);
+  const n = m ? Number(m[1]) : /\b(?:for|aimed at)\s+(?:young |older )?(?:teens|teenagers)\b/i.test(t) ? 13 : 0;
+  return n >= 2 && n <= 21 ? n : 0;
+}
+/** The nearest of the ratings to a written age: 10 is 12, 8 is 7, and halfway is the lower one. */
+const ratingFor = (n) => `pegi${[3, 7, 12, 16, 18].reduce((best, x) => (Math.abs(x - n) < Math.abs(best - n) ? x : best), 3)}`;
 /** The rating Forge would pick: marked "Suggested", never chosen for the creator. */
 export function suggestedAge(design) {
   const text = [(design.route || {}).playsLike || design.playsLike, design.desc].filter(Boolean).join('. ');
+  const wrote = ageWritten(design.desc);
+  if (wrote) return ratingFor(wrote);
   const fact = ratingOf((((design.route || {}).v2 || {}).facts || {}).age);
   /* "A dating game for grown ups" was suggested a 3: the words say who it is for, and romance is not for the youngest. */
   const least = FOR_ADULTS.test(text) && !FOR_CHILDREN.test(text) ? 16 : playsRomance(text) ? 12 : 0;
@@ -715,7 +749,7 @@ export function settledTopics(design, own) {
 }
 
 /** What is known, for whoever writes the questions: how many play is not a fact while it is only a guess ("How do the other players help Oda?"). */
-export const factsToAsk = (design, own) => { const t = ownFactsText(own); return settledTopics(design, own).includes('players') ? t : t.replace(/^- Players: .*$/m, '- Players: nobody has said'); };
+export const factsToAsk = (design, own) => { const t = ownFactsText(own); return settledTopics(design, own).includes('players') ? t : t.replace(/^- Players: .*$/m, '- Players: nobody has said').replace(own.modesGuess ? /^- (?:Ways to play|On one screen|Nobody plays on one screen|Nothing is played online)\b.*\n/gm : /$^/, ''); };
 
 /* ------------------------------- the actions ------------------------------- */
 
@@ -945,6 +979,12 @@ export function walkActions(ctx, on) {
       on.save();
     },
 
+    /** The page where "Is anybody against you?" is offered: the last one before the menus, in a game without a page of enemies. */
+    walkFoesOffer() {
+      const d = state.design, foe = foeOf(archOf(data), d), steps = walkSteps(data, state);
+      return !walkOf(state).fight && !['enemy', 'ask', 'rival'].includes((foe || {}).role) && state.walkStep === steps[steps.indexOf('menus') - 1];
+    },
+    walkFoesAdd() { const w = walkOf(state); w.addFoes = true; w.mobSkip = false; on.touched(); on.save(); go('mobs'); },
     /** "Are there enemies to fight?" Only asked when nothing else could tell. */
     walkFight(answer) {
       walkOf(state).fight = answer === 'yes' ? 'yes' : 'no';
@@ -1007,7 +1047,7 @@ export function walkActions(ctx, on) {
       /* The ones Forge picked come first, and stay there once taken out, so nothing moves under the click. */
       const at = (m) => { const i = mine.indexOf(m.id); return i < 0 ? mine.length : i; };
       const front = [...got.best, ...got.rest].filter((m) => mine.includes(m.id)).sort((a, b) => at(a) - at(b));
-      return { ...got, best: [...front, ...got.best.filter((m) => !front.includes(m))], rest: got.rest.filter((m) => !front.includes(m)) };
+      return { ...got, without: notPictured(foeWords().foes), best: [...front, ...got.best.filter((m) => !front.includes(m))], rest: got.rest.filter((m) => !front.includes(m)) };
     },
     /** Click to add one, click again to take it out. At most four, their own words among them. */
     walkMobPick(idea) {

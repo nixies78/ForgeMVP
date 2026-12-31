@@ -6,7 +6,9 @@
  *   lookSaid(record)          their words, without the names of the films, games and artists in them: only the look is borrowed
  *   coloursSaid(words)        the colours they name, and how few they want
  *   agreesWith(words, text)   a line of Forge's without the parts that say something else than their words do
+ *   coloursAsked(record)      the same for the whole game: the look they wrote, and where it names none, the place
  *   paletteMisses(...)        colours they named that the chosen set does not have
+ *   lightAsked(record)        the light they wrote down, in their own words, and the nearest of Forge's
  *
  * Pure: no DOM, no network.
  */
@@ -85,6 +87,35 @@ export function coloursSaid(words) {
 }
 
 const GREY = ['black', 'white', 'grey'];
+const strong = (said) => said.basic.filter((c) => !GREY.includes(c));
+/** The colours of the whole game. One colour in the place is a thing in it ("a red door"); two or more are its colours. */
+export function coloursAsked(record) {
+  const look = coloursSaid(lookSaid(record));
+  if (strong(look).length || look.few) return look;
+  const place = coloursSaid((record || {}).worldText);
+  if (strong(place).length < 2) return look;
+  const all = (k) => [...new Set([...place[k], ...look[k]])];
+  return { ...place, named: all('named'), basic: all('basic'), touch: all('touch') };
+}
+const HUE = { red: '#D0342C', orange: '#EE7B30', yellow: '#F7C93B', green: '#3E8E50', teal: '#1FA8A0', blue: '#2F6FC4', violet: '#7A4FC0', purple: '#7B3FA0', pink: '#F0609E', brown: '#8A5A3B', cream: '#F3E7CF', gold: '#D9A52C', silver: '#B9BEC6', black: '#141316', white: '#FAF8F4', grey: '#7D8086' };
+const shader = (said, mix) => {
+  const tone = Object.fromEntries([...said.named, ...said.touch].map((x) => { const p = x.split(' '), c = SAME[p.at(-1)] || p.at(-1); return [c, p.slice(0, -1).join(' ')]; }));
+  return (c) => { const a = tone[c] || ''; return /deep|dark/.test(a) ? mix(HUE[c], '#101014', 0.38) : /pale|light|soft/.test(a) ? mix(HUE[c], '#FFFFFF', 0.4) : /dull|faded|muted/.test(a) ? mix(HUE[c], HUE.grey, 0.42) : HUE[c]; };
+};
+/** The strong colour they name first, or '' */
+export const colourSaid = (said, mix) => { const c = strong(said).find((x) => x !== 'cream'); return c ? shader(said, mix)(c) : ''; };
+/** Their colours as a list of five (dark, main, light, highlight, second), or null when they name fewer than two, or none but black, white and grey. */
+export function paletteSaid(said, mix) {
+  const hues = strong(said).filter((c) => c !== 'cream');
+  if (!hues.length || said.basic.length < 2) return null;
+  const shade = shader(said, mix);
+  const [a, b, c] = hues, has = (x) => said.basic.includes(x);
+  const dark = has('black') ? HUE.black : mix(shade(a), '#0C0C12', 0.8);
+  const light = has('cream') ? HUE.cream : has('white') ? HUE.white : b ? mix(shade(b), '#FFFFFF', 0.88) : '#F6F2EC';
+  /* One strong colour with black, white or grey: the strong one is for what matters. */
+  if (!b) return [dark, has('grey') || !has('cream') ? HUE.grey : mix(HUE.cream, HUE.black, 0.5), light, shade(a)];
+  return [dark, shade(a), light, shade(b), ...(c ? [shade(c)] : [])];
+}
 const NEAR = { violet: ['purple', 'violet', 'blue'], purple: ['purple', 'violet'], cream: ['cream', 'pale yellow', 'pale orange', 'pale brown', 'white'], gold: ['gold', 'yellow', 'orange'], silver: ['silver', 'grey', 'white'], white: ['white', 'pale grey', 'cream'], black: ['black', 'very dark', 'dark grey'], brown: ['brown', 'orange'], pink: ['pink', 'rose'], red: ['red', 'rose'], teal: ['teal', 'sky blue'], grey: ['grey', 'gray'] };
 /** Which of the named colours are in none of the set's (`plain`: the set's colours as words). */
 export const paletteMisses = (said, plain) => said.basic.filter((c) => !GREY.includes(c) && !plain.some((p) => (NEAR[c] || [c]).some((n) => String(p).toLowerCase().includes(n))));
@@ -98,6 +129,44 @@ const MEDIUM = /\b(?:cartoons?|anime|manga|comics?|paint\w*|poster\w*|prints?|pr
 export const saysHowMade = (words) => MEDIUM.test(String(words || '')) || STUFF.some((s) => has(String(words || ''), s));
 const LIGHT = /\b(?:lights?|lit|lamplight|lamps?|moonlit|moonlight|sun\w*|daylight|nights?|dark\w*|glow\w*|shadows?|dusk|dawn|candle\w*|spotlights?|neon|midday)\b/i;
 export const saysLight = (words) => LIGHT.test(String(words || ''));
+
+/* What they call the light, and the nearest of Forge's to build it from. Only words for light itself: a game about lamps is not lit by lamps. */
+const LIT = [
+  [/\b(?:pitch[- ]?dark(?:ness)?|pitch[- ]black|torch ?light|(?:lit )?by (?:torch|flashlight))\b/i, 'pitch-dark'],
+  [/\b(?:candle ?lights?|candlelit|lamp ?light|lamplit|(?:lit |lit only )?by (?:candles?|lamps?|gas ?light|firelight)|fire ?light|(?:lamps|candles) only|only (?:lamps|candles))\b/i, 'lamps-only'],
+  [/\b(?:golden hour|(?:evening|low|late|morning) sun(?:light)?|sunset|sunrise|afternoon (?:sun|light))\b/i, 'golden-hour'],
+  [/\b(?:dusk|twilight|sundown|nightfall)\b/i, 'dusk'],
+  [/\b(?:moon ?light|moonlit|(?:at|by) (?:night|midnight)|night ?time|starlight)\b(?! ?(?:club|market|shift|watch))/i, 'moonlit-night'],
+  [/\b(?:overcast|gr[ae]y (?:sky|skies|light))\b/i, 'overcast'],
+  [/\bneon (?:lights?|glow|signs?)\b/i, 'neon-night'],
+  [/\b(?:day ?light|sun ?light|sunny|sunshine|sunlit|midday|noon|broad day|(?:bright|clear|summer) (?:day|sky|skies))\b/i, 'bright-midday']
+];
+const ADJ = /(?:\b(?:very|soft|warm|cold|cool|bright|harsh|hard|pale|gentle|dim|low|golden|clear|strong|deep|lonely|dappled|hazy|white|blue|early|late|winter|summer|morning|evening|pools? of|shafts? of)[\s,]+)+$/i;
+const NOT_LIT = /\b(?:no|not|without|never|less|any|instead of|rather than)\s+(?:\w+\s+)?$/i;
+/** { id, words: "soft daylight" } for the light named first in these words, or null. Dark places by day and by night (both named) are neither. */
+export function lightSaid(words) {
+  const t = String(words || '').replace(/\s+/g, ' ');
+  const found = [];
+  for (const [re, id] of LIT) {
+    const m = re.exec(t);
+    /* "At night there is no sun" is a part of the game, not how it is lit. */
+    if (!m || NOT_LIT.test(t.slice(0, m.index)) || (/^at night/i.test(m[0]) && /(?:^|[.!?]\s*)$/.test(t.slice(0, m.index)))) continue;
+    const before = ADJ.exec(t.slice(0, m.index));
+    found.push({ id, at: m.index, words: `${before ? before[0] : ''}${m[0]}`.trim() });
+  }
+  found.sort((a, b) => a.at - b.at);
+  return found.length ? { id: found[0].id, words: found[0].words } : null;
+}
+/** The look first, then the place. "It" is told apart from a title: "Neon Nights" is a film. */
+export function lightAsked(record) {
+  const r = record || {};
+  /* Asked for on the finished document (doc-changes.js): the last thing they said. */
+  const later = String(((r.over || {}).look || {}).light || '').trim().replace(/[.\s]+$/, '');
+  if (later) return { id: (lightSaid(later) || {}).id || null, words: later, later: true };
+  return lightSaid(lookSaid(r)) || lightSaid(r.worldText);
+}
+/** Would lamps be the only light here? Somewhere with no daylight, or their words speak of lamps, candles, darkness or night. Being indoors is not enough: a room has a window. */
+export const lampsFit = (words) => /\b(?:lamps?|lanterns?|candles?|lamplight|candlelight|torch\w*|fireplace|hearth|dark\w*|gloom\w*|night\w*|midnight|underground|caves?|caverns?|cellars?|basements?|crypts?|dungeons?|mines?|tombs?|bunkers?|sewers?)\b/i.test(String(words || ''));
 
 /** `text` (a list with commas) without the parts that go against `words`: another material, no colour where they name one, shading where they want none. */
 export function agreesWith(words, text) {

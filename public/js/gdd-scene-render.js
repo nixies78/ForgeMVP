@@ -15,10 +15,13 @@
 import { sceneModel } from './style/style.js';
 import { loadKits, loadManifest } from './style/kit-loader.js';
 import { letteringById, letteringCss, letteringStyle } from './lettering.js';
+import { toastTone } from './gdd-own.js';
 import { inksOf, paperInksOf } from './mock-screens.js';
 import { placedRecord } from './style/style.js';
 import { mockSpec, MOCK_W, MOCK_H } from './gdd-mockups.js';
 
+/** Where a logo goes on the title screen. */
+const LOGO = { w: 720, h: 250, y: 44 };
 const FIG = {
   fp: { h: 0.34, left: null, mid: false },
   third: { h: 0.44, left: 0.28, mid: false },
@@ -61,6 +64,21 @@ function letteringFaces(pair) {
     }))).join('\n');
   })().catch(() => { faces.delete(pair.id); return ''; }));
   return faces.get(pair.id);
+}
+
+/** A picture inside a drawing cannot fetch another one, so the kit's icons (the hearts of a game with lives) are put in as they are. Without this they were blank. */
+const icons = new Map();
+async function withIcons(html) {
+  const paths = [...new Set(html.match(/\/kits\/[\w-]+\/icons\/[\w-]+\.png/g) || [])];
+  await Promise.all(paths.map(async (path) => {
+    if (icons.has(path)) return;
+    try {
+      const got = await fetch(path, { signal: AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined });
+      if (!got.ok) return;
+      icons.set(path, `data:image/png;base64,${btoa(String.fromCharCode(...new Uint8Array(await got.arrayBuffer())))}`);
+    } catch { /* drawn without it */ }
+  }));
+  return paths.reduce((out, path) => (icons.has(path) ? out.replaceAll(path, icons.get(path)) : out), html);
 }
 
 /** The elements a HUD shows when the creator ticked few or none: enough to look like a real game screen. */
@@ -213,19 +231,22 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
     if (id === 'hud') await paintFigure(ctx, m, scale);
   }
 
+  const logo = id === 'title' && own && own.logo ? await loadImage(own.logo) : null;
   const els = baseEls(m.els);
   const mm = m.minimap === 'none' ? 'none' : m.minimap;
-  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, gameName: name, ...(own ? { own: own.words.mute ? own.hud.map((x) => ({ ...x, label: '' })) : own.hud, ownGoal: own.words.goal, popup: own.words.popup } : {}), ...(pair && fontCss ? { lettering: letteringStyle(pair), inks: inksOf(m.roles), paperInks: paperInksOf(m.roles) } : {}) };
+  const model = { colors: m.roles, shape: 'between', els, mm, combat: m.combat, camera: KIT_CAMERA[record.camera] || 'third', view: id === 'hud' ? 'play' : id, gameName: name, ...(logo ? { logoBox: LOGO } : {}), ...(own && own.speaker ? { speaker: own.speaker } : {}), ...(own ? { own: own.words.mute ? own.hud.map((x) => ({ ...x, label: '' })) : own.hud, ownGoal: own.words.goal, popup: own.words.popup } : {}), ...(pair && fontCss ? { lettering: letteringStyle(pair), inks: inksOf(m.roles), paperInks: paperInksOf(m.roles) } : {}) };
   let layerHtml = KitView.html(kit, own && id === 'popup' && !own.words.popup ? { ...model, view: 'play' } : model);
   const extra = [];
   if (id === 'hud' && !own && m.stats.length) extra.push(chipsHtml(lib, kit, model, m.stats, KitView));
   if (id === 'popup' && (!own || own.words.toast)) {
     /* the kit's own toast, taken from its gameplay layer, so the notification looks like the kit's */
-    const t = KitView.html(kit, { ...model, view: 'play', els: [], mm: 'none', own: null, toast: { text: own ? own.words.toast : 'Goal done', role: 'success', icon: '✓', top: own ? 118 : 96 } });
+    const t = KitView.html(kit, { ...model, view: 'play', els: [], mm: 'none', own: null, toast: { text: own ? own.words.toast : 'Goal done', ...toastLook(own ? own.words.toast : 'done'), top: own ? 118 : 96 } });
     const cut = t.indexOf('<div class="kv-hud"></div>');
     if (cut >= 0) extra.push(`<div class="fx-toast" style="position:absolute;inset:0">${t.slice(cut + '<div class="kv-hud"></div>'.length, t.lastIndexOf('</div>'))}</div>`);
   }
   if (extra.length) layerHtml = layerHtml.replace(/<\/div>$/, `${extra.join('')}</div>`);
+
+  layerHtml = await withIcons(layerHtml);
 
   /* measure where the elements are: the same markup, laid out off screen with the kit's own style sheet */
   const probe = document.createElement('div');
@@ -252,6 +273,11 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
     img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   });
   if (overlay) ctx.drawImage(overlay, 0, 0, canvas.width, canvas.height);
+  /* Their own logo, where the name would be. */
+  if (logo) {
+    const k = Math.min((LOGO.w * scale) / logo.naturalWidth, (LOGO.h * scale) / logo.naturalHeight), w = logo.naturalWidth * k, h = logo.naturalHeight * k;
+    ctx.drawImage(logo, (canvas.width - w) / 2, LOGO.y * scale + (LOGO.h * scale - h) / 2, w, h);
+  }
 
   if (m.recipe.scan) {
     ctx.fillStyle = 'rgba(0,0,0,.18)';
@@ -288,6 +314,8 @@ export async function renderMock({ lib, record, name = 'Your Game', id, scale = 
   }
   return { canvas, marks, m };
 }
+
+const toastLook = (text) => { const role = toastTone(text); return { role, icon: role === 'success' ? '✓' : role === 'warning' ? '!' : '•' }; };
 
 /** All three screens for a game. { hud, title, popup } each { canvas, marks } (or missing when it could not be drawn). */
 export async function renderMockups({ lib, record, name, scale = 1, own = null }) {

@@ -27,6 +27,7 @@ export function renderDownloads(ctx) {
     eyebrow('Downloads'),
     pageTitle(`${name}: downloads`),
     lead('Take what you need.'),
+    (state.docChat || {}).busy ? h('p', { class: 'gdd-note', id: 'gdd-dl-wait', role: 'status' }, 'The change you asked for is still being made. Wait for this line to go away before you download, or the file will have the old text.') : null,
     panel({
       eyebrowText: 'Your files',
       className: 'g-signoff-panel',

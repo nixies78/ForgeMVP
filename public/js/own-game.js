@@ -15,8 +15,9 @@
  * Pure: no DOM, no network.
  */
 
-import { GUIDE_SKIP, archOf, isFirm, kindOf, sourceOf, stillView, v2Resolve, whyOf } from './route/v2-route.js';
+import { GUIDE_SKIP, archOf, isFirm, kindOf, playModes, sourceOf, stillView, v2Resolve, whyOf } from './route/v2-route.js';
 import { allQuestions } from './architecture/questions.js';
+import { guessModes, hasCouch, hasOnline, modesSaid, modesText, onlySolo } from './play-modes.js';
 import { isRealBrand, valueLabel } from './design-record.js';
 import { minutesLine, numberOf, playersLine, saidFacts, sentences } from './own-words.js';
 
@@ -78,6 +79,19 @@ function answeredOver(record) {
   return { ...out, ...was, answers: { ...answers, ...(was.answers || {}) }, answered: Object.keys(answers).filter((k) => !Object.hasOwn(was.answers || {}, k)) };
 }
 const NEVER_WON = /\b(?:(?:no|never|nobody|cannot|can't|without)\b[^.]{0,24}\b(?:win|wins|won|winning|winner|ending)|(?:goes|go|carries|keeps going) on for ?ever)\b/i;
+
+/**
+ * Alone, on one screen or online (play-modes.js): { modes, guess }. The panel's answer, unless the number they gave or a change asked for on the finished
+ * document says otherwise: that is the last thing they said.
+ */
+function waysToPlay(record, route, { solo, over }) {
+  if (solo) return { modes: ['solo'], guess: false };
+  const now = playModes(route), sides = ((route.v2 || {}).answers || {}).sides;
+  const asked = [over.players, over.sides, ...(record.changes || [])].map(say).filter((t) => { const m = modesSaid(t); return m.couch !== null || m.online !== null; });
+  const again = (words, conf) => ({ modes: guessModes({ words, band: route.band === 'solo' ? 'small' : route.band, sides: Array.isArray(sides) ? sides[0] : sides, named: now.modes.map((m) => (m === 'solo' ? 'solo' : m.startsWith('couch') ? 'couch' : 'online-small')) }).modes, guess: conf });
+  if (asked.length) return again(asked[asked.length - 1], false);
+  return !now.modes.length || onlySolo(now.modes) ? again('', true) : now;
+}
 
 const cache = new WeakMap();
 
@@ -156,6 +170,8 @@ function build(record, dataset) {
   /* They told us how many since: a guess at the sides was made for another number. */
   const sides = over.sides || (solo || (over.players && (answer('sides') || {}).from === 'guess') ? '' : label('sides'));
 
+  const ways = waysToPlay(record, route, { solo, over });
+
   /* How long, how it goes on and how much of it there is. */
   const lengthAnswer = all.find((a) => /\.(length|runLength)$/.test(a.key));
   const session = over.session || minutesLine(said) || (lengthAnswer && lengthAnswer.from !== 'guess' && /\d/.test(lengthAnswer.value) ? lengthAnswer.value : '') || SITTING[at('session')[0]] || valueLabel('session', record.session) || '';
@@ -167,7 +183,7 @@ function build(record, dataset) {
 
   /* Anyone to beat? Their own words first ("Nothing fights you"), then an enemy they described, then the answer. */
   const described = (record.enemies || []).length > 0 || Boolean(record.foeText);
-  const noFoes = !described && (said.noFight || (record.noFoes === true && (solo || at('sides')[0] === 'coop') && !(answer('activity') && answer('activity').from === 'you' && at('activity').some((x) => x === 'fight' || x === 'shoot'))) || (at('enemies').length > 0 && at('enemies').every((x) => NOTHING.has(x) || x === 'townsfolk' || x === 'units')));
+  const noFoes = !described && !record.addFoes && (said.noFight || (record.noFoes === true && (solo || at('sides')[0] === 'coop') && !(answer('activity') && answer('activity').from === 'you' && at('activity').some((x) => x === 'fight' || x === 'shoot'))) || (at('enemies').length > 0 && at('enemies').every((x) => NOTHING.has(x) || x === 'townsfolk' || x === 'units')));
   if (noFoes) for (const a of all) if (a.key === 'turnOrder') a.value = a.value.replace(/then all the enemies/i, 'then everything else in the game');
   /* One battle at a time: whoever is against the player waits in it and takes its turn. `roams`: they also move about between the battles. */
   const foes = at('enemies'), battles = !noFoes && foes.includes('battles'), roams = foes.some((x) => ['chase', 'paths', 'senses'].includes(x));
@@ -176,11 +192,14 @@ function build(record, dataset) {
 
   return {
     kind: kind ? kind.name : '', kindId: kind ? kind.id : '', kindLine: kind ? kind.line : '', pack: r.pack, said, solo, span,
+    /* Every way it is played, as ids and in words, and whether that is only Forge's guess. */
+    modes: ways.modes, modesGuess: ways.guess, waysKept: Boolean(((route.v2 || {}).modes || []).length), // not kept: saved before this was asked, and its document is not written again for it
+    ways: open('players') && !over.players ? '' : modesText(ways.modes), couch: hasCouch(ways.modes), online: hasOnline(ways.modes),
     players: open('players') && !over.players ? TO_DECIDE : over.players || playersLine(counted) || (solo ? 'One player' : valueLabel('playerCount', record.playerCount) || ''), sides,
     session, view: over.view || label('view'), control: label('control'), win: open('win') ? TO_DECIDE : said.noLose && !wins.length ? '' : label('win'), lose: open('lose') ? TO_DECIDE : lose, carry: label('carry'), save: label('save'), story: label('story'),
     endless, noWin: endless || (wins.length > 0 && wins.every((w) => w === 'none')) || (answered.has('win') && NEVER_WON.test(over.answers.win)),
     /* What was answered on the page of last questions, but for what they changed on the document since. */
-    asked: (record.asked || []).filter((x) => kept[x.topic] !== false), leftOpen, levels, noFoes, battles, roams, described, scored, health: !at('health').every((x) => NOTHING.has(x) || x === 'one-hit'), timed: wins.includes('timer') || Boolean(said.minutes && said.minutes.of !== 'session'),
+    asked: (record.asked || []).filter((x) => kept[x.topic] !== false), leftOpen, levels, noFoes, ...(record.addFoes ? { addFoes: true } : {}), battles, roams, described, scored, health: !at('health').every((x) => NOTHING.has(x) || x === 'one-hit'), timed: wins.includes('timer') || Boolean(said.minutes && said.minutes.of !== 'session'),
     keeps: !at('carry').every((x) => NOTHING.has(x)) || ['anytime', 'end-of-day', 'server', 'checkpoint'].includes(at('save')[0]),
     answers: all, answer, at, typedRules,
     /* Only what they said no to. What a game they named does without says little about theirs: "no day and night" stood beside a rule about nightfall. */
@@ -195,6 +214,10 @@ export const TO_DECIDE = 'Still to decide';
 export const isToDecide = (own, topic) => ((own && own.leftOpen) || []).some((x) => x.topic === topic && x.still);
 export const stillOpen = (own, topic, text) => (isToDecide(own, topic) ? `${TO_DECIDE}.` : text && isOpen(own, topic) ? `${text.trim().replace(/[.\s]+$/, '')} (a suggestion: this is still open).` : text);
 
+/** Playing on one screen: shared or split, a second controller and a HUD for each. `online` off: nothing about connections either. */
+const waysFact = (own) => (!own.waysKept ? [] : [own.ways ? `- Ways to play: ${own.ways}${own.modesGuess ? ' (a guess)' : ''}` : '',
+  own.solo ? '' : own.ways && own.couch ? '- On one screen: more than one person plays on the same screen, each with their own controller. In the controls and the screens say how a second player joins, whether the view is shared or split, and whose part of the HUD is whose' : own.ways ? '- Nobody plays on one screen together: never write about split screen, a sofa or a second controller' : '',
+  own.ways && !own.solo && !own.online ? '- Nothing is played online: never write about lag, connections, servers, matchmaking or joining strangers' : ''].filter(Boolean));
 /** For the AI that writes the rules, the parts and the devices. */
 const battleFact = (own) => `- Fights: one battle at a time. The opponents stand in the battle and take their turn. Write how a battle goes: who takes turns, how an opponent picks its move, and whether the player sees it coming. ${own.roams ? 'Between battles they also move about in the world; in a battle nobody walks around' : 'Nothing roams, patrols, chases, notices or walks up to the player, so never write movement, pathfinding, patrols or spawn areas for them'}`;
 
@@ -211,9 +234,9 @@ export function ownFactsText(own) {
   const of = (from) => own.answers.filter((a) => a.from === from).map(row);
   const top = [
     `- Kind of game: ${own.kind}${own.kindLine ? ` (${own.kindLine})` : ''}`,
-    `- Players: ${own.players || 'not said'}${own.sides ? `. ${own.sides}` : ''}${own.solo ? '. Any other number of people, passengers or creatures is part of the game, run by the computer, never players' : ''}`, `- How long: ${own.session || 'not said'}`,
+    `- Players: ${own.players || 'not said'}${own.sides ? `. ${own.sides}` : ''}${own.solo ? '. Any other number of people, passengers or creatures is part of the game, run by the computer, never players' : ''}`, ...waysFact(own), `- How long: ${own.session || 'not said'}`,
     own.said.oneButton ? '- Controls: one button and nothing else' : '', own.said.endless ? '- It never ends: no last level and no finish line' : '',
-    own.said.levels ? `- There are ${own.said.levels.n} ${own.said.levels.what}` : '', own.noFoes ? '- There are no enemies and no fighting' : '', own.battles ? battleFact(own) : '', own.said.noText ? '- Nothing is written on the screen: everything is shown as a picture or said aloud' : '', own.said.noLose ? '- The player cannot lose' : '', own.said.noScore ? '- There is no score' : ''
+    own.said.levels ? `- There are ${own.said.levels.n} ${own.said.levels.what}` : '', own.noFoes ? '- There are no enemies and no fighting' : own.addFoes && own.said.noFight ? '- There is no fighting. Somebody is still against the player: they chase, hinder or watch, and nobody is hurt' : '', own.battles ? battleFact(own) : '', own.said.noText ? '- Nothing is written on the screen: everything is shown as a picture or said aloud' : '', own.said.noLose ? '- The player cannot lose' : '', own.said.noScore ? '- There is no score' : ''
   ].filter(Boolean);
   return [
     'FACTS', ...top,

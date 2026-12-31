@@ -326,6 +326,7 @@ export function recordFromState(state) {
     ...(d.walk && d.walk.seen ? { heroSeen: true } : {}),
     /* "Nobody, skip this" on the enemies' page is an answer too. */
     ...(d.walk && d.walk.mobSkip && !(!d.walk.foeSkip && String(d.walk.foe || '').trim()) ? { noFoes: true } : {}),
+    ...(d.walk && d.walk.addFoes && !d.walk.mobSkip && mobsOf(state).length ? { addFoes: true } : {}),
     /* The everyday enemies: words only, the sketches stay with the game. */
     ...(d.walk && mobsOf(state).length ? { enemies: mobsOf(state).map(({ pics, ...x }) => x) } : {}),
     paletteOwn: d.paletteOwn || null,
@@ -375,7 +376,7 @@ export function recordFromState(state) {
     flashing: d.flashing || null,
     progress: d.progress || null,
     business: d.business || null,
-    sure: { ...(d.sure || {}) },
+    sure: { ...(d.sure || {}), ...((d.walk || {}).age && (d.route || {}).age ? { ageBand: true } : {}) },
     confirmed: { ...d.confirmed },
     ...settledLook(d),
     source: d.source || 'guided',

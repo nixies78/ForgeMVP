@@ -35,6 +35,9 @@ export function rulesFor(own, record) {
   if (own.noFoes) out.push(says(/\b(?:enem(?:y|ies)|combat|hit points|boss fights?)\b/i));
   /* One battle at a time: a line that has them walking about is another game's. */
   if (own.battles && !own.roams) out.push(says(/\b(?:enem(?:y|ies)|monsters?|opponents?|foes|creatures)\b[^.]*\b(?:roam\w*|wander\w*|patrol\w*|chas(?:e|es|ing)|navmesh|line of sight)\b|\b(?:pathfind\w*|navmesh|patrol (?:routes?|paths?))\b/i));
+  /* Lag and matchmaking are no worry of a game nobody plays online, and a sofa none of one nobody shares. */
+  if (own.ways && own.waysKept && !own.online) out.push(says(/\b(?:lag(?:gy|s)?|latency|matchmaking|matchmake\w*|netcode|high ping|disconnect\w*|dedicated servers?|online (?:play|players?|multiplayer|co-?op|match\w*|lobby|lobbies)|lose (?:their|the) connection)\b/i));
+  if (own.ways && own.waysKept && !own.couch) out.push(says(/\b(?:couch|split[- ]?screen|second controller|same (?:sofa|couch|screen together))\b/i));
   if (own.endless) out.push(says(/\b(?:finish line|last level|final level|next level|level \d+|complete (?:all|every) (?:the )?levels?)\b/i));
   if (own.said.noScore) out.push(says(/\b(?:high scores?|scor(?:e|es|ing)|leaderboards?)\b/i));
   if (own.said.noLose) out.push(says(/\b(?:game over|you lose|lose a life|lives left|start again from)\b/i));

@@ -94,15 +94,22 @@ for (const f of FOES) { const [group, worlds, subjects, words] = SUITS[f.id]; Ob
 const GRIM = new Set(['zombies', 'vampires', 'werewolves', 'demons', 'skeletons', 'mutants', 'cultists', 'soldiers', 'heavies', 'thugs', 'helis', 'vehicles', 'minotaurs']);
 /** In a real war or a real year: people, their machines and animals. */
 const TRUE = new Set(['soldiers', 'guards', 'vehicles', 'heavies', 'police', 'bandits', 'thugs', 'wolves', 'rats', 'pirates', 'knights', 'hunters']);
-/** To make up the numbers, for any world that is not clearly another sort. */
+/** Only where nothing is known about the game yet, or nothing here suits it: shown as "some to start from", never as ones that fit. */
 const ANYWHERE = ['guards', 'rats', 'bandits', 'wolves', 'slimes', 'robots', 'hunters', 'spiders', 'rivals', 'townsfolk', 'bats', 'bear'], EARTHLY = ['guards', 'thugs', 'police', 'hunters', 'workers', 'rivals', 'townsfolk', 'bandits', 'rats', 'wolves'];
 const AHEAD = ['future', 'robots', 'mechs', 'guards', 'workers', 'mutants', 'slimes', 'giant-monsters', 'rivals'], BELOW = ['demons', 'fire', 'mutants', 'bats', 'spiders', 'minotaurs', 'elementals', 'ghosts', 'giant-monsters'];
 const fillers = (setting, people) => (people ? EARTHLY : `${SPACE} ${NEON} near-future-battlefield`.split(' ').includes(setting) ? AHEAD : `hellscape ${GOTHIC}`.split(' ').includes(setting) ? BELOW : ANYWHERE);
 const NO = '(?:no|not|never|without|zero|isn\'?t|aren\'?t|don\'?t want)\\s+(?:\\w+\\s+){0,2}?';
 export const BEST = 10;
+/** Creatures people write about that have no picture here yet (2026-12-31, the third group test), so the page can say so instead of offering a wolf. */
+const NO_PICTURE = 'slugs?|snails?|beetles?|ants?|wasps?|hornets?|caterpillars?|moths?|locusts?|aphids?|garden pests?|insects?|bugs?|worms?|crows?|hawks?|owls?|seagulls?|geese|goose|sharks?|crabs?|octopus(?:es)?|squids?|jellyfish|eels?|sea monsters?|snakes?|crocodiles?|(?:killer|evil|living) plants?|ink (?:creatures?|monsters?|blots?)|(?:word|letter|paper|book) (?:creatures?|monsters?)|living (?:letters?|words?|books?|toys?|shadows?)|evil clowns?|ninjas?|samurai|mermaids?|trolls?|gremlins?|snowmen|scarecrows?|shadows?';
+export function notPictured(text) {
+  const out = [];
+  for (const m of String(text || '').matchAll(new RegExp(`\\b(?:${NO_PICTURE})\\b`, 'gi'))) { const x = m[0].toLowerCase(); if (!out.some((y) => y.replace(/s$/, '') === x.replace(/s$/, ''))) out.push(x); }
+  return out.slice(0, 4);
+}
 /**
  * The kinds for this game: { best: at most ten, best first; rest: the others it may have; sure: the first one really suits it;
- * top: the first, and any as good }. What they wrote about
+ * top: the first, and any as good; fits: false when nothing here suits the game and these are only some to start from }. What they wrote about
  * the enemy counts most, then the rest of their words, the subject and the place. ctx as monstersFor() takes it, with tone.
  */
 export function foesFor(ctx = {}) {
@@ -110,15 +117,21 @@ export function foesFor(ctx = {}) {
   const all = [foes, text].filter(Boolean).join('. '), people = !monstersFor(ctx).length;
   const mood = (worldMood({ setting, themes }) || 0) + (TONE_MOOD[tone] || 0) / 2, gentle = mood >= 1 || Number(age) === 3;
   const scored = FOES.map((f, i) => {
-    const has = (t) => new RegExp(`\\b(?:${f.words})\\b`, 'i').test(t), no = new RegExp(`\\b${NO}(?:${f.words})\\b`, 'i').test(all);
-    const named = !no && has(foes), said = !no && has(text), subject = themes.filter((t) => f.themes.includes(t)).length;
+    const has = (t) => new RegExp(`\\b(?:${f.words})\\b`, 'i').test(t), plain = (t) => new RegExp(`\\b(?:${plainOf(f)})\\b`, 'i').test(t), no = new RegExp(`\\b${NO}(?:${f.words})\\b`, 'i').test(all);
+    const named = !no && has(foes), said = !no && plain(text), near = !no && !said && has(text), subject = themes.filter((t) => f.themes.includes(t)).length;
     /* A game about people has people in it. A gentle one has nothing grim. */
-    const off = !named && !said && ((people && !['people', 'machines'].includes(f.group)) || (people && f.group === 'machines' && !subject) || (gentle && GRIM.has(f.id)));
-    return { f, i, named, out: no || (!named && !said && age && age < f.from) || (history && !named && !TRUE.has(f.id)), score: off ? 0 : (named ? 10 : 0) + (said ? 4 : 0) + Math.min(subject, 2) * 3 + (setting && f.settings.includes(setting) ? 2 : 0) + (people && f.group === 'people' && subject ? 1 : 0) - (mood > 0 && GRIM.has(f.id) ? 1.5 : 0) };
+    /* The ones they look after, guide or collect are not the ones to fight. */
+    const ours = new RegExp(`\\b${OURS}\\s+(?:(?!from\\b|against\\b)[\\w'-]+\\s+){0,2}(?:${plainOf(f)})\\b`, 'i').test(all) && !named;
+    const off = ours || !named && !said && ((people && !['people', 'machines'].includes(f.group)) || (people && f.group === 'machines' && !subject) || (gentle && GRIM.has(f.id)));
+    const r = { f, i, off, named, out: no || (!named && !said && age && age < f.from) || (history && !named && !TRUE.has(f.id)), score: off ? 0 : (named ? 10 : 0) + (said ? 4 : near ? 1 : 0) + Math.min(subject, 2) * 3 + (setting && f.settings.includes(setting) ? 2 : 0) + (people && f.group === 'people' && subject ? 1 : 0) - (mood > 0 && GRIM.has(f.id) ? 1.5 : 0) };
+    /* One subject in common, in another sort of place: only to fill a short list. */
+    if (!r.off && !named && !said && subject === 1 && setting && !f.settings.includes(setting)) r.score = Math.min(r.score, 2.5);
+    return r;
   }).filter((x) => !x.out).sort((a, b) => b.score - a.score || a.i - b.i);
-  const best = scored.filter((x) => x.score > 0).slice(0, BEST);
-  for (const id of fillers(setting, people)) if (best.length < 8 || best.length === 9) { const x = scored.find((y) => y.f.id === id && !best.includes(y)); if (x && !(gentle && GRIM.has(id))) best.push(x); }
-  return { best: best.map((x) => x.f), rest: scored.filter((x) => !best.includes(x)).map((x) => x.f), sure: Boolean(best[0] && best[0].score >= 5), top: best.filter((x) => x.score > 0 && x.score === best[0].score).map((x) => x.f) };
+  /* What the game is about, or their words, make one fit. The kind of place alone only fills a short list: there are wolves in a wood, whatever the game is. */
+  const fit = scored.filter((x) => x.score >= 3), near = scored.filter((x) => x.score > 2 && x.score < 3), place = scored.filter((x) => x.score >= 1.5 && x.score <= 2), some = [...fit, ...near.slice(0, Math.max(0, 8 - fit.length))], best = [...some, ...place.slice(0, Math.max(0, 5 - some.length))].slice(0, BEST), fits = best.length > 0;
+  if (!fits) for (const id of fillers(setting, people)) if (best.length < 8) { const x = scored.find((y) => y.f.id === id); if (x && !(gentle && GRIM.has(id))) best.push(x); }
+  return { fits, best: best.map((x) => x.f), rest: scored.filter((x) => !best.includes(x)).map((x) => x.f), sure: Boolean(best[0] && best[0].score >= 5), top: best.filter((x) => x.score > 0 && x.score === best[0].score).map((x) => x.f) };
 }
 
 /* ------------------------------- the ones Forge is sure of ------------------------------- */
@@ -140,7 +153,7 @@ const PLAIN = {
 };
 const plainOf = (f) => PLAIN[f.id] || f.words;
 const FIGHTY = /\b(?:fight\w*|shoot\w*|kill\w*|slay\w*|defeat\w*|destroy\w*|battl\w*|blast\w*|smash\w*|against|waves?|hordes?|swarms?|packs? of|hunt(?:s|ed|ing)?|chas(?:e|es|ed|ing)|attack\w*|escap\w*|surviv\w*|defend\w*|invad\w*|infest\w*|overrun|full of|crawling with|enem(?:y|ies)|evil|hostile|killer|sneak\w*|dodg\w*|avoid\w*|flee\w*|from)\b/i;
-const OURS = '(?:rid(?:e|es|ing)|tam(?:e|es|ing)|train(?:s|ing)?|collect(?:s|ing)?|catch(?:es|ing)?|befriend(?:s|ing)?|breed(?:s|ing)?|rais(?:e|es|ing)|feed(?:s|ing)?|look(?:s|ing)? after|build(?:s|ing)?|sell(?:s|ing)?|command(?:s|ing)?|control(?:s|ling)?|lead(?:s|ing)?|help(?:s|ing)?|rescu(?:e|es|ing)|sav(?:e|es|ing)|heal(?:s|ing)?|race|racing|play(?:s|ing)?(?: as)?|as|become|army of|team of|crew of|family of|friendly|friends? with|your|my|our)';
+const OURS = '(?:rid(?:e|es|ing)|guid(?:e|es|ing)|car(?:e|es|ing) for|tam(?:e|es|ing)|train(?:s|ing)?|collect(?:s|ing)?|catch(?:es|ing)?|befriend(?:s|ing)?|breed(?:s|ing)?|rais(?:e|es|ing)|feed(?:s|ing)?|look(?:s|ing)? after|build(?:s|ing)?|sell(?:s|ing)?|command(?:s|ing)?|control(?:s|ling)?|lead(?:s|ing)?|help(?:s|ing)?|rescu(?:e|es|ing)|sav(?:e|es|ing)|heal(?:s|ing)?|race|racing|play(?:s|ing)?(?: as)?|as|become|army of|team of|crew of|family of|friendly|friends? with|your|my|our)';
 const KINDLY = /\b(?:friendly|friends?|pets?|kind|gentle|helpful|cute)\b/i;
 /** A kind that is as easily the player, a friend or part of the scenery: it takes a word of fighting to make it an enemy. */
 const NEEDS_FIGHT = (f) => f.group === 'people' || f.id === 'vehicles' || f.id === 'helis' || f.id === 'mechs' || (f.group === 'animals' && f.id !== 'dinosaurs');

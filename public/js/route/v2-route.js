@@ -26,6 +26,7 @@ import D from './route-data.js';
 import { allQuestions, resolve } from '../architecture/questions.js';
 import { suggestAll, kindInPack, kindScores, keywordAnswers } from './suggest.js';
 import { KINDS, KIND_BY_ID, defaultKindOf, kindOfGame } from './kinds.js';
+import { cleanModes, guessModes, hasCouch, modesSaid, hasOnline, hasVersus, onlySolo, playersFor, sidesFit, turnModes } from '../play-modes.js';
 import { detailFit } from './detail-fit.js';
 import { saysAnswer, withoutNames } from './said-about.js';
 import { fixSpelling, isSomebody } from '../world-words.js';
@@ -105,7 +106,8 @@ export function v2Answers(a) {
   const v = a && a.v2 ? a.v2 : { answers: {}, pack: null };
   const out = { ...v.answers };
   const band = a && a.band ? BAND_PLAYERS[a.band] : null;
-  if (band) out.players = band;
+  /* Where they play, once it is known (play-modes.js): a game on one sofa is not asked about joining strangers. */
+  if (band) out.players = band !== 'solo' && cleanModes(v.modes).length ? playersFor(cleanModes(v.modes), band) : band;
   if (v.pack && v.pack !== 'none') { out.pack = v.pack; Object.assign(out, fitOf(a).set); } else delete out.pack;
   return out;
 }
@@ -180,6 +182,7 @@ export function sourceOf(a, key) {
   const v = (a && a.v2) || {};
   const conf = (v.conf || {})[key] || null;
   if (key === 'players') return !a.band ? null : a.bandGuess ? conf || 'likely' : 'you';
+  if (key === 'modes') return !a.band ? null : !cleanModes(v.modes).length || v.modesGuess ? conf || 'likely' : 'you';
   if (key === 'pack') return !v.pack ? null : (v.guessed || {}).pack ? conf || ((v.sure || {}).pack ? 'game' : 'kind') : 'you';
   if (key === 'type') return !a.type ? null : v.typeGuess ? 'likely' : 'you';
   if (key === 'age') return !a.age ? null : v.ageGuess ? ((v.facts || {}).age ? 'likely' : 'usual') : 'you';
@@ -903,6 +906,7 @@ export function applyGuesses(arch, a, { answers = {}, pack = null, kind = null, 
         a.band = BAND_FOR_PLAYERS[first];
         a.bandGuess = true;
         v.playersId = first;
+        v.playersAll = list; // every way it is played, for play-modes.js
         if (sureSet.has('players')) { v.sure.players = true; if (typeof why.players === 'string') { v.why = v.why || {}; v.why.players = why.players; } } else delete v.sure.players;
         v.conf.players = conf.players || (sureSet.has('players') ? 'game' : 'likely');
         taken.push('players');
@@ -1002,6 +1006,9 @@ export function forgetDescribed(a, v = v2Of(a)) {
   }
   if (a.type && (skip.type || sure.type || !v.pack)) { a.type = null; a.verb = null; a.showAll = false; a.q = {}; }
   if (skip.players || a.bandGuess) { a.band = null; a.bandGuess = false; delete v.playersId; }
+  delete v.playersAll;
+  delete v.modesNote;
+  if (v.modesGuess || !a.band) { delete v.modes; delete v.modesGuess; }
   v.guessed = {};
   v.sure = {};
   v.why = {};
@@ -1116,10 +1123,12 @@ export function settleDescribed(arch, a, { text = bothBoxes(a), read = null } = 
   if (a.bandGuess && a.band === 'solo' && !alone && MEETING.has((kindOf(a) || {}).id)) { a.band = 'big'; v.playersId = 'online-large'; v.conf.players = 'fits'; v.why = { ...(v.why || {}), players: 'It is a place to meet other players' }; }
   if (a.bandGuess && v.conf && v.conf.players !== 'unsure') { if (alone && a.band === 'solo') v.conf.players = 'said'; else if (v.conf.players === 'said') v.conf.players = 'likely'; }
   countIsSaid(a, playerNumber(a.desc) || playerNumber(text));
+  moreThanOne(a, text);
   fillFromKind(arch, a, text);
   /* A handful of friends on the same side is two to four players, not the five to sixteen of a lobby. */
   if (a.bandGuess && v.playersId === 'online-small' && list(v.answers.sides)[0] === 'coop' && !/\b([5-9]|1[0-6]|five|six|eight|ten|twelve)\b/i.test(String(text || ''))) a.band = 'small';
   sizeAndTimeSaid(arch, a, right.text || text);
+  settleModes(a);
   autoSetup(a, (known && known.setup) || (ok && read.setup) || null, Boolean(known && known.setup));
   E.normalize(a);
   settleRoute(arch, a);
@@ -1183,6 +1192,102 @@ function sizeAndTimeSaid(arch, a, words) {
     const near = q.answers.map((x) => [x.id, Math.abs((Number((/\d+/.exec(x.label) || [])[0]) || 999) - said.to)]).sort((x, y) => x[1] - y[1])[0];
     if (near && list(v.answers[q.key])[0] !== near[0]) put(q.key, near[0], 'likely', why);
   }
+}
+
+/* ------------------------------- alone, on one screen or online (play-modes.js) ------------------------------- */
+
+const waysIn = (sheet) => { const m = /(?:^|; *)players=([a-z+-]+)/.exec(sheet || ''); return m ? m[1].split('+') : []; };
+const sidesIn = (sheet) => (/(?:^|; *)sides=([a-z-]+)/.exec(sheet || '') || [])[1] || '';
+const sidesNow = (a) => list(((a.v2 || {}).answers || {}).sides)[0] || null;
+
+/** "Solo or couch co-op" and "for the family on the sofa" are not a game for one, whatever a named game's sheet starts with. */
+function moreThanOne(a, text) {
+  const v = v2Of(a), said = modesSaid(text);
+  if (!(said.couch || said.online === true || (said.solo && said.coop)) || (a.band && (a.band !== 'solo' || !a.bandGuess)) || (!a.band && !said.couch)) return;
+  Object.assign(a, { band: 'small', bandGuess: true });
+  v.playersId = said.couch ? 'couch' : 'online-small';
+  v.conf = { ...(v.conf || {}), players: 'likely' };
+  v.why = { ...(v.why || {}), players: said.quote ? `You wrote "${said.quote}"` : 'You wrote that others can play too' };
+  const to = FOR_MORE[(kindOf(a) || {}).id];
+  if (to && (v.guessed || {}).pack) { chooseKind(a, to); v.guessed.pack = true; v.kindSaid = true; v.conf.pack = 'fits'; }
+}
+
+/** Forge's guess for this route as it stands. Changes nothing. */
+function guessFor(a) {
+  const v = a.v2 || {}, sheet = (kindOf(a) || {}).sheet || '', theirs = v.playersAll || [];
+  const game = (v.games || []).length > 0 && theirs.length > 0;
+  return guessModes({ words: bothBoxes(a), band: a.band, sides: sidesNow(a) || sidesIn(sheet), sidesFirm: sourceOf(a, 'sides') === 'you', named: game ? theirs : [], kind: theirs.length ? theirs : waysIn(sheet) });
+}
+
+/** Who plays with whom, and where: { modes, guess }. A game saved before this was a setting gets a worked-out answer, marked as a guess. */
+export function playModes(a) {
+  if (!a || !a.band) return { modes: [], guess: true };
+  const v = a.v2 || {}, stored = cleanModes(v.modes);
+  if (stored.length && onlySolo(stored) === (a.band === 'solo')) return { modes: stored, guess: !isFirm(a, 'modes') };
+  return { modes: guessFor(a).modes, guess: true };
+}
+
+/** The sides answer in step with the modes: this kind of game's own way of it, where it has one. */
+function sidesFrom(a, modes) {
+  const v = v2Of(a), now = sidesNow(a);
+  if (!now || sidesFit(now, modes)) return '';
+  const theirs = sourceOf(a, 'sides') === 'you', usual = sidesIn((kindOf(a) || {}).sheet), to = hasVersus(modes) ? (usual && usual !== 'coop' && usual !== 'social' ? usual : 'ffa') : 'coop';
+  v.answers.sides = to;
+  v.guessed = { ...(v.guessed || {}), sides: true };
+  v.conf = { ...(v.conf || {}), sides: 'fits' };
+  v.why = { ...(v.why || {}), sides: 'It follows from who plays' };
+  return theirs ? (to === 'coop' ? 'Players are on the same side now.' : 'Players are against each other now.') : '';
+}
+
+/**
+ * The modes, how many play and the sides, kept in step. A guess is made again; an answer the creator gave stays, and only bends when they change one of the
+ * other two so that both cannot be true. `changed` is the answer that was changed, if any.
+ */
+function settleModes(a, { changed = '' } = {}) {
+  const v = v2Of(a), stored = cleanModes(v.modes);
+  if (!a.band) return;
+  v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
+  v.why = v.why && typeof v.why === 'object' ? v.why : {};
+  if (stored.length && !v.modesGuess) {
+    let modes = stored;
+    /* How many was changed under it (a setup, a kind made for one): one player is solo, more than one is not only solo. */
+    if (a.band === 'solo') modes = ['solo'];
+    else if (onlySolo(modes)) modes = guessFor(a).modes;
+    if (changed === 'sides' && !sidesFit(sidesNow(a), modes)) modes = turnModes(modes, !hasVersus(modes));
+    else sidesFrom(a, modes);
+    v.modes = modes;
+    return;
+  }
+  const g = guessFor(a);
+  /* "On the sofa" is a few people, whatever a lobby of that kind usually holds; a number they gave stands. */
+  if (g.conf === 'said' && hasCouch(g.modes) && !hasOnline(g.modes) && a.bandGuess && v.conf.players !== 'said' && ['lobby', 'big'].includes(a.band)) a.band = 'small';
+  v.modes = g.modes;
+  v.modesGuess = true;
+  v.conf.modes = g.conf;
+  if (g.why) v.why.modes = g.why; else delete v.why.modes;
+  if (sourceOf(a, 'sides') !== 'you') sidesFrom(a, g.modes);
+}
+
+/**
+ * The creator ticked these. How many play and the sides follow, and `route.v2.modesNote` says in a line what had to change with it.
+ * Nothing ticked is no answer, so the last one stays on.
+ */
+export function chooseModes(a, wanted) {
+  const v = v2Of(a), modes = cleanModes(wanted), was = a.band, notes = [];
+  if (!modes.length) return a;
+  v.modes = modes;
+  v.modesGuess = false;
+  for (const f of ['conf', 'why']) if (v[f]) delete v[f].modes;
+  const setBand = (band) => { a.band = band; a.showAll = false; a.phases = null; v.playersId = BAND_PLAYERS[band]; };
+  if (onlySolo(modes)) { if (was !== 'solo') { setBand('solo'); if (was) notes.push('Solo is one player, so how many play is one.'); } } else {
+    if (!was || was === 'solo') { setBand('small'); a.bandGuess = true; v.conf = { ...(v.conf || {}), players: 'likely' }; if (was) notes.push('More than one can play now, so we put it at two to four.'); }
+    else if (!hasOnline(modes) && was === 'big') { setBand('small'); notes.push('17 or more do not fit on one screen, so we put it at two to four.'); }
+    else if (!hasOnline(modes) && was === 'lobby' && a.bandGuess) { setBand('small'); notes.push('One screen is best for a few, so we put it at two to four.'); }
+    const sides = sidesFrom(a, modes);
+    if (sides) notes.push(sides);
+  }
+  v.modesNote = notes.join(' ');
+  return a;
 }
 
 /** The words give the number of players: that settles it, whatever anybody guessed. */
@@ -1261,6 +1366,7 @@ const ONLY_SOLO = new Set(['solo-shooter']);
 
 export function refill(arch, a, key) {
   const v = v2Of(a);
+  if (['players', 'pack', 'sides'].includes(key)) settleModes(a, { changed: key });
   if (!v.auto) return;
   if (key === 'players' && a.band) {
     const to = (a.band === 'solo' ? FOR_ONE : FOR_MORE)[(kindOf(a) || {}).id];
@@ -1289,6 +1395,7 @@ export function refill(arch, a, key) {
   }
   if (key === 'pack' || key === 'players') {
     fillFromKind(arch, a);
+    settleModes(a, { changed: key });
     autoSetup(a);
   }
   E.normalize(a);

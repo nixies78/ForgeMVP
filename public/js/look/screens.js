@@ -14,7 +14,7 @@
  */
 import { kindOf } from '../route/v2-route.js';
 import { ratingOf } from '../age-rating.js';
-import { LAYOUTS, layoutFor } from './lists.js';
+import { LAYOUTS, layoutFor, sortOf } from './lists.js';
 import { LIBRARY } from './screens-list.js';
 
 export const SCREEN_DIR = 'concepts/_media/look-screens';
@@ -27,6 +27,9 @@ export function screenKind(design) {
   if (!id && !pack && /shoulder|first-person/.test((design || {}).camera || '')) return 'adventure';
   return layoutFor(id, pack);
 }
+
+/** Which parts the few-parts layout has for this game (hud.js): 'sport', 'tricks' or null. */
+export function screenSort(design) { const { id, pack } = gameOf(design); return sortOf(id, pack); }
 
 /* [set, picture while playing]: the set's own, or its wide title picture for games seen from far off or from a seat. */
 const STAND_IN = {

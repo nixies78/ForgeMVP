@@ -18,7 +18,7 @@
  * Pure module: no DOM, no fetch, so it is unit-testable in plain node.
  */
 
-import { agreesWith, colourLine, coloursSaid, lookSaid, saysHowMade, saysLight } from './look-words.js';
+import { agreesWith, colourLine, coloursAsked, lightAsked, lightSaid, lookSaid, saysHowMade, saysLight } from './look-words.js';
 import { briefText, ledName, pickedByHand, promptBrief, touchLine } from './look-brief.js';
 
 /** The record fields this module owns. */
@@ -73,7 +73,7 @@ const STYLE_WORDS = [
   [/\banime|manga|ghibli/i, 'anime', ['anime faces and expressive poses', 'clean rim light', 'painted skies']],
   [/\bcomic[- ]?book|\bcomics?\b|halftone|graphic novel/i, 'comic-book', ['thick ink lines', 'halftone dots', 'printed colour']],
   [/\bcel[- ]?shad|\btoon\b|cartoon/i, 'cel-shaded-toon', ['flat bands of shadow', 'crisp ink outlines', 'bright cartoon colour']],
-  [/\bpainterly|oil paint|brush ?strokes?|impressionis/i, 'painterly', ['visible brushstrokes', 'paper or canvas grain']],
+  [/\bpainterly|oil[- ]paint|brush ?strokes?|impressionis|\bpainted (?:\w+ ){0,2}posters?\b|\bposters?(?: that (?:are|were))? painted\b|\bposters?\b[^.]{0,30}\bpainted\b|\bgouache\b/i, 'painterly', ['visible brushstrokes', 'paper or canvas grain']],
   [/\bhand[- ]?painted/i, 'hand-painted', ['light and shadow painted onto the surfaces']],
   [/\bhand[- ]?drawn|sketch(y|ed)|pencil|ink drawing|woodblock|woodcut|linocut/i, 'hand-drawn', ['drawn ink lines', 'flat printed colour']],
   [/\bpaper[- ]?(craft|cut)|cardboard|origami|pop[- ]?up book/i, 'paper-card', ['folded card and creased paper', 'layered cut-out shapes']],
@@ -131,7 +131,7 @@ const PALETTE_WORDS = [
 const LIGHT_WORDS = [
   [/\bneon\b/i, 'neon-night'],
   [/\bpitch[- ]?dark|torch|flashlight|in the dark\b/i, 'pitch-dark'],
-  [/\bcandle|lamp ?lit|indoors|underground|basement|cellar/i, 'lamps-only'],
+  [/\bcandle ?li(?:gh)?t|\b(?:by|only) candles?\b|lamp ?li(?:gh)?t|underground|basement|cellar/i, 'lamps-only'],
   [/\bsunset|golden hour|evening sun/i, 'golden-hour'],
   [/\bdusk|twilight/i, 'dusk'],
   [/\bnight|moon/i, 'moonlit-night'],
@@ -248,8 +248,9 @@ export function readLookWords(text) {
   if (tone) out.tone = { value: tone[1], how: 'guess' };
   const pal = firstMatch(PALETTE_WORDS, t);
   if (pal) out.palette = { value: pal[1], how: /colou?r|pastel|neon|monochrome|black[- ]and[- ]white/i.test(t) ? 'said' : 'guess' };
-  const light = firstMatch(LIGHT_WORDS, t);
-  if (light) out.light = { value: light[1], how: 'guess' };
+  /* The light by its own name first ("soft daylight"), then what else in the words points at one. */
+  const named = lightSaid(t), light = named ? [null, named.id] : firstMatch(LIGHT_WORDS, t);
+  if (light) out.light = { value: light[1], how: named ? 'said' : 'guess' };
   const refs = refsInText(t);
   if (refs.length) out.refs = { value: refs, how: 'said' };
   const never = t.match(/\b(?:never|no|not|without|avoid)\s+((?:gore|blood|realistic|guns?|violence|text|swearing|jump ?scares?|neon|cartoon(?:y)?|cute(?:ness)?)(?:\s*(?:,|or|and)\s*(?:gore|blood|realistic|guns?|violence|text|swearing|jump ?scares?|neon|cartoon(?:y)?|cute(?:ness)?))*)/i);
@@ -424,6 +425,9 @@ export function lookLines(look) {
 const lower = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : '');
 const endDot = (s) => (s ? String(s).trim().replace(/([^.!?])$/, '$1.') : '');
 
+/** The light as they wrote it, with Forge's nearest to build it from. */
+export const lightLine = (asked, preset) => `${asked.words.charAt(0).toUpperCase()}${asked.words.slice(1)}. Those are your words, and they lead.${preset && preset.id === asked.id && preset.label.toLowerCase() !== asked.words.toLowerCase() ? ` The nearest to start from: ${lower(preset.label)}.` : ''}`;
+
 /**
  * The style guide: one readable page of the look's rules, and the fixed block that goes into every image prompt.
  * `parts` is what design-looks.js already knows: { style, family, light, fog, finish, colours: [{ role, name, hex }],
@@ -470,7 +474,9 @@ export function styleGuide(record, parts = {}) {
   if (led.style) sections.push({ id: 'style', title: 'Art style', text: `${ledName(led.style) ? `${endDot(ledName(led.style))} ` : ''}${led.style.line} ${endDot(brief.shapes)}${touchLine(brief) ? ` Touches: ${endDot(touchLine(brief))}` : ''}${record.lookText ? ` In your words: “${record.lookText}”.` : ''}`, from: fromOf('artStyle') });
   else if (style) sections.push({ id: 'style', title: 'Art style', text: `${style.label}${parts.family ? ` (${parts.family.label})` : ''}. ${endDot(style.line)}${record.lookText ? ` In your words: “${record.lookText}”.` : ''}`, from: fromOf('artStyle') });
   if (parts.placePhrase || parts.world) sections.push({ id: 'world', title: 'The world', text: endDot([parts.placePhrase ? `A place ${parts.placePhrase}` : '', parts.world ? parts.world.label : ''].filter(Boolean).join('. ')), from: fromOf('setting') });
-  if (led.light) sections.push({ id: 'light', title: 'Light', text: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line].filter(Boolean).join(' '), from: fromOf('light') });
+  const later = Boolean((lightAsked(record) || {}).later);
+  if (led.light && !later) sections.push({ id: 'light', title: 'Light', text: [ledName(led.light) ? endDot(ledName(led.light)) : '', led.light.line].filter(Boolean).join(' '), from: fromOf('light') });
+  else if (parts.light && lightAsked(record) && (later || !byHand('light'))) sections.push({ id: 'light', title: 'Light', text: lightLine(lightAsked(record), parts.light), from: 'description' });
   else if (parts.light) sections.push({ id: 'light', title: 'Light', text: endDot(`${parts.light.label}${parts.fog && parts.fog.id !== 'none' ? `, ${lower(parts.fog.label)}` : ''}. ${parts.light.line || ''}`), from: fromOf('light') });
   const colours = parts.colours || [];
   if (colours.length) sections.push({ id: 'colours', title: 'Colours', text: (led.palette ? `${led.palette.line} The nearest set to start from: ` : '') + colours.map((x) => `${x.name} ${x.hex} (${x.role})`).join(', ') + '.', from: fromOf('palette') });
@@ -504,7 +510,7 @@ export function styleGuide(record, parts = {}) {
     traits.length ? fits(traits.filter((x) => !said.toLowerCase().includes(x.toLowerCase())).join(', ')) : '',
     led.light ? drawn.light : ownWay('light') && saysLight(briefText(brief)) ? '' : parts.light && (!said || byHand('light') || !saysLight(said)) ? parts.light.words : '',
     led.fog ? drawn.air : ownWay('fog') ? '' : parts.fog && parts.fog.id !== 'none' ? parts.fog.words : '',
-    said ? colourLine(coloursSaid(said), { ground: word('ground'), light: word('light'), objective: word('objective') }, usualColours) : usualColours,
+    said ? colourLine(coloursAsked(record), { ground: word('ground'), light: word('light'), objective: word('objective') }, usualColours) : usualColours,
     led.finish ? [drawn.surfaces, drawn.materials].filter(Boolean).join('. ') : ownWay('finish') ? '' : parts.finish && parts.finish.id !== 'clean' && (!said || byHand('finish') || byHand('artStyle')) ? fits(parts.finish.words) : '',
     brief ? touchLine(drawn) : '',
     record.keep ? `always: ${clean(record.keep, 200)}` : ''

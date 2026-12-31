@@ -32,6 +32,7 @@ export const S = {
   hero: () => m.hero || {},
   words: () => m.words,
   board: () => Boolean(m.board),
+  sort: () => m.sort || null,
   age: () => m.age,
   world: () => m.world,
   play: () => m.play

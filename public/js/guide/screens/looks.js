@@ -178,7 +178,8 @@ export function artGroupPage(ctx) {
     nodes: tileParts(ctx, {
       title: 'What should it look like?',
       groups: [{ id: 'families', label: '', items: groupTiles(lib, state.design.camera) }],
-      guess: s ? { id: hint, label: s.label, line: `${s.line} It is in “${f.label}”.`, art: styleArt } : null,
+      guess: s ? { id: hint, label: s.label, /* "The Fortnite look" under old film posters reads as our having missed the words: that group is only where the style is kept. */
+        line: f.id === 'fortnite-look' && !/fortnite/i.test(`${state.design.lookText || ''} ${state.design.playsLike || ''}`) ? s.line : `${s.line} It is in “${f.label}”.`, art: styleArt } : null,
       guessId: f ? f.id : null, guessWord: 'Suggested', guessFrom: from, guessNote: note, onGuess: (id) => actions.walkStyle(id),
       chosenId: picked ? familyOfStyle(lib, picked) : null, pictures: true, art: familyArt,
       onPick: (id) => actions.walkStyleGroup(id), prompt: 'Point at a group to read what it means.'

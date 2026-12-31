@@ -4,9 +4,11 @@
  */
 import { C } from './colour.js';
 import { LAYOUTS, LIMITED, RANGES, SINGLE, SKINS, SKIN_OF_KIT, STYLE_RANGE } from './lists.js';
-import { screenKind, screenPicture } from './screens.js';
+import { screenKind, screenPicture, screenSort } from './screens.js';
 import { parseOwn, rolesOfEntry, toneFamilyOf } from '../style/palette-logic.js';
 import { letteringById } from '../lettering.js';
+import { coloursAsked, colourSaid, paletteMisses, paletteSaid } from '../look-words.js';
+import { plainColour } from '../look-direction.js';
 import { kindOf } from '../route/v2-route.js';
 import { ratingOf } from '../age-rating.js';
 
@@ -25,14 +27,28 @@ export const rangeOf = (walk, artStyle) => (RANGES[(walk.pal || {}).range] ? wal
 
 const lead = (p, range) => C.labOf(range === 'single' ? p.c[3] || p.c[1] : p.c[1]);
 const apart = (a, b) => Math.hypot(a[1] - b[1], a[2] - b[2]);
-/** The palette of this range nearest to the one Forge suggests for the place, the feeling and the style. */
-export function suggestedPalette(lib, range, firstId) {
+const spoken = (c) => c.flatMap((x) => plainColour(x));
+/** Colours they wrote down that a palette does not have. */
+export const missing = (asked, p) => (asked && asked.basic.length ? paletteMisses(asked, spoken(p.c)) : []);
+/** The palette made of the colours they wrote down, when they wrote two or more. */
+export function theirPalette(asked, range) {
+  const c = asked && range !== 'single' ? paletteSaid(asked, C.mix) : null;
+  return c ? { id: `said-${range}`, name: 'From your words', line: `${[...asked.named, ...asked.touch].slice(0, 5).join(', ')}.`.replace(/^./, (x) => x.toUpperCase()), c } : null;
+}
+/** The palette of this range nearest to the one Forge suggests for the place, the feeling and the style. Colours they wrote down come before all of that. */
+export function suggestedPalette(lib, range, firstId, asked = null) {
+  const theirs = theirPalette(asked, range);
+  if (theirs) return theirs;
   const all = fullPalettes(lib), first = all.find((p) => p.id === firstId) || all[0];
-  if (range === 'full') return first;
+  const hue = range === 'single' && asked ? colourSaid(asked, C.mix) : '';
+  if (hue) return SINGLE.slice(1).sort((a, b) => apart(C.labOf(a.c[3]), C.labOf(hue)) - apart(C.labOf(b.c[3]), C.labOf(hue)))[0];
+  /* One colour of theirs and no more: Forge's nearest set that has it. */
+  const lacks = (p) => missing(asked, p).length;
+  if (range === 'full') return lacks(first) ? [...all].sort((a, b) => lacks(a) - lacks(b) || apart(C.labOf(a.c[1]), C.labOf(first.c[1])) - apart(C.labOf(b.c[1]), C.labOf(first.c[1])))[0] : first;
   const r = C.roles(first.c), t = C.traits(first.c);
   if (range === 'single') { const want = C.labOf(C.chroma(r.accent) >= C.chroma(r.main) ? r.accent : r.main); return SINGLE.slice(1).sort((a, b) => apart(C.labOf(a.c[3]), want) - apart(C.labOf(b.c[3]), want))[0]; }
   const score = (p) => { const q = C.roles(p.c), u = C.traits(p.c); return apart(C.labOf(q.main), C.labOf(r.main)) * 2 + apart(C.labOf(q.accent), C.labOf(r.accent)) * 2 + Math.abs(C.labOf(q.dark)[0] - C.labOf(r.dark)[0]) - [...t].filter((x) => u.has(x)).length * 0.08; };
-  return [...LIMITED].sort((a, b) => score(a) - score(b))[0];
+  return [...LIMITED].sort((a, b) => lacks(a) - lacks(b) || score(a) - score(b))[0];
 }
 /** The palettes that suit the game, the suggested one first. */
 export function suiting(lib, range, def, count = 12) {
@@ -51,10 +67,11 @@ function savedPalette(lib, design) {
   return fullPalettes(lib).find((p) => p.id === design.palette) || null;
 }
 export function paletteNow(lib, design, walk, range, firstId) {
+  const asked = coloursAsked(design);
   const id = ((walk.pal || {}).ids || {})[range];
-  const def = suggestedPalette(lib, range, firstId);
+  const def = suggestedPalette(lib, range, firstId, asked);
   const own = !id && !walk.pal ? savedPalette(lib, design) : null;
-  return { def, now: mineOf(walk, range).find((p) => p.id === id) || palettesOf(lib, range).find((p) => p.id === id) || (own && range !== 'single' ? own : def) };
+  return { def, asked, now: mineOf(walk, range).find((p) => p.id === id) || (def.id === id ? def : null) || palettesOf(lib, range).find((p) => p.id === id) || (own && range !== 'single' ? own : def) };
 }
 
 /** The palette as the eight roles the rest of Forge keeps (style/palette-logic.js), with words that can be read on the panels. */
@@ -87,7 +104,7 @@ export const GAME_TITLE_DIR = 'concepts/_media/game-title';
  */
 export function lookModel({ lib, design, walk, choices, heroPic = null, logo = null }) {
   const range = rangeOf(walk, design.artStyle);
-  const { now, def } = paletteNow(lib, design, walk, range, choices.first);
+  const { now, def, asked } = paletteNow(lib, design, walk, range, choices.first);
   const skin = skinOf(walk, choices.kit);
   const record = choices.record;
   const layout = layoutOf(walk, design), picture = (what, more = {}) => screenPicture({ lib, design, style: record.artStyle, kind: layout, range, what, ...more });
@@ -96,8 +113,8 @@ export function lookModel({ lib, design, walk, choices, heroPic = null, logo = n
   const age = ratingOf((design.route || {}).age);
   const family = toneFamilyOf(lib, record.tone);
   return {
-    range, pal: now, suggested: def, usual: usualRange(design.artStyle), skin, usualSkin: SKIN_OF_KIT[choices.usualKit || choices.kit] || 'clean', layout, usualLayout: usualLayout(design), pair, font: pair.title,
+    range, pal: now, suggested: def, missing: range === 'single' ? [] : missing(asked, now), betterSet: missing(asked, def).length < missing(asked, now).length, usual: usualRange(design.artStyle), skin, usualSkin: SKIN_OF_KIT[choices.usualKit || choices.kit] || 'clean', layout, usualLayout: usualLayout(design), pair, font: pair.title,
     parts: (walk.menus || {}).parts || {}, titleLook: (walk.menus || {}).titleLook, titleArt: `${GAME_TITLE_DIR}/${skin}-${MOOD[family] || (family === 'big-and-curious' && skin === 'scifi' ? 'calm' : 'bright')}.webp`,
-    hero: { src: heroPic }, logo, age: age ? age.age : 12, board: kind === 'falling-block', world: picture('title'), play: picture('play'), playSmall: picture('play', { small: true }), colourful: picture('title', { range: 'full' }), words: wordsFor({ game: choices.game, design, walk, kind })
+    hero: { src: heroPic }, logo, age: age ? age.age : 12, board: kind === 'falling-block', sort: screenSort(design), world: picture('title'), play: picture('play'), playSmall: picture('play', { small: true }), colourful: picture('title', { range: 'full' }), words: wordsFor({ game: choices.game, design, walk, kind })
   };
 }
