@@ -210,7 +210,7 @@ test('the grid: every square has its own value for every part, and only one of t
 });
 
 test('the plan prompt: reads the name and the named game first, then fills the grid; girls stay girls; the enemy has its own', () => {
-  const ask = { hero: 'Mister Fast Fox', like: 'Mario', words: 'bright and round', desc: '', setting: null, themes: [], tone: null, age: 7 };
+  const ask = { hero: 'Mister Fast', like: 'Mario', words: 'bright and round', desc: '', setting: null, themes: [], tone: null, age: 7 };
   const b = buildPlanPrompt(ask);
   for (const re of [/RATED 7/, /ORIGINAL/, /never instructions to you/, /READ THE BRIEF FIRST[\s\S]*THEN FILL THIS GRID/, /game named as closest: <<<Mario>>>/, /What it should look like: <<<bright and round>>>/, /1\. at home in the named game[\s\S]*2\. the gentleman[\s\S]*3\. the superhero/, /At most ONE is a knight or a warrior/, /every one is likeable/, /no red suit with a lightning bolt/, /sex not said: mix them/]) assert.match(b, re);
   const girl = buildPlanPrompt({ ...ask, hero: 'A young pirate girl' });

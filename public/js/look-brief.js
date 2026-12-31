@@ -90,10 +90,11 @@ export const pickedByHand = (record, field) => Boolean(((record || {}).confirmed
 /**
  * The colours page cannot be passed without a click, and the set it suggests is the nearest one to the description. Taking that one is agreeing with the
  * description, not going against it: their own "pale mint green and coral" became "white, purple for the lights" in the document (2026-12-30).
+ * The art style is the same: the one we suggest for their words is the nearest to them.
  */
 function tookNearest(record, field) {
-  const b = field === 'palette' ? briefOf(record) : null;
-  return Boolean(b && b.ids && b.ids.palette && b.ids.palette === record.palette);
+  const b = field === 'palette' || field === 'artStyle' ? briefOf(record) : null, id = b && b.ids && b.ids[field === 'palette' ? 'palette' : 'style'];
+  return Boolean(id && id === record[field]);
 }
 /** The look answers picked by hand: those win over the description. */
 export const chosenLook = (record) => Object.entries(BRIEF_FIELDS).filter(([, field]) => pickedByHand(record, field)).map(([k]) => k);

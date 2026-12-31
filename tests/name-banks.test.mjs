@@ -268,7 +268,7 @@ test('the screen: a big box, three ideas, Show me others, Skip, Back; the action
   assert.match(app, /askName\('build'\)/);
   assert.match(app, /shuffleNames\(\) \{\s*\n\s*state\.design\.nameRound = \(state\.design\.nameRound \|\| 0\) \+ 1;/);
   assert.match(app, /name: renderName/);
-  assert.match(app, /fetch\('data\/library\/name-banks\.json'/);
+  assert.match(app, /fetchAgain\('data\/library\/name-banks\.json'/);
   assert.doesNotMatch(app, /islandFor|suggestIslandName/, 'the guide no longer names a game from the randomiser\'s island names');
 });
 

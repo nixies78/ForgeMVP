@@ -3,9 +3,9 @@
  * and the example screens. Pure: no DOM, nothing is saved here (guide/look-walk.js does that).
  */
 import { C } from './colour.js';
-import { LAYOUTS, LIMITED, RANGES, SINGLE, SKINS, SKIN_OF_KIT, STYLE_RANGE, layoutFor } from './lists.js';
+import { LAYOUTS, LIMITED, RANGES, SINGLE, SKINS, SKIN_OF_KIT, STYLE_RANGE } from './lists.js';
+import { screenKind, screenPicture } from './screens.js';
 import { parseOwn, rolesOfEntry, toneFamilyOf } from '../style/palette-logic.js';
-import { sceneModel } from '../style/style.js';
 import { letteringById } from '../lettering.js';
 import { kindOf } from '../route/v2-route.js';
 import { ratingOf } from '../age-rating.js';
@@ -65,7 +65,7 @@ export function eightRoles(c, range) {
 }
 
 export const skinOf = (walk, kit) => (SKINS[(walk.menus || {}).skin] ? walk.menus.skin : SKIN_OF_KIT[kit] || 'clean');
-export const usualLayout = (design) => { const a = design.route || {}, k = a.v2 ? kindOf(a) || {} : {}; return layoutFor(k.id, k.pack || (a.v2 || {}).pack); };
+export const usualLayout = screenKind;
 export const layoutOf = (walk, design) => (LAYOUTS[(walk.menus || {}).layout] ? walk.menus.layout : usualLayout(design));
 
 /** What the example screens say. Everything typed by the creator is made safe where it is drawn (hud.js). */
@@ -83,21 +83,21 @@ const MOOD = { 'dark-and-tense': 'dark', 'calm-and-friendly': 'calm' };
 export const GAME_TITLE_DIR = 'concepts/_media/game-title';
 
 /**
- * The model the drawings read (now.js use()). choices: guide/walk.js colourChoices(); photo: their own picture of the place; logo: { src, svg, name }.
+ * The model the drawings read (now.js use()). choices: guide/walk.js colourChoices(); logo: { src, svg, name }.
  */
-export function lookModel({ lib, design, walk, choices, manifest = null, photo = null, heroPic = null, logo = null }) {
+export function lookModel({ lib, design, walk, choices, heroPic = null, logo = null }) {
   const range = rangeOf(walk, design.artStyle);
   const { now, def } = paletteNow(lib, design, walk, range, choices.first);
   const skin = skinOf(walk, choices.kit);
   const record = choices.record;
-  const picture = (camera) => (sceneModel(lib, camera ? { ...record, camera } : record, manifest) || {}).backdrop;
+  const layout = layoutOf(walk, design), picture = (what, more = {}) => screenPicture({ lib, design, style: record.artStyle, kind: layout, range, what, ...more });
   const kind = (((design.route || {}).v2 && kindOf(design.route)) || {}).id;
   const pair = letteringById(design.lettering) || choices.pairs[0];
   const age = ratingOf((design.route || {}).age);
   const family = toneFamilyOf(lib, record.tone);
   return {
-    range, pal: now, suggested: def, usual: usualRange(design.artStyle), skin, usualSkin: SKIN_OF_KIT[choices.usualKit || choices.kit] || 'clean', layout: layoutOf(walk, design), usualLayout: usualLayout(design), pair, font: pair.title,
+    range, pal: now, suggested: def, usual: usualRange(design.artStyle), skin, usualSkin: SKIN_OF_KIT[choices.usualKit || choices.kit] || 'clean', layout, usualLayout: usualLayout(design), pair, font: pair.title,
     parts: (walk.menus || {}).parts || {}, titleLook: (walk.menus || {}).titleLook, titleArt: `${GAME_TITLE_DIR}/${skin}-${MOOD[family] || (family === 'big-and-curious' && skin === 'scifi' ? 'calm' : 'bright')}.webp`,
-    hero: { src: heroPic }, logo, age: age ? age.age : 12, board: kind === 'falling-block', world: photo || picture('no-character'), play: photo || picture(null), words: wordsFor({ game: choices.game, design, walk, kind })
+    hero: { src: heroPic }, logo, age: age ? age.age : 12, board: kind === 'falling-block', world: picture('title'), play: picture('play'), playSmall: picture('play', { small: true }), colourful: picture('title', { range: 'full' }), words: wordsFor({ game: choices.game, design, walk, kind })
   };
 }

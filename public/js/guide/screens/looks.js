@@ -18,10 +18,12 @@ import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
 import { shapeIcon, lookIcon, lookPicture } from '../choice-icon.js';
 import { VALUE_LABELS, winsFor, winGuess, typeDefaults, isRealBrand } from '../../design-record.js';
 import {
-  lookEntry, lookList, familiesFor, stylesIn, lookGuess, hudList, hudGuess, paletteColours, ownPalette, readabilityWarning, RATING_LABELS, PALETTE_ROLES
+  lookEntry, lookList, familiesFor, familyOfStyle, stylesIn, lookGuess, hudList, hudGuess, paletteColours, ownPalette, readabilityWarning, RATING_LABELS, PALETTE_ROLES
 } from '../../design-looks.js';
 import { settingEntry } from '../../gdd-library.js';
 import { recordFromState } from '../state.js';
+import { walkOf } from '../walk.js';
+import { briefOf, briefTitles } from '../../look-brief.js';
 
 const typeName = (ctx) => ((ctx.lib.gameType || {})[ctx.state.gameTypeKey] || {}).label || (ctx.data.gameTypes[ctx.state.gameTypeKey] || {}).label || 'this game type';
 const brandLabel = (ctx) => ((ctx.data.brands || []).find((b) => b.id === ctx.state.brandKey) || {}).label || 'the brand';
@@ -38,9 +40,21 @@ export const asRecord = (ctx) => ({ ...recordFromState(ctx.state), confirmed: { 
  */
 function tilePage(ctx, o) {
   const { actions } = ctx;
+  return frag(
+    eyebrow(o.eyebrow),
+    pageTitle(o.title, { className: 'is-oneline' }),
+    o.lead ? lead(o.lead) : null,
+    ...tileParts(ctx, o),
+    o.footer || null,
+    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
+  );
+}
+
+/** The tiles of such a page, with the best guess and the line under them. `guess`: { id, label, line, art } when it is not one of the tiles. */
+function tileParts(ctx, o) {
   const explainOf = (it) => `${it.label}: ${it.line}`;
   const items = o.groups.flatMap((g) => g.items);
-  const guess = items.find((it) => it.id === o.guessId) || null;
+  const guess = o.guess || items.find((it) => it.id === o.guessId) || null;
   const current = o.chosenId ? items.find((it) => it.id === o.chosenId) : null;
   const prompt = o.prompt || 'Point at one to read what it means.';
   const line = h('p', { class: 'g-tone-explain', id: 'g-look-explain', 'aria-live': 'polite' }, current ? explainOf(current) : prompt);
@@ -66,7 +80,7 @@ function tilePage(ctx, o) {
       },
       o.art(it),
       h('span', { class: 'g-tone-name' }, it.label),
-      it.id === o.guessId && !isChosen ? h('span', { class: 'g-tone-usual' }, 'Best guess') : null,
+      it.id === o.guessId && !isChosen ? h('span', { class: 'g-tone-usual' }, o.guessWord || 'Best guess') : null,
       h('span', { class: 'g-sr-only' }, `. ${it.line}`)
     );
     return node;
@@ -76,15 +90,16 @@ function tilePage(ctx, o) {
       ? h(
           'div',
           { class: 'g-tone-guess' },
-          o.art(guess, 'g-tone-guess-icon'),
+          (guess.art || o.art)(guess, 'g-tone-guess-icon'),
           h(
             'div',
             { class: 'g-tone-guess-text' },
-            h('span', { class: 'g-tone-guess-kicker' }, `Best guess for ${typeName(ctx)}`),
+            h('span', { class: 'g-tone-guess-kicker' }, o.guessFrom || `Best guess for ${typeName(ctx)}`),
             h('span', { class: 'g-tone-guess-name' }, guess.label),
-            h('span', { class: 'g-tone-guess-line' }, guess.line)
+            h('span', { class: 'g-tone-guess-line' }, guess.line),
+            o.guessNote ? h('span', { class: 'g-tone-guess-line', role: 'status' }, o.guessNote) : null
           ),
-          button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: () => pick(guess.id, null) })
+          button({ label: 'Use this', variant: 'primary', iconName: 'arrow', onClick: () => (o.onGuess || ((id) => pick(id, null)))(guess.id) })
         )
       : null;
   const familiesBox =
@@ -101,16 +116,11 @@ function tilePage(ctx, o) {
       )
     );
   /* The picture pages (art style families and styles) put the best guess beside the grid, so both can show bigger pictures. */
-  return frag(
-    eyebrow(o.eyebrow),
-    pageTitle(o.title, { className: 'is-oneline' }),
-    o.lead ? lead(o.lead) : null,
+  return [
     /* With no best guess on the page the grid takes the full width, not the narrow guess column. */
     o.pictures && guessPanel ? h('div', { class: 'g-pics-layout' }, guessPanel, familiesBox) : frag(guessPanel, familiesBox),
-    line,
-    o.footer || null,
-    buttonRow([button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() })], { sticky: true })
-  );
+    line
+  ];
 }
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -142,14 +152,73 @@ export function renderWin(ctx) {
 /* Art style: a family, then a style in it                                                           */
 /* ------------------------------------------------------------------------------------------------ */
 
+const groupTiles = (lib, camera) => familiesFor(lib, camera).map((id) => {
+  const f = lookEntry(lib, 'artFamily', id);
+  return { id, label: f.label, line: `${f.line} Styles: ${f.styles.map((s) => lookEntry(lib, 'artStyle', s).label).join(', ')}.` };
+});
+const styleTiles = (lib, family, camera) => stylesIn(lib, family, camera).map((id) => {
+  const s = lookEntry(lib, 'artStyle', id);
+  return { id, label: s.label, line: s.line };
+});
+const familyArt = (it, cls) => lookPicture('families', it.id, cls ? `${cls} g-pic` : 'g-pic');
+const styleArt = (it, cls) => lookPicture('styles', it.id, cls ? `${cls} g-pic` : 'g-pic');
+
+/**
+ * The same two pages as one step of the design walk (2026-12-30, the owner: "I like the one we had before, where you had them grouped together").
+ * Ready-made pictures only. The style we suggest from their words comes first and one click takes it; else a group, then the closest style in it.
+ */
+export function artGroupPage(ctx) {
+  const { state, actions, lib } = ctx;
+  const { hint, picked, from, note } = artNow(ctx);
+  const f = hint && lookEntry(lib, 'artFamily', familyOfStyle(lib, hint));
+  const s = hint && lookEntry(lib, 'artStyle', hint);
+  const mine = picked && lookEntry(lib, 'artStyle', picked);
+  return {
+    title: 'What should it look like?', ready: true, tip: mine ? `You picked ${mine.label}` : s ? 'Next takes our suggestion' : null,
+    nodes: tileParts(ctx, {
+      title: 'What should it look like?',
+      groups: [{ id: 'families', label: '', items: groupTiles(lib, state.design.camera) }],
+      guess: s ? { id: hint, label: s.label, line: `${s.line} It is in “${f.label}”.`, art: styleArt } : null,
+      guessId: f ? f.id : null, guessWord: 'Suggested', guessFrom: from, guessNote: note, onGuess: (id) => actions.walkStyle(id),
+      chosenId: picked ? familyOfStyle(lib, picked) : null, pictures: true, art: familyArt,
+      onPick: (id) => actions.walkStyleGroup(id), prompt: 'Point at a group to read what it means.'
+    })
+  };
+}
+
+export function artStylePage(ctx) {
+  const { state, actions, lib } = ctx;
+  const { hint, picked, from, note } = artNow(ctx);
+  const id = walkOf(state).artGroup || familyOfStyle(lib, picked || hint) || familiesFor(lib, state.design.camera)[0];
+  const items = styleTiles(lib, id, state.design.camera), title = `Which kind of “${lookEntry(lib, 'artFamily', id).label}”?`;
+  return {
+    title, ready: items.some((x) => x.id === picked), next: 'Next',
+    nodes: tileParts(ctx, {
+      title, groups: [{ id: 'styles', label: '', items }], guessId: hint, guessWord: 'Suggested', guessFrom: from, guessNote: note,
+      chosenId: picked, pictures: true, art: styleArt, onPick: (x) => actions.walkStyle(x)
+    })
+  };
+}
+
+/** The style suggested for their words, the one they picked themselves, and where the suggestion comes from. */
+function artNow({ state, actions, lib }) {
+  const d = state.design, w = walkOf(state), record = recordFromState(state), b = briefOf(record);
+  const shown = familiesFor(lib, d.camera).flatMap((f) => stylesIn(lib, f, d.camera));
+  const by = (d.confirmed || {}).lookPick && !w.pickedLook && shown.includes(d.artStyle);
+  if (!by) { const now = shown.includes(d.artStyle) ? d.artStyle : record.artStyle; if (w.styleHint !== now) w.styleHint = now; }
+  const some = [d.worldText, d.playText, d.lookText, d.desc].some((x) => String(x || '').trim());
+  return {
+    hint: shown.includes(w.styleHint) ? w.styleHint : null, picked: by ? d.artStyle : null,
+    from: b && b.titles.length && !b.edited ? `Closest to ${briefTitles(b)}` : some ? 'Suggested from what you wrote' : 'Suggested for your game',
+    note: actions.walkArtBusy && actions.walkArtBusy() ? 'Still looking up what you named, so this may change.' : null
+  };
+}
+
 export function renderArtFamily(ctx) {
   const { state, actions, lib } = ctx;
   const d = state.design;
-  const ids = familiesFor(lib, d.camera);
-  const items = ids.map((id) => {
-    const f = lookEntry(lib, 'artFamily', id);
-    return { id, label: f.label, line: `${f.line} Styles: ${f.styles.map((s) => lookEntry(lib, 'artStyle', s).label).join(', ')}.` };
-  });
+  const items = groupTiles(lib, d.camera);
+  const ids = items.map((x) => x.id);
   const guess = lookGuess(lib, asRecord(ctx)).artFamily;
   const chosen = d.confirmed.artFamily ? d.artFamily : null;
   return tilePage(ctx, {
@@ -159,7 +228,7 @@ export function renderArtFamily(ctx) {
     guessId: ids.includes(guess) ? guess : null,
     chosenId: chosen,
     pictures: true,
-    art: (it, cls) => lookPicture('families', it.id, cls ? `${cls} g-pic` : 'g-pic'),
+    art: familyArt,
     onPick: (id) => actions.chooseArtFamily(id),
     prompt: 'Point at a family to read what it means.'
   });
@@ -169,11 +238,8 @@ export function renderArtStyle(ctx) {
   const { state, actions, lib } = ctx;
   const d = state.design;
   const family = lookEntry(lib, 'artFamily', d.artFamily);
-  const ids = stylesIn(lib, d.artFamily, d.camera);
-  const items = ids.map((id) => {
-    const s = lookEntry(lib, 'artStyle', id);
-    return { id, label: s.label, line: s.line };
-  });
+  const items = styleTiles(lib, d.artFamily, d.camera);
+  const ids = items.map((x) => x.id);
   const guess = lookGuess(lib, asRecord(ctx)).artStyle;
   return tilePage(ctx, {
     eyebrow: 'How it looks · Art style',
@@ -182,7 +248,7 @@ export function renderArtStyle(ctx) {
     guessId: ids.includes(guess) ? guess : null,
     chosenId: d.confirmed.artStyle ? d.artStyle : null,
     pictures: true,
-    art: (it, cls) => lookPicture('styles', it.id, cls ? `${cls} g-pic` : 'g-pic'),
+    art: styleArt,
     onPick: (id) => actions.chooseArtStyle(id)
   });
 }

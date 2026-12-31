@@ -9,6 +9,7 @@
 import { cleanStr } from './genmedia.mjs';
 import { JOBS, jobOf } from '../public/js/enemy-jobs.js';
 import { BODY_SAYS, cleanBody } from '../public/js/cast-list.js';
+import { NO_PLACE, onlyCharacter } from './animal-mix.mjs';
 import { MILD_DOES, REAL_PERSON, SUBJECTS, breaksHistory, forPicture, historyLines, lookAsked, looksLine, milder, periodLines, placeLine, plainCloth, ratingLines, isVillain, safePose, swapped, tooStrong, verdictLine, VILLAIN_LINE } from './their-words.mjs';
 
 const jobs = () => Object.entries(JOBS).map(([id, j]) => `${id} = ${j.label.toLowerCase()}`).join('; ');
@@ -69,6 +70,7 @@ export function buildMobIdeasPrompt(ask) {
     'Easy to build and repeat: one shared body or shape, few parts, two or three flat colours, and one thing to remember on each. Outlines you can tell apart from across a room.',
     age < 12 ? 'All four are grumpy, clumsy or stubborn, never cruel. Nothing sharp, rotten, bloody or in pain, and no guns.' : age < 16 ? 'All four are a threat, but nothing gory.' : 'All four are grim and frightening to meet.',
     'title: one to three plain words, what this one is, such as "Dog handler", "Pack leader wolf" or "Patrol roller". No name of a person, no word used twice across the four unless it is the enemy\'s own word. No "the".',
+    NO_PLACE,
     'text: 16 to 28 words, one or two plain sentences the creator could have written: what you would SEE. Its first words name the enemy they wrote, with the place or people it is from ("A Venetian police officer in...", "A Mexican bandit in...", "A Nazi soldier in...", "A grey Canadian wolf with..."), then clothes or coat, colours and the one thing to remember, with at least one thing that only fits this place and time. Everyday words, no story, no "or", no art words.',
     'does: it fits its job: a grunt comes close and swings, grabs or bumps; a fast one catches you up; a shooter shoots or throws from far away; a blocker stands in the way; a tough one keeps coming. No two do the same. 5 to 12 words, what it does to the player in play, starting with a verb, and calling the player "you". Only what the game shows, no meters or numbers: "Blows a whistle and brings two more officers to you".',
     'job: its id from the list.',
@@ -90,7 +92,7 @@ export function cleanMobIdeas(read, ask = {}, last = false) {
     const mild = (t) => (last ? milder(ask, t) : t);
     let title = sentence(mild(plain(x && x.title, 48)).replace(/^the /i, ''));
     if (last && seen.has(title.toLowerCase()) && jobOf(x.job)) title = `${title} ${out.length + 1}`;
-    const text = mild(plain(x && x.text, 260));
+    const text = onlyCharacter(mild(plain(x && x.text, 260)));
     const said = plain(x && x.does, 120);
     const does = sentence(last && tooStrong(ask, `${x && x.title} ${x && x.text} ${said}`) && (ask.age || 12) < 12 && jobOf(x.job) ? MILD_DOES[x.job] : mild(said));
     if (!title || text.length < 20 || !does || seen.has(title.toLowerCase()) || (BOSS_WORDS.test(`${title} ${text}`) && !BOSS_WORDS.test(ask.hero || '') && !isVillain(read))) continue;
@@ -168,6 +170,7 @@ export function buildMobPlanPrompt(ask, count = 6, more = false) {
     'job: its id. does: 5 to 12 words, what it does to the player, starting with a verb and calling the player "you"; for a chosen enemy keep what is written. sees: 10 to 18 short everyday words, one plain sentence of only what it looks like: size, shape, colours. Never where it is or what it does.',
     'who: what it is in a few words. body: 10 to 16 words, with its size against a person. parts: 8 to 16 words, for people their clothes and what they carry, else legs, wheels, wings, arms, tools, with colours. face: 4 to 10 words. pose: 5 to 10 words. Feet on nothing: no ground, no scenery, one of it and never a group.',
     more ? 'They have seen one page already, so choose less obvious designs.' : '',
+    NO_PLACE,
     'Original designs: never an existing character, brand or game\'s enemy, and nothing that would remind people of one: no brown mushroom with feet, no shelled turtle on two legs, no pepper-pot robot, no white-armoured trooper, no round astromech.',
     VILLAIN_LINE,
     'For "unsafe" leave the rest empty.',
@@ -186,10 +189,10 @@ export function cleanMobPlan(read, kinds, count = 6, ask = {}) {
   const family = { made: text(f.made, 120), colours: text(f.colours, 120), mark: plainCloth({ ...ask, kinds }) ? '' : text(f.mark, 120) };
   const directions = (Array.isArray(read && read.directions) ? read.directions : []).slice(0, count).map((d, i) => {
     const p = Object.fromEntries(PARTS.map((k) => [k, text(d && d[k], 190)]));
-    p.pose = safePose({ ...ask, kinds }, p.pose);
+    p.pose = safePose({ ...ask, kinds }, onlyCharacter(p.pose));
     const kind = kinds[squares[i] - 1] || null;
     return {
-      name: sentence(text(d && d.label, 44).replace(/^the /i, '')), sees: text(d && d.sees, 240), does: sentence((kind && kind.does) || text(d && d.does, 120)), job: (kind && kind.job) || (jobOf(d && d.job) ? d.job : null), of: squares[i],
+      name: sentence(text(d && d.label, 44).replace(/^the /i, '')), sees: onlyCharacter(text(d && d.sees, 240)), does: sentence((kind && kind.does) || text(d && d.does, 120)), job: (kind && kind.job) || (jobOf(d && d.job) ? d.job : null), of: squares[i],
       look: `${p.who}; body ${p.body}; ${p.parts}; face: ${p.face}; POSE: ${p.pose}`, full: PARTS.every((k) => p[k])
     };
   });

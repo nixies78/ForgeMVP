@@ -181,7 +181,7 @@ test('a change they ask for wins over what it starts from: "Toy Story, but darke
 /* ------------------------------- the pages ------------------------------- */
 
 test('first person and puzzles have no character page; a character on screen has one', () => {
-  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'world', 'found', 'colour', 'mobs', 'menus', 'name'], 'first person: whoever they are up against takes the place of the character');
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found', 'colour', 'mobs', 'menus', 'name'], 'first person: whoever they are up against takes the place of the character');
   assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
   assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
@@ -196,16 +196,14 @@ test('the rating page starts on the one marked Suggested, 12 when nothing speaks
   assert.equal(W.suggestedAge(state.design), 'pegi18');
   assert.equal(W.ageShown(state), 'pegi18', 'the page says one thing, not two');
   assert.equal(W.ageShown(described('Mario Kart on the moon')), W.suggestedAge(described('Mario Kart on the moon').design));
-  state.walkStep = 'world';
+  state.walkStep = 'feel';
   assert.equal(W.walkStepOf(dataset, state), 'age', 'opened and left: not chosen, so still the page to answer');
   assert.ok(!W.walkOf(state).age);
-  state.walkStep = 'age';
   make(state).walkNext();
-  assert.deepEqual([W.walkReady(state, 'age'), went.length], [false, 0], 'the feeling on the same page still waits');
-  Object.assign(state.design, { tone: 'tense-then-sudden' });
-  W.walkOf(state).feel = true;
+  assert.deepEqual([state.design.route.age, W.walkOf(state).age, went.at(-1)], ['pegi18', true, 'feel']);
+  assert.equal(W.walkReady(state, 'feel'), false, 'the feeling still waits');
   make(state).walkNext();
-  assert.deepEqual([state.design.route.age, W.walkOf(state).age, went.at(-1)], ['pegi18', true, 'world']);
+  assert.equal(went.length, 1);
   make(state).walkAge('pegi16');
   assert.equal(W.ageShown(state), 'pegi16', 'a chosen rating is kept');
   const old = described('Doom but with updated graphics');
@@ -227,7 +225,8 @@ test('the rating and the feeling wait for a click, however sure Forge is, and no
   state.design.route.age = 'pegi18';
   assert.equal(W.walkStepOf(dataset, state), 'age', 'a rating Forge worked out is not a choice');
   W.walkOf(state).age = true;
-  assert.equal(W.walkStepOf(dataset, state), 'age', 'the feeling is on the same page');
+  assert.equal(W.walkStepOf(dataset, state), 'feel');
+  assert.equal(W.walkReady(state, 'feel'), false);
   W.walkOf(state).feel = true;
   assert.equal(W.walkStepOf(dataset, state), 'world', 'the two boxes come before what was made of them');
   W.walkOf(state).world = true;
@@ -373,4 +372,16 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   assert.equal(made, 1);
   actions.walkFoeSkip();
   assert.equal(W.foePicOf(state), null, 'skipped: not in the document');
+});
+
+test('a game saved on the page that had both keeps its age and its feeling, and opens on the page still to answer', () => {
+  const state = described('Doom but with updated graphics');
+  Object.assign(state.design, { tone: 'tense-then-sudden' });
+  state.design.route.age = 'pegi16';
+  Object.assign(W.walkOf(state), { age: true, feel: true, world: true });
+  for (const step of ['age', 'feel', 'world', 'found']) { state.walkStep = step; assert.equal(W.walkStepOf(dataset, state), step); }
+  assert.deepEqual([W.ageShown(state), state.design.tone], ['pegi16', 'tense-then-sudden']);
+  W.walkOf(state).feel = false;
+  state.walkStep = 'found';
+  assert.equal(W.walkStepOf(dataset, state), 'feel', 'only the feeling was missing');
 });

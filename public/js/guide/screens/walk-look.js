@@ -1,19 +1,15 @@
 /**
- * Screens - the look pages of the design walk (2026-12-30, from the mock-up that was signed off): age and feeling, art style, colours, menus and
+ * Screens - the look pages of the design walk (2026-12-30, from the mock-up that was signed off): colours, menus and
  * HUD, title and logo. Each fits one screen on a computer. This file only draws them: what is kept is in ../look-walk.js, what the example
  * screens show is in ../../look/.
  */
 
 import { h } from '../dom.js';
-import { lookPicture, toneFamilyIcon } from '../choice-icon.js';
-import { offeredIds } from '../../design-record.js';
-import { CATEGORIES, RATINGS } from '../../age-rating.js';
-import { familiesFor, looksOf, stylesIn } from '../../design-looks.js';
 import { fontStack, letteringCss } from '../../lettering.js';
 import { MAX_NAME, suggestionsFor } from '../../name-banks.js';
 import { nameSaid } from '../../doc-front.js';
 import { recordFromState } from '../state.js';
-import { ageShown, hintsKey, suggestedAge, suggestedTones, walkOf } from '../walk.js';
+import { walkOf } from '../walk.js';
 import { logoOf, lookNow } from '../look-walk.js';
 import { C } from '../../look/colour.js';
 import { I } from '../../look/icons.js';
@@ -50,55 +46,6 @@ function stage(screen, { edit = false, onPart = null, w = 960 } = {}) {
 }
 const strip = (c) => h('span', { class: 'sw', 'aria-hidden': 'true' }, ...c.map((x) => h('i', { style: `background:${x}` })));
 
-/* ------------------------------- age and feeling ------------------------------- */
-
-export function agePage({ data, state, actions, lib }) {
-  const now = ageShown(state), usual = suggestedAge(state.design), r = RATINGS.find((x) => x.id === now) || RATINGS[2];
-  const w = walkOf(state);
-  const choices = offeredIds(lib, { devMode: state.devMode, dataset: data }).toneChoices;
-  if (!w.hints || w.hintsKey !== hintsKey(state)) { w.hints = suggestedTones(lib, state, choices); w.hintsKey = hintsKey(state); }
-  const picked = w.feel ? state.design.tone : null;
-  const families = ((lib.toneFamilies || []).length ? lib.toneFamilies : [{ id: 'all', label: 'Feelings', tones: [...choices] }]).map((f) => ({ ...f, tones: f.tones.filter((id) => choices.has(id)) })).filter((f) => f.tones.length);
-  const say = (e) => `${e.label}: ${e.parts.pillar.line}`, resting = picked && lib.tone[picked] ? say(lib.tone[picked]) : 'Pick the one feeling you want players to leave with.';
-  const line = h('p', { class: 'fine feelline', id: 'walk-tone-line', 'aria-live': 'polite' }, resting);
-  const tone = (e) => h('button', { type: 'button', id: `walk-tone-${e.id}`, 'data-tone': e.id, class: `tone${e.id === picked ? ' on' : ''}`, ...pressed(e.id === picked), on: { mouseenter: () => { line.textContent = say(e); }, focus: () => { line.textContent = say(e); }, mouseleave: () => { line.textContent = resting; }, blur: () => { line.textContent = resting; }, click: () => actions.walkFeel(e.id) } },
-    h('span', {}, e.label), w.hints.includes(e.id) && e.id !== picked ? h('em', {}, 'Suggested') : null, e.id === picked ? ic('check') : null, h('span', { class: 'g-sr-only' }, `. ${e.parts.pillar.line}`));
-  return {
-    title: 'What age is it for?', help: 'This decides how scary, violent or bloody your game can be. Everything we suggest later stays inside it.', cls: 'p0',
-    nodes: [
-      group('ages', 'Age rating', ...RATINGS.map((x) => h('button', { type: 'button', id: `walk-age-${x.id}`, 'data-value': x.id, class: `age${x.id === r.id ? ' on' : ''}`, ...pressed(x.id === r.id), on: { click: () => actions.walkAge(x.id) } }, h('span', { class: `badge is-${x.colour}` }, String(x.age)), h('strong', {}, x.age === 3 ? 'Everyone' : `${x.age} and over`), h('small', {}, x.id === usual ? 'Suggested' : `About ESRB ${x.esrbShort}`)))),
-      h('section', { class: 'card allows' }, h('h2', {}, r.line), h('dl', { class: 'rows' }, ...CATEGORIES.map(([k, label]) => h('div', {}, h('dt', {}, label), h('dd', {}, r.rules[k])))),
-        h('p', { class: 'fine' }, `${r.lost ? `About ${r.lost}% of players are too young for it (best guess).` : 'Nobody is too young for it.'} This is a target: the real rating comes when the game is published.`)),
-      h('h2', { class: 'sec' }, 'How should it feel?'),
-      group('feels', 'How it should feel', ...families.map((f) => h('section', { class: `feel${f.tones.includes(picked) ? ' on' : ''}`, 'aria-label': f.label }, h('h3', {}, toneFamilyIcon(f.id), h('span', {}, f.label)), ...f.tones.map((id) => tone(lib.tone[id]))))),
-      line
-    ],
-    ready: Boolean(picked), need: 'Pick a feeling to go on'
-  };
-}
-
-/* ------------------------------- your art style ------------------------------- */
-
-/** Every style on the left, the suggested one first, and the one they are on at the right. */
-export function styleGallery(ctx, { art = null, own = null, theirs = false } = {}) {
-  const { state, actions, lib } = ctx, d = state.design, w = walkOf(state), looks = looksOf(lib).styles;
-  if (!(d.confirmed || {}).lookPick || !w.styleHint) w.styleHint = d.artStyle;
-  const hint = looks[w.styleHint] ? w.styleHint : null, now = looks[d.artStyle] ? d.artStyle : hint, led = theirs && !(d.confirmed || {}).lookPick;
-  const families = familiesFor(lib, d.camera), first = families.find((f) => stylesIn(lib, f, d.camera).includes(hint));
-  const list = [first, ...families.filter((f) => f !== first)].filter(Boolean).flatMap((f) => [...stylesIn(lib, f, d.camera)].sort((a, b) => (b === hint) - (a === hint))).map((id) => looks[id]).filter(Boolean);
-  const side = h('aside', { class: 'card stsel', id: 'walk-style-now', 'data-keep': 'stsel', 'aria-label': 'The style you are on' });
-  const show = (id) => {
-    const s = looks[id]; if (!s) return;
-    side.replaceChildren(...[own && id === now ? h('div', { class: 'stown' }, own) : led && id === now ? null : h('div', { class: 'stpic' }, lookPicture('style', id), h('span', {}, 'An example of this style')),
-      id === now && led ? null : h('div', { class: 'stinfo' }, h('p', { class: 'klab' }, id === now ? (id === hint ? 'Suggested for your game' : 'You picked') : 'Looking at'), h('h2', {}, s.label), h('p', { class: 'stline' }, s.line), now !== hint && hint ? h('div', { class: 'acts' }, btn('Back to our suggestion', () => actions.walkLookPick('artStyle', hint), { cls: 'link', icon: 'undo', id: 'walk-style-back' })) : null), id === now && art ? h('div', { class: 'start' }, art) : null].filter(Boolean));
-  };
-  show(now);
-  const wide = () => typeof innerWidth !== 'number' || innerWidth >= 900;
-  const tile = (s) => h('button', { type: 'button', id: `walk-artStyle-${s.id}`, 'data-style': s.id, class: `sty${s.id === now && !led ? ' on' : ''}`, title: s.line, ...pressed(s.id === now && !led), on: { click: () => actions.walkLookPick('artStyle', s.id), pointerenter: (e) => { if (e.pointerType !== 'touch' && wide()) show(s.id); }, pointerleave: () => show(now), focus: (e) => { if (e.target.matches && e.target.matches(':focus-visible') && wide()) show(s.id); }, blur: () => show(now) } },
-    lookPicture('style', s.id), s.id === hint ? h('em', {}, led ? 'Nearest' : 'Suggested') : null, s.id === now && !led ? ic('check') : null, h('strong', {}, s.label));
-  return h('div', { class: 'stfit' }, h('div', { class: 'stys', 'data-keep': 'stys', role: 'group', 'aria-label': 'Every art style' }, ...list.map(tile)), side);
-}
-
 /* ------------------------------- your colours ------------------------------- */
 
 const FILTERS = { suits: 'Suits your game', all: 'All', dark: 'Dark', light: 'Light', warm: 'Warm', cool: 'Cool', bright: 'Bright', muted: 'Muted', mine: 'Made by you' };
@@ -122,7 +69,7 @@ export function colourPage(ctx) {
   const fits = suiting(lib, range, suggested);
   const list = filter === 'mine' ? mine : filter === 'all' ? [suggested, ...palettesOf(lib, range).filter((p) => p !== suggested)] : filter === 'suits' ? (fits.includes(pal) || mine.includes(pal) ? fits : [pal, ...fits.slice(0, 11)]) : palettesOf(lib, range).filter((p) => C.traits(p.c).has(filter));
   const over = (c) => { const q = C.roles(c), a = range === 'single' ? { d: q.dark, one: c[3] || q.light, two: q.main, three: '#6C6C70' } : { d: q.dark, one: q.accent, two: q.main, three: q.second }; return [h('span', { class: 'mini', style: `background:${a.d};border-color:${a.one}` }, h('i', { style: `background:${a.one}` }), h('i', { style: `background:${a.two}` }), h('i', { style: `background:${a.three}` })), h('span', { class: 'minib', style: `background:${a.two};border-color:${q.light}` }, h('i', { style: `background:${a.one};width:70%` }))]; };
-  const tile = (p) => h('button', { type: 'button', id: `walk-colour-${p.id}`, 'data-palette': p.id, class: `pal${p.id === pal.id ? ' on' : ''}`, ...pressed(p.id === pal.id), title: p.line || '', on: { click: () => actions.walkPalette(p.id) } }, h('span', { class: 'palpic' }, picture(model.play, { c: p.c, mode: range, w: 240 }), ...(range === 'limited' ? [] : over(p.c)), p === suggested ? h('em', {}, 'Suggested') : null), strip(p.c), h('strong', { class: 'pn' }, p.name));
+  const tile = (p) => h('button', { type: 'button', id: `walk-colour-${p.id}`, 'data-palette': p.id, class: `pal${p.id === pal.id ? ' on' : ''}`, ...pressed(p.id === pal.id), title: p.line || '', on: { click: () => actions.walkPalette(p.id) } }, h('span', { class: 'palpic' }, picture(model.playSmall, { c: p.c, mode: range, w: 240 }), ...(range === 'limited' ? [] : over(p.c)), p === suggested ? h('em', {}, 'Suggested') : null), strip(p.c), h('strong', { class: 'pn' }, p.name));
 
   const pick = h('section', { class: 'pick' },
     h('div', { class: 'pickh' },
@@ -192,7 +139,7 @@ function maker({ state, actions }, { model, name, onLive }) {
   const harmony = (d) => { const n = [...c]; while (n.length < 5) n.push('#888888'); [3, 4, 5].forEach((k, q) => { if (n[k] && !locks[k]) n[k] = C.fromHsv((H + d[q] + 360) % 360, Math.max(0.45, s * (q === 1 ? 0.8 : 1)), Math.max(0.62, v)); }); if (!locks[0]) n[0] = C.fromHsv(H, 0.45, 0.1); if (!locks[2]) n[2] = C.fromHsv((H + d[0] + 360) % 360, 0.07, 0.98); put(n); };
   const any = () => Math.random();
   const shuffle = () => { const a = any() * 360, g = [28, 40, 120, 150, 180, 210][Math.floor(any() * 6)]; if (single) { put([...c.slice(0, 3), C.fromHsv(a, 0.7 + any() * 0.3, 0.9 + any() * 0.1)]); return; } const n = [C.fromHsv((a + 200 * any()) % 360, 0.3 + any() * 0.4, 0.06 + any() * 0.12), C.fromHsv(a, 0.45 + any() * 0.45, 0.5 + any() * 0.4), C.fromHsv((a + g) % 360, 0.04 + any() * 0.1, 0.97), C.fromHsv((a + g) % 360, 0.65 + any() * 0.35, 0.88 + any() * 0.12), C.fromHsv((a + g / 2) % 360, 0.4 + any() * 0.4, 0.5 + any() * 0.35), C.fromHsv((a + g * 1.5) % 360, 0.6, 0.9)]; put(c.map((x, k) => (locks[k] ? x : n[k]))); };
-  const fromPicture = async () => { try { const g = await C.fromPicture(model.world, Math.max(3, c.length)); put(single ? [...c.slice(0, 3), C.fromHsv(...C.toHsv(g[3] || g[1]).map((q, k) => (k ? Math.max(0.75, q) : q)))] : c.map((x, k) => (locks[k] ? x : g[k] || x))); } catch { /* the picture is not there: nothing changes */ } };
+  const fromPicture = async () => { try { const g = await C.fromPicture(model.colourful, Math.max(3, c.length)); put(single ? [...c.slice(0, 3), C.fromHsv(...C.toHsv(g[3] || g[1]).map((q, k) => (k ? Math.max(0.75, q) : q)))] : c.map((x, k) => (locks[k] ? x : g[k] || x))); } catch { /* the picture is not there: nothing changes */ } };
   const chip = (id, label, icon, run) => h('button', { type: 'button', id: `walk-help-${id}`, class: 'chip', on: { click: run } }, icon ? ic(icon) : null, label);
   const q = C.roles(c), check = (label, a, b, need = 4.5) => { const ok = C.contrast(a, b) >= need; return h('span', { class: `ck ${ok ? 'ok' : 'no'}` }, ic(ok ? 'check' : 'x'), h('b', { style: `background:${b};color:${a}` }, 'Aa'), `${label}: ${ok ? 'easy to read' : 'hard to read'}`); };
   const called = h('input', { id: 'walk-pal-name', maxlength: '40', 'aria-label': 'Name your colours', placeholder: 'Name your colours', autocomplete: 'off' });

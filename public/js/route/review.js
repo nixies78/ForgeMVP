@@ -118,4 +118,4 @@ export function reviewAnswers(arch, a, opts = {}) {
 }
 
 /** Is this answer a guess the creator may want to look at (their own, their words' and a named game's are not). */
-export const isGuess = (row) => !['you', 'said', 'game'].includes(row.source);
+export const isGuess = (row) => !['you', 'said', 'game', 'none'].includes(row.source);

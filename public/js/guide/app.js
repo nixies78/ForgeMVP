@@ -11,7 +11,7 @@
  *     their state and their focus.
  */
 
-import { loadData } from './data.js';
+import { fetchAgain, loadData } from './data.js';
 import { browserStorage, createStore } from './store.js';
 import { applySavedGame, applyRecordToState, createDesign, createState, nextDesignStep, nextUnanswered, predecessor, progressFor, recordAnswer, recordFromState, savedGameNotice, syncWinAnswer, trailFor, walkthroughSteps, routeAnswers, routeSteps, routeStepOf, routeNextStep, inReview } from './state.js';
 import { withoutUsual } from '../who-plays.js';
@@ -207,18 +207,18 @@ async function boot() {
   let lib;
   /* All four sets of data are asked for at once (2026-12-27: they used to queue, each waiting for the one before). */
   const archData = Promise.all(['questions', 'core', 'question-answers'].map(async (name) => {
-    const res = await fetch(`data/architecture/${name}.json`, { cache: 'no-cache' });
+    const res = await fetchAgain(`data/architecture/${name}.json`, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`${name}.json: HTTP ${res.status}`);
     return res.json();
   })).catch(() => null);
-  const bankData = fetch('data/library/name-banks.json', { cache: 'no-cache' }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
+  const bankData = fetchAgain('data/library/name-banks.json', { cache: 'no-cache' }).then((res) => (res.ok ? res.json() : null)).catch(() => null);
   try {
     const guideData = loadData();
     guideData.catch(() => {}); /* read below; without this a failure while the library loads would be reported twice */
     /* The content library the design document is assembled from (public/data/library/). It also decides
      * which game types, settings, brands and tones a creator is offered. */
     lib = await loadLibrary(async (file) => {
-      const res = await fetch(`data/library/${file}`, { cache: 'no-cache' });
+      const res = await fetchAgain(`data/library/${file}`, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
       return res.json();
     });
@@ -2809,6 +2809,10 @@ async function cutSheet(src, boxes) {
     g.drawImage(img, b.x, b.y, b.w, b.h, (size - b.w * k) / 2, (size - b.h * k) / 2, b.w * k, b.h * k);
     /* The tip of a neighbour's sword, painted out (server/sketch-grid.mjs). */
     for (const [x, y, w, h] of b.hide || []) g.fillRect((size - b.w * k) / 2 + x * k - 0.5, (size - b.h * k) / 2 + y * k - 0.5, w * k + 1, h * k + 1);
+    /* The paper is white all over, or each drawing sits on a square a shade darker than its card. */
+    const all = g.getImageData(0, 0, size, size), p = all.data;
+    for (let i = 0; i < p.length; i += 4) if (Math.min(p[i], p[i + 1], p[i + 2]) > 243) p[i] = p[i + 1] = p[i + 2] = 255;
+    g.putImageData(all, 0, 0);
     return canvas.toDataURL('image/jpeg', 0.84);
   });
 }

@@ -50,7 +50,7 @@ import { RATING_GUESS, ratingOf } from '../age-rating.js';
 import { isRealBrand, typeDefaults } from '../design-record.js';
 import { MAX_THEMES, setWorldSetting, settingById, suggestedThemes, themeById, themeList, worldOf } from '../world-lists.js';
 import { MAX_CAST, MAX_PLAY, MAX_WHERE, NOBODY, applyWorld, readWorldWords, releaseWorld } from '../world-words.js';
-import { familyOfStyle, lookEntry } from '../design-looks.js';
+import { familyOfStyle, lookEntry, stylesIn } from '../design-looks.js';
 import { OPEN_SETTING, OWN_SETTING } from '../gdd-library.js';
 import { bothBoxes } from '../two-boxes.js';
 import { letteringById, rankLettering } from '../lettering.js';
@@ -63,7 +63,7 @@ import { SCENE_BOXES, SCENE_FIELD, keepScene, placeKey, romanceIn, ownWords, pic
 import { askAgain } from './ask-again.js';
 import { crowdGuess } from './crowd.js';
 import { feelingsFor } from './feelings.js';
-import { monstersFor } from '../monster-kinds.js';
+import { foesFor } from '../look/foes.js';
 import { MAX_PEOPLE, meetsOf } from './people.js';
 import { bodyIn, castIn, castKey, keepRead, onlyThese, readFor } from '../cast-list.js';
 import { genderId, genderOf, heroOf, isGroup, storyOf } from '../who-plays.js';
@@ -356,8 +356,7 @@ export function ideaPage(state) {
 export function walkSteps(data, state) {
   const arch = archOf(data);
   const real = isRealBrand(state.brandKey);
-  /* The age and the feeling are one page (2026-12-30). */
-  const steps = ['age'];
+  const steps = ['age', 'feel'];
   /* A real brand brings its own world and look. */
   if (!real) steps.push('world', 'found', 'colour');
   if (hasHero(arch, state.design)) {
@@ -390,17 +389,18 @@ export function walkSteps(data, state) {
   return steps;
 }
 /** Every page in the order they can come, so the bar at the top only ever goes on: pages that come and go do not move the others. */
-export const ORDER = ['age', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'crowd-sketch', 'people', 'people-sketch', 'fight', 'mobs', 'mobs-sketch', 'foe', 'foe-sketch', 'idea', 'menus', 'name'];
+export const ORDER = ['age', 'feel', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'crowd-sketch', 'people', 'people-sketch', 'fight', 'mobs', 'mobs-sketch', 'foe', 'foe-sketch', 'idea', 'menus', 'name'];
 export const walkShare = (step) => Math.max(0, ORDER.indexOf(walkMain(step))) / ORDER.length;
 
 /** One answer of "Here's your world", opened on a page of its own. It counts as that page: Back and Done both go there. */
-export const EDITS = ['edit-setting', 'edit-subject', 'edit-cast', 'edit-artStyle', 'edit-light', 'edit-fog', 'edit-finish', 'edit-characters'];
+export const EDITS = ['edit-setting', 'edit-subject', 'edit-cast', 'edit-artStyle', 'edit-light', 'edit-fog', 'edit-finish', 'edit-characters', 'edit-art'];
 export const walkMain = (step) => (String(step).startsWith('edit-') ? 'found' : step);
 /** Games saved before 28 December stand on one of these. */
-const OLD_STEPS = { feel: 'age', place: 'world', look: 'world', match: 'found', 'edit-palette': 'colour' };
+const OLD_STEPS = { place: 'world', look: 'world', match: 'found', 'edit-palette': 'colour' };
 
 const MUST = {
-  age: (state) => Boolean(walkOf(state).age && ratingOf((state.design.route || {}).age) && walkOf(state).feel && state.design.tone),
+  age: (state) => Boolean(walkOf(state).age && ratingOf((state.design.route || {}).age)),
+  feel: (state) => Boolean(walkOf(state).feel && state.design.tone),
   fight: (state) => Boolean(walkOf(state).fight),
   world: (state) => Boolean(walkOf(state).world || (state.design.confirmed || {}).setting),
   colour: (state) => Boolean(state.design.palette && (state.design.confirmed || {}).palette)
@@ -715,7 +715,9 @@ export function walkActions(ctx, on) {
   /** The look fields follow what was just picked or read. */
   const settle = () => { if (on.settle) on.settle(); };
   /** Off a page for one answer, or a redraw of the one it was picked on. */
-  const picked = () => { if (EDITS.includes(state.walkStep)) go('found'); else redraw(); };
+  const picked = () => { if (EDITS.includes(state.walkStep)) leaveEdit(); else redraw(); };
+  /** One answer opened by itself: back to the page it was opened from ("Here's your game", or the art style). */
+  const leaveEdit = () => { const from = state.walkEditFrom; state.walkEditFrom = null; if (from === 'review') on.navigate({ screen: 'route', step: 'review' }); else go('found'); };
   const theirs = (field) => { const w = walkOf(state); if (w.took) delete w.took[field]; };
 
   /** Sheets being drawn and ideas being thought of now, for the character and for the enemy. */
@@ -742,10 +744,13 @@ export function walkActions(ctx, on) {
 
   const actions = {
     walkStart: () => { actions.walkSketchStatus(); go(walkSteps(data, state)[0]); },
-    walkGo: go,
+    walkGo(step) { state.walkEditFrom = null; go(step); },
+    /** One of the world's answers, opened from "Here's your game": Done and Back go there again. */
+    walkEdit(step) { state.walkEditFrom = EDITS.includes(step) ? 'review' : null; go(step); },
 
     walkNext() {
-      const step = walkStepOf(data, state);
+      /* The styles of one group are the second half of the art style step. */
+      const at = walkStepOf(data, state), step = at === 'edit-artStyle' ? 'found' : at;
       /* The questions about the special idea are written while they do the pages before it, and again when they typed more about the game since. */
       if (ORDER.indexOf(walkMain(step)) >= ORDER.indexOf('found') && !['name', 'idea', 'menus'].includes(step)) actions.walkHowCheck();
       const steps = walkSteps(data, state);
@@ -753,11 +758,11 @@ export function walkActions(ctx, on) {
       if (steps.indexOf(step) >= steps.indexOf('found') && step !== 'name') actions.walkCastRead(state.design.castText);
       if (step === 'mobs' || step === 'people') actions.walkCastRead(walkOf(state)[CAST[step].words]);
       /* The rating on the page, touched or not, is theirs once they go on with it. */
-      if (step === 'age' && !walkOf(state).age) actions.walkAge(ageShown(state), { draw: false });
+      if (step === 'age' && !walkReady(state, 'age')) actions.walkAge(ageShown(state), { draw: false });
       /* So are the colours and the menus: what the page shows is what they get. */
       if (step === 'colour') actions.walkPaletteKeep();
       if (step === 'menus') actions.walkMenusKeep();
-      if (EDITS.includes(step)) { go('found'); return; }
+      if (EDITS.includes(step)) { leaveEdit(); return; }
       /* The boxes are optional: going on is enough. */
       if (step === 'world') {
         walkOf(state).world = true;
@@ -911,18 +916,17 @@ export function walkActions(ctx, on) {
       w.mobFrom = w.mobOwn;
     },
     /**
-     * The set list of monsters, those that suit the game first (monster-kinds.js). It goes by what was written before this page, so nothing typed
-     * or picked here moves it.
+     * The ready-made kinds that fit this game, best first, and the rest behind "See all" (look/foes.js). It goes by what was written before this
+     * page, so nothing typed or picked here moves it.
      */
-    walkMonsters() {
+    walkFoes() {
       const w = walkOf(state);
       const d = state.design;
       const c = lookContext(on.record());
       const own = own3(w);
       const typed = own && own !== w.mobFrom ? own : '';
-      const list = monstersFor({ foes: String(d.castText || ''), text: [d.worldText, d.desc].map(aboutOthers).join('. '), setting: c.setting, themes: c.themes, age: c.age, history: Boolean(realHistory({ ...d, walk: null })) });
-      /* Coming back after writing that it is people they fight: only what was picked stays. */
-      return typed && !(w.mobs || []).some((x) => x.kind) && !monstersFor({ foes: typed }).length ? [] : list;
+      /* Coming back after writing who they fight themselves: that counts as said about them too. */
+      return foesFor({ foes: [String(d.castText || ''), typed].filter(Boolean).join('. '), text: [likeOf(d), d.worldText, d.desc].map(aboutOthers).join('. '), setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, history: Boolean(realHistory({ ...d, walk: null })) });
     },
     /** Click to add one, click again to take it out. At most four, their own words among them. */
     walkMobPick(idea) {
@@ -1394,6 +1398,34 @@ export function walkActions(ctx, on) {
       on.save();
     },
 
+    /** A group of art styles: its styles come next. With one style in it, that is the pick. */
+    walkStyleGroup(id) {
+      const styles = stylesIn(ctx.lib, id, state.design.camera);
+      if (!styles.length) return;
+      walkOf(state).artGroup = id;
+      on.save();
+      if (styles.length > 1) go('edit-artStyle'); else actions.walkStyle(styles[0]);
+    },
+    /** The art style, picked or accepted: it is theirs, and the walk goes on. */
+    walkStyle(id) {
+      const d = state.design, entry = lookEntry(ctx.lib, 'artStyle', id);
+      if (!entry) return;
+      const w = walkOf(state);
+      /* Colours nobody chose follow the new style; one that is a palette in itself (black and white, neon) sets them. */
+      if (d.artStyle !== id && (entry.palette || (w.palNow && !(w.pal || {}).range))) {
+        d.confirmed = { ...d.confirmed, palette: false };
+        delete w.palNow;
+        if (w.pal) Object.assign(w.pal, { range: null, ids: {} });
+      }
+      d.artStyle = id;
+      d.artFamily = familyOfStyle(ctx.lib, id);
+      d.confirmed = { ...d.confirmed, artStyle: true, artFamily: true, lookPick: true };
+      Object.assign(w, { pickedLook: false, artGroup: d.artFamily });
+      settle();
+      on.touched();
+      actions.walkNext();
+    },
+
     /** One of the look answers, picked by hand on its own page. */
     walkLookPick(field, id) {
       const d = state.design;
@@ -1550,7 +1582,7 @@ export function walkActions(ctx, on) {
       const types = many ? typesOf(w, who) : [];
       const kinds = crowd ? [{ name: (w.crowdPick || {}).title || '', does: words, look: (w.crowdPick || {}).varies || '' }] : types.map((x) => (who === 'people' ? { name: x.title, does: x.text, look: x.look || '', body: x.body || null } : { name: x.title, look: x.text, does: x.does, job: x.job, body: x.body || null }));
       const got = await within(200000,
-        on.postJson('/api/character-sketch', { ...(who === 'hero' ? { gender: genderOf(design) } : {}), hero: words, who: many || crowd ? who : foe ? 'enemy' : 'hero', own: String(ownLook(design) || '').trim(), literal: design.lookNot || [], look: briefOf(record), chosen: chosenLook(record), ...(crowd ? { crowd: w.crowdWho || '', cast: design.castText || '', body: ((readFor(w, design.castText) || []).find((x) => sameName(x.name, w.crowdWho)) || {}).body || bodyIn(w.crowdWho || '') } : {}), style: design.artStyle || null, palette: design.palette || null, ...(many || crowd ? { kinds, player: wordsOf(state, 'hero') } : {}), ...(who === 'people' ? { them: (meets(archOf(data), design) || {}).them, cast: design.castText || '', ...dressed(state) } : {}), foes: who === 'people' || crowd || w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookGiven(design) ? [] : lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
+        on.postJson('/api/character-sketch', { ...(who === 'hero' ? { gender: genderOf(design) } : {}), hero: words, ...(many || crowd ? {} : { typed: actions.walkIdeaBase(who) }), who: many || crowd ? who : foe ? 'enemy' : 'hero', own: String(ownLook(design) || '').trim(), literal: design.lookNot || [], look: briefOf(record), chosen: chosenLook(record), ...(crowd ? { crowd: w.crowdWho || '', cast: design.castText || '', body: ((readFor(w, design.castText) || []).find((x) => sameName(x.name, w.crowdWho)) || {}).body || bodyIn(w.crowdWho || '') } : {}), style: design.artStyle || null, palette: design.palette || null, ...(many || crowd ? { kinds, player: wordsOf(state, 'hero') } : {}), ...(who === 'people' ? { them: (meets(archOf(data), design) || {}).them, cast: design.castText || '', ...dressed(state) } : {}), foes: who === 'people' || crowd || w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, looks: lookGiven(design) ? [] : lookPicks(ctx.lib, w.picks).map((x) => x.id), more }).catch(() => null));
       let pics = null;
       if (got && got.ok) pics = await on.cutSheet(got.image, got.boxes).catch(() => null);
       drawing[who] = null;

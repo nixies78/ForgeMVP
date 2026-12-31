@@ -87,9 +87,24 @@ export function parseData(raw) {
   return dataset;
 }
 
+/**
+ * fetch, asked again when the request itself is lost (2026-12-30): a browser that has only just started, or a laptop changing network, now and then drops
+ * every open request at once, and the guide then stood empty until a reload. An answer that says no is an answer, and is not asked again.
+ */
+export async function fetchAgain(url, options, { get = fetch, waits = [250, 1000, 2500] } = {}) {
+  for (let go = 0; ; go += 1) {
+    try {
+      return await get(url, options);
+    } catch (error) {
+      if (go >= waits.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, waits[go]));
+    }
+  }
+}
+
 /** Fetch and parse the data file. Only ever called from the browser. */
 export async function loadData(url = DATA_URL) {
-  const response = await fetch(url, { cache: 'no-cache' });
+  const response = await fetchAgain(url, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`could not load ${url} (HTTP ${response.status})`);
   return parseData(await response.json());
 }

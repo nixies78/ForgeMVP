@@ -739,7 +739,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-export const WALK_TITLES = { age: 'Age and feeling', world: 'Set the scene', found: 'Art style', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches', crowd: 'Who you see most', 'crowd-sketch': 'Sketches', people: 'People', 'people-sketch': 'Sketches of people', idea: 'Last questions', menus: 'Menus and HUD', name: 'Title and logo' };
+export const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'Set the scene', found: 'Art style', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches', crowd: 'Who you see most', 'crowd-sketch': 'Sketches', people: 'People', 'people-sketch': 'Sketches of people', idea: 'Last questions', menus: 'Menus and HUD', name: 'Title and logo' };
 const FOE_TITLES = { rival: ['Rival', 'Rival sketches'] };
 const walkTitle = (dataset, state) => {
   const step = walkMain(walkStepOf(dataset, state));
@@ -967,7 +967,8 @@ export function predecessor(dataset, state, lib = null) {
     case 'design': {
       const list = walkSteps(dataset, state);
       const step = walkStepOf(dataset, state);
-      /* One answer opened from "Here's your world": Back is that page. */
+      /* One answer opened by itself: Back is the page it was opened from. */
+      if (step !== walkMain(step) && state.walkEditFrom === 'review') return { screen: 'route', step: 'review' };
       if (step !== walkMain(step)) return { screen: 'design', step: walkMain(step) };
       const at = list.indexOf(step);
       return at > 0 ? { screen: 'design', step: list[at - 1] } : { screen: 'route', step: 'review' };

@@ -16,7 +16,9 @@
 import { h, frag } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle, paragraph, sectionHeading } from '../render/ui.js';
 import { RouteEngine as E, RouteData as D, connectRoute } from '../../route/apply.js';
-import { routeSteps, routeStepOf } from '../state.js';
+import { recordFromState, routeSteps, routeStepOf } from '../state.js';
+import { walkOf, worldAnswers } from '../walk.js';
+import { briefOf, unknownLooks } from '../../look-brief.js';
 import { answerIcon, gameTypeIcon, routeIcon, packIcon, v2AnswerIcon } from '../choice-icon.js';
 import { RATING_GUESS, ratingOf } from '../../age-rating.js';
 import { ageSlider } from '../render/age-slider.js';
@@ -441,6 +443,15 @@ function designRows({ state, data }) {
   return rows;
 }
 
+/** What was made of "Set the scene", once it has been read: the place, who is in it, the art style and the light, each with its own page. */
+function worldRows({ state, lib }) {
+  if (isRealBrand(state.brandKey) || !walkOf(state).read) return [];
+  const record = recordFromState(state), { main, more } = worldAnswers(lib, state, record);
+  const words = briefOf(record) || unknownLooks(record).length;
+  return [...main, ...more].map((x) => ({ key: `world-${x.key}`, label: x.label, answer: x.answer, edit: x.key === 'artStyle' ? 'found' : x.edit, source: x.source || 'none' }))
+    .concat(words ? [{ key: 'world-art', label: 'The art style in words', answer: 'Read or change it', edit: 'edit-art', source: 'none' }] : []);
+}
+
 /** The picture of one review row, or null. */
 function rowPicture(row, a) {
   switch (row.icon) {
@@ -456,7 +467,7 @@ function rowPicture(row, a) {
 }
 
 /** Where an answer came from, in a word or two. Guesses say so. */
-const sourceText = (row, games) => (row.source === 'you' ? 'You picked' : row.source === 'said' ? 'You said' : row.source === 'game' ? `${fromAi(row) ? 'AI on' : 'From'} ${games.length === 1 ? games[0] : 'your games'}` : 'Guess');
+const sourceText = (row, games) => (row.source === 'none' ? '' : row.source === 'you' ? 'You picked' : row.source === 'said' ? 'You said' : row.source === 'game' ? `${fromAi(row) ? 'AI on' : 'From'} ${games.length === 1 ? games[0] : 'your games'}` : 'Guess');
 /** Known from the AI's memory of a game, not from the answers written down by hand for it: said so, as it can be wrong. */
 const fromAi = (row) => !/^Known from/.test(row.why || '');
 
@@ -470,7 +481,9 @@ function review(ctx) {
   const v = v2Of(a);
   const games = v.games || [];
   const { main, groups } = reviewAnswers(arch, a, { world: designRows(ctx) });
-  const open = (row) => (row.screen ? actions.go({ screen: row.screen }) : actions.routeEdit(row.step));
+  const world = worldRows(ctx);
+  if (world.length) groups.push({ id: 'look', title: 'Your world and how it looks', rows: world });
+  const open = (row) => (row.edit ? actions.walkEdit(row.edit) : row.screen ? actions.go({ screen: row.screen }) : actions.routeEdit(row.step));
   const tile = (row) => h(
     'button',
     { type: 'button', class: `g-review-tile${isGuess(row) ? ' is-guess' : ''}`, 'data-tile': row.key, 'data-id': row.id || '', 'aria-label': `${row.label}: ${row.full || row.answer}. ${sourceText(row, games)}. Change it`, on: { click: () => open(row) } },

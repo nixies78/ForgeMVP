@@ -11,22 +11,18 @@
 import { eightRoles, lookModel, mineOf, paletteNow, rangeOf, skinOf } from '../look/model.js';
 import { RANGES, SKINS } from '../look/lists.js';
 import { rolesToOwn } from '../style/palette-logic.js';
-import { loadManifest } from '../style/kit-loader.js';
 import { cutLogo } from '../look/logo-picture.js';
 import { recordFromState } from './state.js';
-import { worldPicNow } from './world-pic.js';
 import { walkOf, colourChoices, heroPicOf } from './walk.js';
 
-let manifest = null;
 export const logoOf = (state) => { const l = ((state.design || {}).walk || {}).logo; return l && l.src && l.name === String(state.gameName || '').trim() ? l : null; };
 
 /** Everything the pages draw from, for the game as it is now. */
 export function lookNow(ctx, { logo = false } = {}) {
   const { state, lib } = ctx;
-  if (!manifest) loadManifest().then((m) => { if (!manifest) { manifest = m; if (state.screen === 'design' && ctx.actions.walkRedraw) ctx.actions.walkRedraw(); } });
   const choices = colourChoices(lib, state, recordFromState(state));
   const picked = logo ? logoOf(state) : null;
-  return { choices, model: lookModel({ lib, design: state.design, walk: walkOf(state), choices, manifest, photo: (worldPicNow(state.design) || {}).src || null, heroPic: heroPicOf(state), logo: picked ? { src: picked.src, name: picked.name } : null }) };
+  return { choices, model: lookModel({ lib, design: state.design, walk: walkOf(state), choices, heroPic: heroPicOf(state), logo: picked ? { src: picked.src, name: picked.name } : null }) };
 }
 
 const MAX_SETS = 4;

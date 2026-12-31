@@ -5,13 +5,14 @@
 
 import { h, frag, svg } from '../dom.js';
 import { button, buttonRow, eyebrow, lead, pageTitle } from '../render/ui.js';
-import { lookIcon, lookPicture, worldIcon } from '../choice-icon.js';
-import { isRealBrand } from '../../design-record.js';
+import { ageSlider } from '../render/age-slider.js';
+import { lookIcon, worldIcon, toneFamilyIcon, toneIcon } from '../choice-icon.js';
+import { isRealBrand, offeredIds } from '../../design-record.js';
 import { MAX_TEXT } from '../../look-direction.js';
 import { recordFromState } from '../state.js';
 import { MAX_THEMES, themeGroupsFor, themeList, worldOf } from '../../world-lists.js';
 import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
-import { familiesFor, looksOf, lookList, stylesIn } from '../../design-looks.js';
+import { lookList } from '../../design-looks.js';
 import { MAX_CAST, MAX_PLAY, MAX_WHERE, isSomebody } from '../../world-words.js';
 import { archOf } from '../../route/v2-route.js';
 import { jobOf } from '../../enemy-jobs.js';
@@ -20,17 +21,17 @@ import { RULES_LINE, RULES_LINK, TONED, cleanToned, roomierAge } from '../../rea
 import { MAX_TITLES, SCENE_BOXES, SCENE_FIELD, SCENE_TITLE, ideaParts, isPicked, moreWords, ownLook, pickedIn, romanceIn, sceneExample, sceneOf, titleRows, titleTyped, titlesIn } from '../scene.js';
 import { createPeek, searchUrl } from '../title-peek.js';
 import { GENDERS, PLAY_ASKS, genderFrom, heroOf, isGroup } from '../../who-plays.js';
-import { lookGiven, worldPicNow } from '../world-pic.js';
 import { briefOf, briefTitles, unknownLooks } from '../../look-brief.js';
 import { MAX_ART, artIsOlder, artLines, artRows, canGoBack } from '../../art-style.js';
 import { nameSaid } from '../../doc-front.js';
 import { MAX_IDEA_OWN } from '../../idea-how.js';
-import { agePage, colourPage, logoPage, menusPage, styleGallery } from './walk-look.js';
-import { FOES, FOE_DIR } from '../../look/foes.js';
+import { artGroupPage, artStylePage } from './looks.js';
+import { colourPage, logoPage, menusPage } from './walk-look.js';
+import { FOES, FOE_DIR, GROUPS } from '../../look/foes.js';
 import { I } from '../../look/icons.js';
 import { node } from '../../look/draw.js';
 import { nameParts } from './name.js';
-import { CAST, MAX_HERO, MAX_MOBS, ageShown, foeOf, fromIdea, hasBoss, hasHero, MAX_PEOPLE, castChanged, crowdChanged, crowdOf, meets, mobFits, mobTypes, needsReading, peopleTypes, typesOf, placeChoices, realHistory, walkMain, walkOf, walkReady, walkStepOf, walkSteps, placeSaid, worldAnswers } from '../walk.js';
+import { CAST, MAX_HERO, MAX_MOBS, ageShown, foeOf, fromIdea, hasBoss, hasHero, MAX_PEOPLE, castChanged, crowdChanged, crowdOf, meets, mobFits, mobTypes, needsReading, peopleTypes, typesOf, placeChoices, realHistory, walkMain, walkOf, walkReady, walkStepOf, walkSteps, placeSaid, worldAnswers, suggestedAge, hintsKey, suggestedTones } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -45,9 +46,10 @@ export function renderWalk(ctx) {
   const last = at === steps.length - 1;
   const ready = page.ready !== undefined ? page.ready : walkReady(state, step);
   return frag(
-    h('div', { class: `dl ${page.cls || 'px'}` },
+    /* `plain`: the age and the feeling, a page each in the look they had before, as asked. */
+    ...(page.plain ? [eyebrow(`Your design · step ${at + 1}`), pageTitle(page.title, { className: 'is-oneline' }), page.help ? lead(page.help) : null, ...page.nodes] : [h('div', { class: `dl ${page.cls || 'px'}` },
       h('header', { class: 'ph' }, pageTitle(page.title, { className: 'is-oneline' }), page.help ? lead(page.help) : null, eyebrow(last ? 'Last step' : `Step ${at + 1} of ${steps.length}`)),
-      ...page.nodes),
+      ...page.nodes)]),
     buttonRow([
       h('div', { class: 'g-btnrow-inner' }, button({ label: 'Back', iconName: 'arrowLeft', onClick: () => actions.back() }),
         page.skipLabel ? button({ label: page.skipLabel, variant: 'quiet', onClick: page.skip }) : null),
@@ -55,16 +57,12 @@ export function renderWalk(ctx) {
         ready && page.tip ? h('span', { class: 'g-meta-line g-walk-need' }, page.tip) : null,
         ready ? null : h('span', { class: 'g-meta-line g-walk-need' }, page.need || 'Pick one to go on'),
         page.skip && !page.skipLabel ? button({ label: 'Skip this question', variant: 'quiet', onClick: page.skip }) : null,
-        button({ label: editing ? 'Done' : page.next || (last ? 'Make my design document' : 'Next'), variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => actions.walkNext() }))
+        button({ label: editing && !page.next ? 'Done' : page.next || (last ? 'Make my design document' : 'Next'), variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => actions.walkNext() }))
     ], { between: true, sticky: true })
   );
 }
 
-/** Where an answer came from. Guesses say so. */
-const SOURCE = { you: 'You picked', said: 'You said', guess: 'Guess' };
-
-const lookPic = (field, id) => (field === 'artStyle' ? lookPicture('style', id) : field === 'light' ? lookIcon('l', id) : field === 'finish' ? lookIcon('f', id) : field === 'characters' ? lookIcon('c', id) : null);
-const answerPicture = (x) => (!x.icon ? null : x.icon.kind === 'world' ? worldIcon(x.icon.id) : x.icon.kind === 'look' ? lookIcon(x.icon.prefix, x.icon.id) : lookPic(x.icon.kind, x.icon.id));
+const lookPic = (field, id) => (field === 'light' ? lookIcon('l', id) : field === 'finish' ? lookIcon('f', id) : field === 'characters' ? lookIcon('c', id) : null);
 
 /* ------------------------------- picking one answer by hand ------------------------------- */
 
@@ -108,13 +106,10 @@ function placePicker(ctx) {
   ];
 }
 
-/** One look answer: the style, the light, the fog, the finish or the kind of characters. A click picks it and goes back. */
+/** One look answer: the light, the fog, the finish or the kind of characters. A click picks it and goes back. */
 function lookPicker({ state, actions, lib }, field, title) {
   const now = recordFromState(state)[field];
-  /* Only the styles this view can show. */
-  const items = field === 'artStyle'
-    ? familiesFor(lib, state.design.camera).flatMap((f) => stylesIn(lib, f, state.design.camera)).map((id) => looksOf(lib).styles[id]).filter(Boolean)
-    : lookList(lib, field).filter((x) => x.id !== 'own');
+  const items = lookList(lib, field).filter((x) => x.id !== 'own');
   return { title, nodes: [pickGrid(title, items.map((x) => pickCard(field, x, x.id === now, false, () => actions.walkLookPick(field, x.id), lookPic(field, x.id) || h('span', {}))))] };
 }
 
@@ -132,8 +127,44 @@ const sideIcon = (k) => svg('svg', { viewBox: '0 0 24 24', width: 15, height: 15
 const kindIcon = (k) => svg('svg', { class: 'g-likeness-kind', viewBox: '0 0 24 24', width: 17, height: 17, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, ...KIND_ICON[k].map((d) => svg('path', { d })));
 
 const PAGES = {
-  /* Age and feeling on one page, both always asked (2026-12-30). */
-  age: agePage,
+  /* Always asked, even when Forge has a good idea of it: who can play is a business decision. The rating slider of 10 December, with
+     nothing chosen until the creator does (2026-12-28). */
+  age({ state, actions }) {
+    return {
+      plain: true,
+      ...ageSlider({ value: ageShown(state), suggested: suggestedAge(state.design), onPick: (id) => actions.walkAge(id) }),
+      ready: true
+    };
+  },
+
+  feel({ data, state, actions, lib }) {
+    const w = walkOf(state);
+    const choices = offeredIds(lib, { devMode: state.devMode, dataset: data }).toneChoices;
+    if (!w.hints || w.hintsKey !== hintsKey(state)) { w.hints = suggestedTones(lib, state, choices); w.hintsKey = hintsKey(state); }
+    const picked = w.feel ? state.design.tone : null;
+    const families = (lib.toneFamilies || []).length
+      ? lib.toneFamilies.map((f) => ({ ...f, tones: f.tones.filter((id) => choices.has(id)) })).filter((f) => f.tones.length)
+      : [{ id: 'all', label: 'Feelings', tones: [...choices] }];
+    const say = (e) => `${e.label}: ${e.parts.pillar.line}`;
+    const now = picked && lib.tone[picked] ? say(lib.tone[picked]) : ' ';
+    const line = h('p', { class: 'g-tone-explain', id: 'walk-tone-line', 'aria-live': 'polite' }, now);
+    const tile = (e) => h('button', {
+      type: 'button', id: `walk-tone-${e.id}`, class: `g-tone-tile${e.id === picked ? ' is-selected' : ''}`, 'aria-pressed': e.id === picked ? 'true' : 'false', 'data-tone': e.id,
+      on: { mouseenter: () => { line.textContent = say(e); }, focus: () => { line.textContent = say(e); }, mouseleave: () => { line.textContent = now; }, blur: () => { line.textContent = now; }, click: () => actions.walkFeel(e.id) }
+    }, toneIcon(e), h('span', { class: 'g-tone-name' }, e.label), w.hints.includes(e.id) ? h('span', { class: 'g-tone-usual' }, 'Suggested') : null, h('span', { class: 'g-sr-only' }, `. ${e.parts.pillar.line}`));
+    return {
+      plain: true,
+      title: 'How should it make you feel?',
+      help: 'Pick the one feeling you want players to leave with.',
+      nodes: [
+        h('div', { class: 'g-tone-families', role: 'group', 'aria-label': 'Feelings' }, ...families.map((f) => h('section', { class: 'g-tone-family', 'aria-labelledby': `walk-family-${f.id}` },
+          h('h2', { class: 'g-tone-family-label', id: `walk-family-${f.id}` }, toneFamilyIcon(f.id), h('span', {}, f.label)),
+          h('div', { class: 'g-tone-row' }, ...f.tones.map((id) => tile(lib.tone[id])))))),
+        line
+      ]
+    };
+  },
+
   /* The look, one page each: what they show and keep is in ../look-walk.js. */
   colour: colourPage,
   menus: menusPage,
@@ -290,14 +321,11 @@ const PAGES = {
       for (const line of boxes.look.row.children) {
         const all = [...line.children];
         for (const x of all) x.hidden = false;
-        /* Three lines a row at most, in a card a third as wide as the page. */
-        if (!wraps) { const lines = [...new Set(all.map((x) => x.offsetTop))].sort((p, q) => p - q); for (const x of all) if (lines.indexOf(x.offsetTop) > 2) x.hidden = true; }
+        if (!wraps) for (const x of all) if (x.offsetTop > all[0].offsetTop + 4) x.hidden = true;
       }
     }
-    const told = String(d.desc || '').trim(), age = ratingOf(ageShown(state)), feels = lib.tone[d.tone];
     const nodes = [
-      h('section', { class: 'card opening' }, h('div', {}, h('span', { class: 'klab' }, 'Your game so far'), h('p', {}, told.length > 260 ? `${told.slice(0, 257).trimEnd()}...` : told || 'Nothing written yet.')), h('div', { class: 'tags' }, age ? h('span', {}, 'Age rating ', h('b', {}, `${age.age}+`)) : null, feels ? h('span', {}, 'Feels ', h('b', {}, feels.label)) : null)),
-      h('div', { class: `g-twobox is-three is-scene${nobody ? ' is-pair' : ''}` },
+      h('div', { class: 'g-twobox is-three is-scene' },
         field('where', 'Where is it set?', () => (w.carried && w.carried === d.worldText ? EARLIER : null), MAX_WHERE, (v) => actions.walkWhere(v)),
         nobody ? null : field('play', PLAY_ASKS[hero], () => (w.carriedPlay && w.carriedPlay === d.playText ? EARLIER : null), MAX_PLAY, (v) => actions.walkPlay(v)),
         field('look', 'What should it look like?', () => (w.carriedLook && w.carriedLook === ownLook(d) ? EARLIER : null), MAX_TEXT, (v) => actions.walkLook(v)))
@@ -308,10 +336,10 @@ const PAGES = {
     ctx.onScene = () => SCENE_BOXES.forEach(drawRow);
     actions.walkSceneSoon(0);
     if (actions.walkTitlePictures) actions.walkTitlePictures();
-    return { title: SCENE_TITLE, cls: 'p1', help: 'Write as much or as little as you like, or click an idea to use it.', tip: 'One box is enough', nodes, ready: true, skip: () => actions.walkWorldSkip() };
+    return { title: SCENE_TITLE, plain: true, tip: 'One box is enough', nodes, ready: true, skip: () => actions.walkWorldSkip() };
   },
 
-  /* What the AI made of the boxes, with pictures of the style. Anything can be changed; only what nobody could tell is asked. */
+  /* The art style: the one their words suggest first, then the groups. Ready-made pictures only; nothing here is drawn (2026-12-30). */
   found(ctx) {
     const { state, actions, lib } = ctx;
     const d = state.design;
@@ -323,33 +351,31 @@ const PAGES = {
     const words = h('p', { class: 'g-review-desc g-walk-words' }, where ? h('q', {}, where) : null, where && play ? ' ' : null, play ? h('span', { class: 'g-review-like' }, 'You play ', h('q', {}, play)) : null, (where || play) && look ? ' ' : null, look ? h('span', { class: 'g-review-like' }, 'Looks like ', h('q', {}, look)) : null, some ? ' ' : 'You left the world to us. ', link(some ? 'Change it' : 'Describe it', () => actions.walkGo('world'), 'walk-edit'));
     if (needsReading(state)) {
       return {
-        title: 'Working out your world...',
+        title: 'Working out your world...', plain: true,
         nodes: [words, h('div', { class: 'g-matching' }, h('span', { class: 'g-spinner g-spinner-big', 'aria-hidden': 'true' }), readingLine(actions))],
         ready: false, need: ' '
       };
     }
     const w = walkOf(state);
-    const { main, more, askPlace } = worldAnswers(lib, state, recordFromState(state));
-    const guess = (x) => x.source === 'guess';
-    const art = w.read.ai === 'unsafe' ? null : artStyle(ctx);
-    /* What was made of their words, in one line of small buttons; the art style has the rest of the page. */
-    const all = [...main, ...more].filter((x) => x.key !== 'artStyle');
-    const shown = state.worldOpen ? all : main.filter((x) => x.key !== 'artStyle');
-    const tile = (x) => h('button', { type: 'button', id: `walk-tile-${x.key}`, class: `know${guess(x) ? ' is-guess' : ''}`, 'data-tile': x.key, title: x.answer, 'aria-label': `${x.label}: ${x.answer}. ${SOURCE[x.source] || ''}. Change it`, on: { click: () => actions.walkGo(x.edit) } },
-      h('span', { class: 'klab' }, x.label, guess(x) ? h('em', {}, 'Guess') : null), h('b', {}, x.answer.length > 60 ? `${x.answer.slice(0, 57).trimEnd()}...` : x.answer));
-    const brief = briefOf(d);
+    const { askPlace } = worldAnswers(lib, state, recordFromState(state));
+    const page = artGroupPage(ctx);
     return {
-      title: 'Your art style', help: 'Everything you pick later is matched to it.', cls: 'p2',
+      ...page, plain: true,
       nodes: [
         w.read.ai === 'off' || w.read.ai === 'failed' ? h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, w.read.ai === 'off' ? 'The AI is switched off, so Forge went by your words alone. ' : 'The AI didn\'t answer, so Forge went by your words alone. ', link('Try again', () => actions.walkRead({ again: true }), 'walk-again')) : null,
         w.read.ai === 'unsafe' ? h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, `${NO_IDEAS.unsafe.text} `, link('Change it', () => actions.walkGo('world'), 'walk-unsafe')) : null,
-        askPlace ? h('section', { class: 'g-walk-ask' }, h('h2', { class: 'g-walk-h2' }, 'Where is it set?'), h('p', { class: 'g-meta-line' }, 'We couldn\'t tell. Pick one, or leave it open.'), ...placePicker(ctx)) : null,
-        h('div', { class: 'knows', role: 'group', 'aria-label': 'Your world, as we read it' }, ...shown.map(tile), h('button', { type: 'button', id: 'walk-world-all', class: 'link', 'aria-expanded': state.worldOpen ? 'true' : 'false', on: { click: () => actions.walkPlaceShow({ worldOpen: !state.worldOpen }) } }, state.worldOpen ? 'Fewer' : `All ${all.length}`)),
-        styleGallery(ctx, { art, own: lookGiven(d) && w.read.ai !== 'unsafe' ? ownPicture(ctx) : null, theirs: Boolean(brief) })
+        ...page.nodes,
+        askPlace ? h('p', { class: 'g-meta-line' }, 'We couldn\'t tell where it is set. ', link('Pick a place', () => actions.walkGo('edit-setting'), 'walk-place-ask'), ' or leave it open.') : null
       ],
       ready: true
     };
   },
+
+  /* The second half of the same step: the styles in the group they picked. */
+  'edit-artStyle': (ctx) => ({ ...artStylePage(ctx), plain: true }),
+
+  /* What the names they typed look like, in words. Opened from "Here's your game". */
+  'edit-art': (ctx) => ({ title: 'Your art style, in words', nodes: [artStyle(ctx) || h('p', {}, 'Nothing here yet. Name a film or a game on "Set the scene" first.')] }),
 
   'edit-setting': (ctx) => ({ title: 'Where is it set?', nodes: placePicker(ctx) }),
 
@@ -387,7 +413,7 @@ const PAGES = {
   },
 
   ...Object.fromEntries([
-    ['artStyle', 'What is the art style?'], ['light', 'What is the light like?'], ['fog', 'How much fog?'], ['finish', 'What finish?'], ['characters', 'What kind of characters?']
+    ['light', 'What is the light like?'], ['fog', 'How much fog?'], ['finish', 'What finish?'], ['characters', 'What kind of characters?']
   ].map(([field, title]) => [`edit-${field}`, (ctx) => lookPicker(ctx, field, title)])),
 
   colour: colourPage,
@@ -764,49 +790,29 @@ function mobsPage(ctx) {
   const { state, actions } = ctx;
   actions.walkMobsStart();
   const w = walkOf(state);
-  const box = h('textarea', { id: 'walk-mobs', class: 'g-textarea g-describe-box', rows: '2', maxlength: String(MAX_HERO), placeholder: 'For example: small rusty patrol robots that roll in groups', on: { input: () => { actions.walkPerson('mobs', box.value); redrawAll(); actions.walkIdeasSoon('mobs'); } } });
+  const box = h('textarea', { id: 'walk-mobs', class: 'g-textarea g-describe-box', rows: '2', maxlength: String(MAX_HERO), placeholder: 'For example: small rusty patrol robots that roll in groups', on: { input: () => { actions.walkPerson('mobs', box.value); redrawAll(); } } });
   box.value = w.mobOwn || '';
-  /* Worked out once for the page. A game about real people, or a real war, has no monsters to offer. */
-  const suited = actions.walkMonsters() || [];
-  const real = Boolean(realHistory(state.design));
-  const age = (ratingOf(ageShown(state)) || { age: 12 }).age;
-  const all = real ? [] : FOES.filter((m) => m.from <= age && (suited.length || m.people));
-  const kinds = [...suited.map((m) => all.find((x) => x.id === m.id)).filter(Boolean), ...all.filter((m) => !suited.some((x) => x.id === m.id))];
+  /* Worked out once for the page: the ones that fit this game, and the rest behind "See all". */
+  const { best = [], rest = [], sure = false } = actions.walkFoes() || {};
+  let everyone = Boolean(state.foesAll);
+  /* A kind picked from "See all" stays on show with the ones that fit. */
+  const shown = () => [...best, ...rest.filter((m) => (walkOf(state).mobs || []).some((p) => p.kind === m.id))];
   const focus = (id) => { const b = document.getElementById(id); if (b) b.focus({ preventScroll: true }); };
   const toggle = (x, id) => { actions.walkMobPick(x); redrawAll(); focus(id); };
   const asPick = (m) => ({ title: m.label, text: m.text, does: m.does, job: m.job, kind: m.id });
 
-  const ideasNode = () => {
-    const now = walkOf(state);
-    const ideas = now.mobIdeas || {};
-    const list = ideas.list || [];
-    const picks = now.mobs || [];
-    const busy = actions.walkThinking('mobs');
-    const why = !busy && ideas.why ? NO_IDEAS[ideas.why] || NO_IDEAS.failed : null;
-    /* A pick stays on show when the ideas around it change. */
-    const cards = why ? [] : list;
-    const card = (x, i) => {
-      const on = picks.some((p) => p.text === x.text);
-      return h('button', { type: 'button', id: `walk-idea-${i}`, class: `g-idea g-mob${on ? ' is-on' : ''}`, title: x.does || '', 'aria-pressed': on ? 'true' : 'false', ...(!on && !mobFits(now, x) ? { disabled: true } : {}), on: { click: () => toggle(x, `walk-idea-${i}`) }, 'data-text': x.title },
-        h('b', { class: 'g-idea-title' }, x.title), h('span', { class: 'g-idea-text' }, x.text), on ? h('span', { class: 'g-walk-tick', 'aria-hidden': 'true' }, '✓') : null);
-    };
-    const wait = () => h('div', { class: 'g-idea is-waiting', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {}));
-    return h('section', { class: `g-ideas${busy ? ' is-busy' : ''}`, 'aria-label': 'Ideas for your game' },
-      h('p', { class: 'g-meta-line g-ideas-head', role: 'status' }, busy ? 'Thinking of four ideas...' : why ? why.text : list.length ? 'Made for your game:' : ' ',
-        why && why.again ? ' ' : null, why && why.again ? link('Try again', () => actions.walkIdeas('mobs'), 'walk-ideas-again') : null,
-        list.length && !busy && !why ? h('span', { class: 'foemore' }, link('Four more', () => actions.walkIdeas('mobs', { more: true }), 'walk-ideas-more')) : null,
-        ideas.original && list.length && !why ? h('span', {}, 'These are originals, not the ones you named.') : null),
-      cards.length || busy ? h('div', { class: 'g-idea-grid' }, ...(cards.length ? cards.map(card) : [wait(), wait(), wait(), wait()])) : null,
-      list.length && !why ? tonedLine(ctx, ideas, 'mobs') : null, rulesLine(state));
+  /** One kind: its picture and its name. A picture that does not come leaves the name on a plain tile, never a blank one. */
+  const tile = (m, i) => {
+    const now = walkOf(state), pick = (now.mobs || []).find((p) => p.kind === m.id), on = Boolean(pick), id = `walk-kind-${m.id}`;
+    const img = h('img', { src: `${FOE_DIR}/${m.pic}.webp`, alt: '', on: { error: () => img.replaceWith(h('span', { class: 'nopic' }, node(I.i('person')))) } });
+    return h('button', { type: 'button', id, class: `foe${on ? ' on' : ''}`, title: `${m.text} ${m.does}.`, 'aria-pressed': on ? 'true' : 'false', ...(!on && !mobFits(now, asPick(m)) ? { disabled: true } : {}), on: { click: () => toggle(pick || asPick(m), id) } },
+      img, sure && i === 0 && !everyone ? h('em', {}, 'Suggested') : null, h('strong', {}, m.label), on ? tick() : null);
   };
-  const foesNode = () => {
-    const now = walkOf(state), picks = now.mobs || [];
-    return h('div', { class: 'foes', role: 'group', 'aria-label': 'Ready-made kinds' }, ...kinds.map((m) => {
-      const pick = picks.find((p) => p.kind === m.id), on = Boolean(pick), id = `walk-kind-${m.id}`;
-      return h('button', { type: 'button', id, class: `foe${on ? ' on' : ''}`, title: `${m.text} ${m.does}.`, 'aria-pressed': on ? 'true' : 'false', ...(!on && !mobFits(now, asPick(m)) ? { disabled: true } : {}), on: { click: () => toggle(pick || asPick(m), id) } },
-        h('img', { src: `${FOE_DIR}/${m.pic}.webp`, alt: '', loading: 'lazy' }), suited.slice(0, 4).some((x) => x.id === m.id) ? h('em', {}, 'Good fit') : null, h('strong', {}, m.label), on ? tick() : null);
-    }));
-  };
+  const all = [...best, ...rest], groups = GROUPS.map(([id, label]) => [label, all.filter((m) => m.group === id)]).filter(([, list]) => list.length);
+  const swap = () => { everyone = !everyone; state.foesAll = everyone; redrawAll(); const box = document.querySelector('.foeleft'); if (box) box.scrollTop = 0; focus('walk-foes-all'); };
+  const foesNode = () => h('section', { class: 'foeset', 'aria-label': 'Ready-made kinds' },
+    h('p', { class: 'foehead' }, h('span', {}, everyone ? 'All of them' : 'These fit your game'), rest.length ? link(everyone ? 'Only the ones that fit' : `See all ${all.length}`, swap, 'walk-foes-all') : null),
+    everyone ? groups.map(([label, list]) => h('div', { class: 'foegroup' }, h('h2', {}, label), h('div', { class: 'foes', role: 'group', 'aria-label': label }, ...list.map(tile)))) : h('div', { class: `foes few${shown().length > 8 ? '' : ' four'}`, role: 'group', 'aria-label': 'Kinds that fit your game' }, ...shown().map(tile)));
   const picksNode = () => {
     const now = walkOf(state), picks = now.mobs || [], n = mobTypes(now).length;
     const row = (p, i) => { const f = FOES.find((x) => x.id === p.kind), job = jobOf(p.job); return h('div', { class: 'pk' }, f ? h('img', { src: `${FOE_DIR}/${f.pic}.webp`, alt: '' }) : h('span', { class: 'noimg' }, node(I.i('pencil'))), h('div', {}, h('strong', {}, p.title), h('p', {}, p.does || (job ? job.label : ''))), h('button', { type: 'button', id: `walk-out-${i}`, class: 'ib', 'aria-label': `Take out ${p.title}`, on: { click: () => toggle(p, 'walk-mobs') } }, node(I.i('x')))); };
@@ -814,14 +820,12 @@ function mobsPage(ctx) {
       h('div', { class: 'picked' }, ...picks.map(row), n ? null : h('p', { class: 'empty' }, 'Nobody yet. Pick some, or write your own.')));
   };
   const bossNode = () => h('p', { class: 'g-meta-line bossline' }, hasBoss(walkOf(state)) ? h('span', {}, 'A boss comes after these. ', link('No boss', () => actions.walkBoss(false), 'walk-boss-off')) : link('Add a boss', () => actions.walkBoss(true), 'walk-boss'));
-  let parts = { ideas: ideasNode(), foes: foesNode(), picks: picksNode() };
-  function redrawAll() { const next = { ideas: ideasNode(), foes: foesNode(), picks: picksNode() }; for (const k of Object.keys(next)) if (parts[k].parentNode) parts[k].replaceWith(next[k]); parts = next; }
-  ctx.onIdeas = (x) => { if (x === 'mobs') redrawAll(); };
-  actions.walkIdeasSoon('mobs', 0);
+  let parts = { foes: foesNode(), picks: picksNode() };
+  function redrawAll() { const next = { foes: foesNode(), picks: picksNode() }; for (const k of Object.keys(next)) if (parts[k].parentNode) parts[k].replaceWith(next[k]); parts = next; }
   return {
     title: 'Who you fight', cls: 'p5',
     help: `The ones who fight, chase or get in your way again and again. Pick up to ${NUMBER[MAX_MOBS]} kinds.`,
-    nodes: [h('div', { class: 'fit foefit' }, h('div', { class: 'foeleft', 'data-keep': 'foes' }, parts.ideas, parts.foes),
+    nodes: [h('div', { class: 'fit foefit' }, h('div', { class: 'foeleft', 'data-keep': 'foes' }, parts.foes, rulesLine(state)),
       h('aside', { class: 'card picks', 'data-keep': 'picks' }, parts.picks, h('div', { class: 'addown' }, h('label', { for: 'walk-mobs' }, 'Your own words'), box), bossNode()))],
     skip: () => actions.walkMobsSkip(), skipLabel: 'Nobody, skip this'
   };
@@ -857,9 +861,8 @@ function castSketchPage(ctx, who) {
   const card = (src, i) => {
     const x = (s.info || [])[i] || {};
     const on = kept.some((k) => k.src === src);
-    const job = jobOf(x.job);
     return h('button', { type: 'button', id: `walk-sketch-${i}`, class: `g-walk-look g-walk-sketch${on ? ' is-on' : ''}`, 'aria-pressed': on ? 'true' : 'false', 'aria-label': `Sketch ${i + 1}: ${x.name || ''}. ${x.does || ''}`, ...(full && !on ? { disabled: true } : {}), on: { click: () => actions.walkSketchPick(i, who) } },
-      h('img', { src, alt: '' }), h('span', { class: 'g-walk-look-name' }, x.name || (s.names || [])[i] || '', job ? h('span', { class: 'g-walk-job' }, job.label) : null), on ? h('span', { class: 'g-walk-tick', 'aria-hidden': 'true' }, '✓') : null);
+      h('img', { src, alt: '' }), on ? h('span', { class: 'g-walk-tick', 'aria-hidden': 'true' }, '✓') : null);
   };
   const older = kept.filter((k) => !pics.includes(k.src));
   return {
@@ -903,7 +906,7 @@ function sketchPage(ctx, who) {
   const card = (src, i) => {
     const on = src === s.pick;
     return h('button', { type: 'button', id: `walk-sketch-${i}`, class: `g-walk-look g-walk-sketch${on ? ' is-on' : ''}`, 'aria-pressed': on ? 'true' : 'false', 'aria-label': `Sketch ${i + 1}${names[i] ? `: ${names[i]}` : ''}`, on: { click: () => actions.walkSketchPick(i, who) } },
-      h('img', { src, alt: '' }), names[i] ? h('span', { class: 'g-walk-look-name' }, names[i]) : null, on ? h('span', { class: 'g-walk-tick', 'aria-hidden': 'true' }, '✓') : null);
+      h('img', { src, alt: '' }), on ? h('span', { class: 'g-walk-tick', 'aria-hidden': 'true' }, '✓') : null);
   };
   const kept = s.pick && !pics.includes(s.pick);
   return {
@@ -952,42 +955,6 @@ const SLOW_MS = 8000;
 const NO_SCENE = { busy: 'A lot of ideas at once. Wait a minute.', failed: 'No ideas came back.' };
 const NUMBER = { 3: 'three', 4: 'four', 5: 'five', 6: 'six', 8: 'eight' };
 /** Why there are no sketches, in one plain line each. */
-/**
- * "Is this how you imagined it?": their own place in the look they gave, drawn while they read the answers above. Where nothing can be
- * drawn (the live site) there is nothing here at all. The small buttons put a guess right; the picture changes only when asked.
- */
-export function ownPicture({ state, actions }) {
-  if (!(state.sketches && state.sketches.on)) return null;
-  const w = walkOf(state);
-  actions.walkWorldDraw({ auto: true });
-  const busy = actions.walkWorldDrawing();
-  const p = worldPicNow(state.design);
-  const old = p && actions.walkPicOld();
-  const why = busy || !w.worldWhy ? null : NO_PICTURE[w.worldWhy] || NO_PICTURE.failed;
-  const draw = (label) => { const b = button({ label, onClick: () => actions.walkWorldDraw() }); b.id = 'walk-world-draw'; return b; };
-  const nudges = p && !busy ? actions.walkNudges() : [];
-  return h('section', { class: 'g-world-pic', 'aria-labelledby': 'walk-pic-title', 'aria-busy': busy ? 'true' : 'false' },
-    h('h2', { class: 'g-walk-h2', id: 'walk-pic-title' }, p || busy ? 'Is this how you imagined it?' : 'A picture of your world'),
-    p ? h('img', { class: busy ? 'is-old' : null, src: p.src, alt: 'A drawing of your place in the look you described' })
-      : h('div', { class: 'g-world-pic-wait' }, busy ? h('span', { class: 'g-spinner g-spinner-big', 'aria-hidden': 'true' }) : frag(h('p', { class: 'g-meta-line', role: 'status' }, why ? why.text : 'Not drawn yet.'), why && !why.again ? null : draw(why ? 'Try again' : 'Draw it'))),
-    h('div', { class: 'g-world-pic-side' },
-      !p && !busy ? null : h('p', { class: 'g-meta-line', role: 'status' }, busy ? 'Drawing your world. About 15 seconds. You can go on without it.' : old ? 'You changed something since this was drawn.' : p ? 'A quick AI picture. It goes in your design document.' : '', p && !busy && !old && !why ? frag(' ', link('Draw a different one', () => actions.walkWorldDraw({ more: true }), 'walk-world-draw')) : null),
-      p && why ? h('p', { class: 'g-meta-line' }, why.text) : null,
-      nudges.length ? h('div', { class: 'g-world-nudges', role: 'group', 'aria-label': 'Change the picture' }, ...nudges.map((n) => h('button', { type: 'button', id: `walk-nudge-${n.id}`, class: 'g-scene-pill', on: { click: () => actions.walkNudge(n.id) } }, n.label))) : null,
-      !p || busy || (why && !why.again) || (!old && !why) ? null : h('p', {}, draw(why ? 'Try again' : old ? 'Draw it again' : 'Draw it'))));
-}
-const NO_PICTURE = {
-  off: { text: 'Pictures are switched off at the moment. Your words still go in the document.' },
-  unsafe: { text: 'We can\'t draw that. Your words stay as they are.' },
-  daily: { text: 'Forge has drawn all its pictures for today. You can go on without one.' },
-  visitor: { text: 'You have had all your pictures for today. You can go on without one.' },
-  empty: { text: 'Say a little about where it is set, and we can draw it.' },
-  symbols: { text: 'The picture came out with symbols on it, so we don\'t show it.', again: true },
-  grid: { text: 'The picture didn\'t come out right, even on a second try.', again: true },
-  busy: { text: 'A lot of pictures at once. Wait a minute.', again: true },
-  failed: { text: 'The AI didn\'t answer, so there is no picture.', again: true }
-};
-
 const WHY_NOT = {
   off: { text: 'Sketches are switched off at the moment. Your words still go in the document.' },
   person: { text: 'We don\'t draw real people, except a villain or enemy who died at least 50 years ago. Describe someone made up, or go on without a sketch.' },

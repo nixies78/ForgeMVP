@@ -1,5 +1,5 @@
 /**
- * The look pages of the design walk (2026-12-30): age and feeling first, colours, menus, and the title and logo last. No test here calls a
+ * The look pages of the design walk (2026-12-30): colours, menus, and the title and logo last. No test here calls a
  * picture service: the logo studio is a stand-in.
  *
  * Run:  node tests/look-pages.test.mjs
@@ -7,6 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const readJson = async (p) => JSON.parse(await readFile(new URL(`../${p}`, import.meta.url), 'utf8'));
 const { loadLibrary } = await import('../public/js/gdd-library.js');
@@ -22,8 +24,7 @@ if (!globalThis.document) globalThis.document = { createElement: () => ({ getCon
 const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
 
 test('the pages stand in this order, and the title and logo are last', () => {
-  assert.deepEqual([W.ORDER[0], ...W.ORDER.slice(-3)], ['age', 'idea', 'menus', 'name']);
-  assert.ok(!W.ORDER.includes('feel'), 'the feeling is on the age page');
+  assert.deepEqual([...W.ORDER.slice(0, 3), ...W.ORDER.slice(-3)], ['age', 'feel', 'world', 'idea', 'menus', 'name'], 'the age and the feeling are a page each');
 });
 
 test('every range of colours has palettes, and a pick stays while the suggestion moves', () => {
@@ -110,4 +111,46 @@ test('a total failure says so in plain words, and never where the service is', a
   const { said, last } = await make(studio({ fail: () => true }));
   assert.deepEqual(last, { ok: false, reason: 'failed' });
   assert.ok(!JSON.stringify(said).includes('example.test'));
+});
+
+test('no picture has lost bytes on the way here (18 did on 30 December, and would not open)', () => {
+  const dir = fileURLToPath(new URL('../public/concepts/_media/', import.meta.url));
+  const short = [];
+  for (const name of fs.readdirSync(dir, { recursive: true })) {
+    if (!name.endsWith('.webp')) continue;
+    const at = `${dir}${name}`, f = fs.openSync(at), head = Buffer.alloc(8);
+    fs.readSync(f, head, 0, 8, 0);
+    fs.closeSync(f);
+    if (head.toString('latin1', 0, 4) !== 'RIFF' || head.readUInt32LE(4) + 8 !== fs.statSync(at).size) short.push(name);
+  }
+  assert.deepEqual(short, []);
+});
+
+test('no page of the walk asks for a picture of the world any more', () => {
+  const dir = fileURLToPath(new URL('../public/js/guide/', import.meta.url));
+  for (const name of fs.readdirSync(dir, { recursive: true })) if (name.endsWith('.js') && !/(^|[\\/])walk\.js$/.test(name)) assert.doesNotMatch(fs.readFileSync(`${dir}${name}`, 'utf8'), /walkWorldDraw/, name);
+});
+
+test('every style, kind of screen and range has a ready-made picture, and no page of the look waits for a drawn one', async () => {
+  const { LAYOUTS, RANGES } = await import('../public/js/look/lists.js');
+  const X = await import('../public/js/look/screens.js');
+  const { listFile, listText } = await import('../tools/look-screens.mjs');
+  const { KINDS } = await import('../public/js/route/kinds.js');
+  const looks = JSON.parse(await readFile(new URL('../public/data/library/looks.json', import.meta.url), 'utf8'));
+  const lib = { looks }, at = (src) => fileURLToPath(new URL(`../public/${src}`, import.meta.url));
+  /* full is one picture of 16:9, limited three under each other, single two. */
+  const panels = (src) => { const b = fs.readFileSync(at(src)), n = b.toString('latin1', 12, 16) === 'VP8X' ? [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)] : b.toString('latin1', 12, 16) === 'VP8L' ? [1 + (b.readUInt32LE(21) & 0x3fff), 1 + ((b.readUInt32LE(21) >> 14) & 0x3fff)] : [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff]; return Math.round((n[1] * 16) / (n[0] * 9)); };
+  const seen = new Set();
+  for (const age of ['pegi7', 'pegi12']) for (const style of ['pixel-art', 'cinematic', null]) for (const kind of Object.keys(LAYOUTS)) for (const range of Object.keys(RANGES)) for (const what of ['play', 'title']) for (const small of [false, true]) {
+    const src = X.screenPicture({ lib, design: { route: { age } }, style, kind, range, what, small });
+    if (seen.has(src)) continue;
+    seen.add(src);
+    assert.ok(fs.existsSync(at(src)), src);
+    assert.equal(panels(src), { full: 1, limited: 3, single: 2 }[range], src);
+  }
+  assert.equal(new Set(KINDS.map((k) => X.screenKind({ route: { v: 2, v2: { kind: k.id, pack: k.pack } } }))).size, 11, 'the gameplay answers lead to every kind of screen');
+  assert.equal(X.screenKind({ route: { v: 2, v2: { kind: 'deckbuilder', pack: KINDS.find((k) => k.id === 'deckbuilder').pack } } }), 'cards');
+  assert.match(X.screenPicture({ lib, design: { route: { age: 'pegi7' } }, kind: 'shooter', range: 'full', what: 'play' }), /brawl/, 'no demons for the youngest');
+  assert.equal(fs.readFileSync(listFile, 'utf8').replace(/\r\n/g, '\n'), listText(), 'run node tools/look-screens.mjs');
+  for (const f of ['js/guide/look-walk.js', 'js/look/model.js', 'js/guide/screens/walk-look.js']) assert.doesNotMatch(fs.readFileSync(at(f), 'utf8'), /worldPic|character-sketch/, f);
 });

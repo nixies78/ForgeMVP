@@ -1118,7 +1118,7 @@ test('the guide stays reachable without dev mode, and dev mode stays discoverabl
 test('the screen list in the router matches the screens that exist', async () => {
   const files = await readdir(path.join(GUIDE_DIR, 'screens'));
   const modules = files.filter((f) => f.endsWith('.js'));
-  assert.equal(modules.length, 31, 'thirty-one screen modules (walk-look.js, the age, art style, colour, menu and logo pages, 2026-12-30; design-walk.js, the age rating, feeling, look and character, 2026-12-27; theme.js and starter.js, what it is about and the starter pack, 2026-12-21; assets.js, the initial-build assets question, 2026-12-16; direction.js, the creator’s own direction for the look, 2026-12-14; scope.js, why the game is made, 2026-12-10; document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
+  assert.equal(modules.length, 31, 'thirty-one screen modules (walk-look.js, the art style, colour, menu and logo pages, 2026-12-30; design-walk.js, the age rating, feeling, look and character, 2026-12-27; theme.js and starter.js, what it is about and the starter pack, 2026-12-21; assets.js, the initial-build assets question, 2026-12-16; direction.js, the creator’s own direction for the look, 2026-12-14; scope.js, why the game is made, 2026-12-10; document.js and downloads.js, the finished design document, 2026-12-08; business.js, the business case, 2026-12-07; style.js and scene-panel.js, the Style merge, 2026-12-07; Name your game 2026-12-05; profile.js, the team and AI screens, play.js, camera and controls, and looks.js, How you win and Part 2, 2026-12-06; route.js, the gameplay question route, 2026-12-07)');
 
   const app = await readFile(path.join(GUIDE_DIR, 'app.js'), 'utf8');
   for (const screen of ['home', 'scope', 'route', 'category', 'gametype', 'question', 'camera', 'controls', 'win', 'shape', 'brand', 'restriction', 'setting', 'tone', 'pictured', 'refs', 'lookpick', 'keepnever', 'styleguide', 'artfamily', 'artstyle', 'colours', 'look', 'light', 'characters', 'buildworld', 'menus', 'minimap', 'hud', 'hudcontents', 'finish', 'name', 'team', 'logic', 'assets', 'business', 'signoff', 'summary', 'experience', 'walkthrough', 'placeholder']) {
@@ -2474,4 +2474,16 @@ test("a creator's pick of team or time is kept, \"Not given\" included, and a gu
   const signoff = await readFile(path.join(GUIDE_DIR, 'screens', 'signoff.js'), 'utf8');
   assert.match(signoff, /'Best guess'/, 'a guess is marked on the page');
   assert.match(signoff, /\{ value: '', label: 'Not given' \}/, '"Not given" is still an option');
+});
+
+test('a data file whose request is lost is asked for again; one that answers no is not', async () => {
+  const { fetchAgain } = await import('../public/js/guide/data.js');
+  let n = 0;
+  const lost = async () => { n += 1; if (n < 3) throw new TypeError('Failed to fetch'); return { ok: true }; };
+  assert.equal((await fetchAgain('x', {}, { get: lost, waits: [1, 1, 1] })).ok, true);
+  assert.equal(n, 3);
+  n = 0;
+  assert.equal((await fetchAgain('x', {}, { get: async () => { n += 1; return { ok: false }; }, waits: [1] })).ok, false);
+  assert.equal(n, 1);
+  await assert.rejects(() => fetchAgain('x', {}, { get: async () => { throw new TypeError('Failed to fetch'); }, waits: [1] }));
 });

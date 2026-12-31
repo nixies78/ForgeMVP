@@ -2,8 +2,12 @@
  * foes.js - the enemies with a picture, for "Who you fight". The words for the first twelve are in monster-kinds.js; the rest are here.
  *   pic   concepts/_media/enemies/<pic>.webp: Forge's own quick AI drawings, not final art
  *   from  the lowest age rating it is offered at
+ *   group how "See all" sorts them (GROUPS)
+ * SUITS says which worlds and subjects each one belongs in; foesFor() picks the ones for a game, best first (2026-12-30, the owner: "only give us ones
+ * that would fit").
  */
-import { MONSTERS } from '../monster-kinds.js';
+import { MONSTERS, monstersFor } from '../monster-kinds.js';
+import { TONE_MOOD, worldMood } from '../look-match.js';
 
 export const FOE_DIR = 'concepts/_media/enemies';
 const PIC = { zombies: 'zombies', skeletons: 'skeletons', vampires: 'vampires', werewolves: 'werewolves', demons: 'demons', 'orcs-goblins': 'goblins', dragons: 'dragons', dinosaurs: 'dinosaurs', aliens: 'aliens', 'giant-monsters': 'giants', robots: 'robots', wolves: 'wildlife' };
@@ -22,14 +26,93 @@ export const FOES = [
   foe('elementals', 'Rock golems', 'Walking piles of stone held together by a light in the chest, slow and very heavy.', 'Slam the ground around them', 'tough', 3),
   foe('fire', 'Fire spirits', 'Living flames shaped like small people, brighter at the head and hands.', 'Leave a burning trail', 'shooter', 3),
   foe('ice', 'Ice spirits', 'Sharp, pale figures made of ice, with cold mist falling from their arms.', 'Slow you down when they touch you', 'shooter', 3),
-  foe('soldiers', 'Soldiers', 'Modern troops in matching kit and helmets, moving in small groups.', 'Take cover and shoot in bursts', 'shooter', 12, true),
+  foe('soldiers', 'Soldiers', 'Troops in matching plain kit and helmets, moving in small groups.', 'Take cover and shoot in bursts', 'shooter', 12, true),
   foe('future', 'Future soldiers', 'Armoured troopers with smooth helmets, glowing seams and strange weapons.', 'Advance together behind shields', 'shooter', 7, true),
   foe('heavies', 'Heavy gunners', 'Very large fighters in thick armour with a weapon nobody else could lift.', 'Walk forward and never stop firing', 'tough', 12, true),
-  foe('thugs', 'Street thugs', 'Rough gang members in jackets with the same badge, ready for trouble.', 'Come at you two at a time', 'grunt', 12, true),
+  foe('thugs', 'Street thugs', 'Rough gang members in the same kind of jacket, ready for trouble.', 'Come at you two at a time', 'grunt', 12, true),
   foe('mechs', 'Mechs', 'Two-legged war machines with a cockpit, thick arms and scuffed paint.', 'Stomp in and fire rockets', 'tough', 7),
   foe('vehicles', 'Tanks and turrets', 'Armoured vehicles and fixed guns that turn slowly to follow you.', 'Aim for a moment, then fire', 'tough', 7),
   foe('helis', 'Attack helicopters', 'Low-flying helicopters with a searchlight and a gun under the nose.', 'Circle above and sweep the ground', 'flyer', 7),
   foe('bear', 'Bears', 'Big, shaggy bears with heavy paws and small, angry eyes.', 'Rear up, then charge', 'tough', 3),
   foe('rats', 'Giant rats', 'Scruffy rats as big as a cat, with long tails and yellow teeth.', 'Swarm you in large packs', 'grunt', 3),
-  foe('bats', 'Bats', 'Ragged bats with wide wings and big ears, in a dark flapping cloud.', 'Dive at your head and fly off', 'flyer', 3)
+  foe('bats', 'Bats', 'Ragged bats with wide wings and big ears, in a dark flapping cloud.', 'Dive at your head and fly off', 'flyer', 3),
+  foe('guards', 'Guards', 'Watchful guards in plain dark coats with a lamp and a long stick.', 'Spot you, shout, then give chase', 'grunt', 3, true),
+  foe('police', 'Police officers', 'Officers in a plain dark uniform and cap, with a torch and a whistle.', 'Chase you and block your way', 'fast', 3, true),
+  foe('hunters', 'Hunters', 'Patient hunters in thick jackets and boots, with a net, rope and traps.', 'Lay traps, then close in', 'sneak', 3, true),
+  foe('townsfolk', 'Angry townsfolk', 'Ordinary people in everyday clothes, cross and waving brooms, pans and lanterns.', 'Crowd round you and drive you back', 'grunt', 3, true),
+  foe('workers', 'Workers', 'Strong workers in overalls and heavy gloves, with a big spanner or a crate.', 'Stand in your way and swing tools', 'tough', 3, true),
+  foe('pirates', 'Pirates', 'Weather-beaten pirates in striped shirts, sashes and patched coats.', 'Swing in close with a cutlass', 'fast', 3, true),
+  foe('cultists', 'Masked cultists', 'Silent followers in ragged dark cloaks and plain wooden masks, each with a strange green lamp.', 'Creep up and surround you', 'sneak', 7, true),
+  foe('rivals', 'Rival adventurers', 'Other explorers with packs, ropes and good boots, after the same thing as you.', 'Race you, then fight you for it', 'fast', 3, true)
 ];
+
+export const GROUPS = [['people', 'People'], ['monsters', 'Monsters'], ['animals', 'Animals'], ['machines', 'Machines'], ['magic', 'Magic']];
+/* Worlds that are alike, so a kind can name a whole sort. */
+const FANTASY = 'medieval-fantasy open-fantasy-world storybook-fairytale campaign-map tabletop moba-lane-arena underground-kingdom', GOTHIC = 'dark-gothic-fantasy gothic-mansion', PAST = 'ancient-classical viking-norse east-asian-historical age-of-sail wild-west';
+const TOWN = 'modern-city early-1900s-city retro-small-town', CALM = 'countryside-village seaside-town home-and-interiors school-campus micro-animal-kingdom', WILD = 'wilderness lost-ruins desert-and-badlands arctic-frozen tropical-island creature-region', TOY = 'cartoon-mascot-world toy-and-candy-land surreal-dreamscape ugc-hub-and-obby abstract-geometric';
+const WAR = 'military-warzone near-future-battlefield', SPACE = 'spaceship-and-station alien-planet', NEON = 'near-future-neon-city bright-future-city digital-cyberspace', PLANT = 'institutional-facility industrial-outdoors industrial-steampunk';
+/* id: [group, worlds, subjects, how people write it]. The monsters keep the worlds and words they have in monster-kinds.js, and may name more here. */
+const SUITS = {
+  zombies: ['monsters'], skeletons: ['monsters', GOTHIC], vampires: ['monsters'], werewolves: ['monsters'], demons: ['monsters'], 'orcs-goblins': ['monsters'], dragons: ['monsters'], dinosaurs: ['animals'], aliens: ['monsters'], 'giant-monsters': ['monsters'], robots: ['machines'], wolves: ['animals', WILD, 'pets-and-animal-care farming-and-gardening'],
+  knights: ['people', `${FANTASY} dark-gothic-fantasy`, 'knights-and-chivalry magic-and-wizards', 'knights?'],
+  bandits: ['people', `${FANTASY} ${PAST} wilderness desert-and-badlands countryside-village lost-ruins post-apocalypse`, 'outlaws-and-bounty-hunters treasure-hunting knights-and-chivalry survival-and-crafting farming-and-gardening', 'bandits?|outlaws?|thie(?:f|ves)|robbers?|raiders?'],
+  wizards: ['magic', `${FANTASY} dark-gothic-fantasy`, 'magic-and-wizards gods-and-mythology', 'wizards?|witch(?:es)?|mages?|sorcerers?'],
+  ghosts: ['magic', `${GOTHIC} storybook-fairytale surreal-dreamscape`, 'ghosts-and-paranormal spooky-halloween', 'ghosts?|haunt\\w*|spirits?|phantoms?'],
+  minotaurs: ['monsters', 'ancient-classical lost-ruins underground-kingdom medieval-fantasy', 'gods-and-mythology', 'minotaurs?|labyrinth'],
+  mutants: ['monsters', 'post-apocalypse institutional-facility hellscape', 'zombies-outbreak killers-and-creature-horror', 'mutants?|experiments?'],
+  spiders: ['animals', `${GOTHIC} underground-kingdom micro-animal-kingdom lost-ruins tropical-island wilderness countryside-village home-and-interiors`, 'spooky-halloween wildlife-and-nature killers-and-creature-horror farming-and-gardening pets-and-animal-care', 'spiders?|insects?|bugs?'],
+  slimes: ['monsters', `${FANTASY} ${TOY} creature-region micro-animal-kingdom`, 'magic-and-wizards monster-collecting mascot-platform-heroes farming-and-gardening sweets-and-fruit', 'slimes?|blobs?|goo'],
+  elementals: ['magic', `${FANTASY} lost-ruins desert-and-badlands industrial-outdoors`, 'magic-and-wizards gods-and-mythology treasure-hunting', 'golems?|rock monsters?|elementals?'],
+  fire: ['magic', 'hellscape underground-kingdom desert-and-badlands', 'magic-and-wizards emergency-services natural-disasters demons-and-occult', 'fires?|flames?|lava'],
+  ice: ['magic', 'arctic-frozen viking-norse', 'magic-and-wizards holidays-and-festivals natural-disasters', 'ice|frost|frozen|snow'],
+  soldiers: ['people', `${WAR} post-apocalypse`, 'war-military tactical-counter-terror battle-royale', 'soldiers?|troops?|army|armies|war|snipers?|nazis?'],
+  future: ['people', `near-future-battlefield ${SPACE} ${NEON}`, 'space-opera robots-and-ai alien-invasion', 'troopers?|future soldiers?|space marines?'],
+  heavies: ['people', WAR, 'war-military tactical-counter-terror battle-royale', 'heavy gunners?|heavies|riot'],
+  thugs: ['people', 'modern-city early-1900s-city near-future-neon-city', 'heist-and-crime detective-mystery combat-sports martial-arts-ninja superheroes', 'thugs?|gangs?|gangsters?|mobsters?|mafia|criminals?|crooks?'],
+  mechs: ['machines', `near-future-battlefield ${SPACE} ${NEON} industrial-steampunk`, 'robots-and-ai space-opera anime-power-battles', 'mechs?|war machines?'],
+  vehicles: ['machines', WAR, 'war-military tactical-counter-terror', 'tanks?|turrets?|artillery'],
+  helis: ['machines', WAR, 'war-military tactical-counter-terror heist-and-crime aviation', 'helicopters?|choppers?|gunships?'],
+  bear: ['animals', 'wilderness countryside-village viking-norse arctic-frozen storybook-fairytale', 'wildlife-and-nature survival-and-crafting fishing', 'bears?'],
+  rats: ['animals', `${CALM} ${GOTHIC} ${TOWN} underground-kingdom medieval-fantasy industrial-outdoors post-apocalypse`, 'pets-and-animal-care farming-and-gardening cooking-and-restaurants home-and-decor wildlife-and-nature shops-and-retail', 'rats?|mice|mouse|vermin'],
+  bats: ['animals', `${GOTHIC} underground-kingdom lost-ruins countryside-village`, 'spooky-halloween ghosts-and-paranormal wildlife-and-nature', 'bats?|caves?'],
+  guards: ['people', `${FANTASY} ${TOWN} ${PLANT} ${PAST} school-campus entertainment-venue bright-future-city`, 'heist-and-crime spies-and-espionage detective-mystery war-military tactical-counter-terror', 'guards?|prison|museum|sneak\\w*|stealth'],
+  police: ['people', `${TOWN} seaside-town near-future-neon-city`, 'heist-and-crime detective-mystery emergency-services racing spies-and-espionage', 'police\\w*|cops?|officers?|sheriffs?|heists?'],
+  hunters: ['people', `${WILD} countryside-village storybook-fairytale`, 'monster-hunting wildlife-and-nature survival-and-crafting dinosaurs pets-and-animal-care', 'hunters?|poachers?|trappers?|catchers?'],
+  townsfolk: ['people', `${CALM} ${TOWN} medieval-fantasy gothic-mansion`, 'farming-and-gardening shops-and-retail memes-and-absurd spooky-halloween school-life', 'villagers?|townsfolk|neighbou?rs?|farmers?|teachers?|parents?|crowds?|people'],
+  workers: ['people', `${PLANT} modern-city`, 'factories-and-engineering trades-and-repair transport-and-delivery cooking-and-restaurants shops-and-retail', 'workers?|builders?|miners?|factory|chefs?'],
+  pirates: ['people', 'age-of-sail tropical-island seaside-town', 'pirates treasure-hunting fishing', 'pirates?|smugglers?|ships?'],
+  cultists: ['people', `${GOTHIC} hellscape`, 'demons-and-occult killers-and-creature-horror detective-mystery ghosts-and-paranormal', 'cult\\w*|sects?|secret order|rituals?|worshippers?'],
+  rivals: ['people', `${WILD} ${FANTASY} ${TOY} stadium-and-arena racetrack-and-road competitive-arena-map`, 'treasure-hunting racing extreme-sports game-show-competition battle-royale monster-collecting ink-and-paint-battles', 'rivals?|explorers?|adventurers?|other players?|competitors?|teams?']
+};
+const list = (t) => (t ? t.split(' ') : []);
+for (const f of FOES) { const [group, worlds, subjects, words] = SUITS[f.id]; Object.assign(f, { group, settings: [...(f.settings || []), ...list(worlds)], themes: [...(f.themes || []), ...list(subjects)], words: f.words || words }); }
+
+/** Not in a bright or gentle game, unless the creator wrote about them. */
+const GRIM = new Set(['zombies', 'vampires', 'werewolves', 'demons', 'skeletons', 'mutants', 'cultists', 'soldiers', 'heavies', 'thugs', 'helis', 'vehicles', 'minotaurs']);
+/** In a real war or a real year: people, their machines and animals. */
+const TRUE = new Set(['soldiers', 'guards', 'vehicles', 'heavies', 'police', 'bandits', 'thugs', 'wolves', 'rats', 'pirates', 'knights', 'hunters']);
+/** To make up the numbers, for any world that is not clearly another sort. */
+const ANYWHERE = ['guards', 'rats', 'bandits', 'wolves', 'slimes', 'robots', 'hunters', 'spiders', 'rivals', 'townsfolk', 'bats', 'bear'], EARTHLY = ['guards', 'thugs', 'police', 'hunters', 'workers', 'rivals', 'townsfolk', 'bandits', 'rats', 'wolves'];
+const AHEAD = ['future', 'robots', 'mechs', 'guards', 'workers', 'mutants', 'slimes', 'giant-monsters', 'rivals'], BELOW = ['demons', 'fire', 'mutants', 'bats', 'spiders', 'minotaurs', 'elementals', 'ghosts', 'giant-monsters'];
+const fillers = (setting, people) => (people ? EARTHLY : `${SPACE} ${NEON} near-future-battlefield`.split(' ').includes(setting) ? AHEAD : `hellscape ${GOTHIC}`.split(' ').includes(setting) ? BELOW : ANYWHERE);
+const NO = '(?:no|not|never|without|zero|isn\'?t|aren\'?t|don\'?t want)\\s+(?:\\w+\\s+){0,2}?';
+export const BEST = 10;
+/**
+ * The kinds for this game: { best: at most ten, best first; rest: the others it may have; sure: the first one really suits it }. What they wrote about
+ * the enemy counts most, then the rest of their words, the subject and the place. ctx as monstersFor() takes it, with tone.
+ */
+export function foesFor(ctx = {}) {
+  const { foes = '', text = '', setting = null, themes = [], tone = null, age = null, history = false } = ctx;
+  const all = [foes, text].filter(Boolean).join('. '), people = !monstersFor(ctx).length;
+  const mood = (worldMood({ setting, themes }) || 0) + (TONE_MOOD[tone] || 0) / 2, gentle = mood >= 1 || Number(age) === 3;
+  const scored = FOES.map((f, i) => {
+    const has = (t) => new RegExp(`\\b(?:${f.words})\\b`, 'i').test(t), no = new RegExp(`\\b${NO}(?:${f.words})\\b`, 'i').test(all);
+    const named = !no && has(foes), said = !no && has(text), subject = themes.filter((t) => f.themes.includes(t)).length;
+    /* A game about people has people in it. A gentle one has nothing grim. */
+    const off = !named && !said && ((people && !['people', 'machines'].includes(f.group)) || (people && f.group === 'machines' && !subject) || (gentle && GRIM.has(f.id)));
+    return { f, i, named, out: no || (!named && !said && age && age < f.from) || (history && !named && !TRUE.has(f.id)), score: off ? 0 : (named ? 10 : 0) + (said ? 4 : 0) + Math.min(subject, 2) * 3 + (setting && f.settings.includes(setting) ? 2 : 0) + (people && f.group === 'people' && subject ? 1 : 0) - (mood > 0 && GRIM.has(f.id) ? 1.5 : 0) };
+  }).filter((x) => !x.out).sort((a, b) => b.score - a.score || a.i - b.i);
+  const best = scored.filter((x) => x.score > 0).slice(0, BEST);
+  for (const id of fillers(setting, people)) if (best.length < 8 || best.length === 9) { const x = scored.find((y) => y.f.id === id && !best.includes(y)); if (x && !(gentle && GRIM.has(id))) best.push(x); }
+  return { best: best.map((x) => x.f), rest: scored.filter((x) => !best.includes(x)).map((x) => x.f), sure: Boolean(best[0] && best[0].score >= 5) };
+}

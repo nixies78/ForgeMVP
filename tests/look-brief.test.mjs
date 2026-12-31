@@ -233,3 +233,45 @@ test('it is kept with the game, and an older game without one opens as it was', 
   assert.equal(L.briefOf({ lookText: LOOK }), null);
   assert.deepEqual(L.unknownLooks({ lookText: 'Zorb', lookBrief: L.cleanLookBrief({ titles: [], unknown: ['Zorb'] }, 'Zorb') }), ['Zorb']);
 });
+
+test('the art style is picked in two halves of one step; ours is one click, and keeps what the film looks like', async () => {
+  const { predecessor } = await import('../public/js/guide/state.js');
+  const g = walk({ post: () => reading(brief()) });
+  await g.actions.walkRead();
+  const asked = g.calls.length, ours = g.d.artStyle;
+  assert.equal(ours, brief().ids.style);
+  g.actions.walkStyle(ours);
+  assert.equal(g.state.walkStep, 'colour');
+  assert.deepEqual([g.d.confirmed.artStyle, g.d.confirmed.lookPick], [true, true]);
+  assert.equal(g.row('artStyle').answer, 'Stop-motion puppets', 'agreeing with the suggestion goes with the description, not against it');
+  /* A group, then a style in it: that is theirs, and colours nobody chose follow it. */
+  Object.assign(g.w, { palNow: { range: 'limited', name: 'x', c: [] } });
+  g.d.confirmed.palette = true;
+  g.actions.walkGo('found');
+  g.actions.walkStyleGroup('retro-3d');
+  assert.equal(W.walkStepOf(dataset, g.state), 'edit-artStyle');
+  assert.deepEqual(predecessor(dataset, g.state, lib), { screen: 'design', step: 'found' });
+  assert.equal(g.d.artStyle, ours, 'a group alone changes nothing');
+  g.actions.walkStyle('nineties-3d');
+  assert.deepEqual([g.state.walkStep, g.d.artStyle, g.d.artFamily, g.d.confirmed.palette, g.record().artStyle], ['colour', 'nineties-3d', 'retro-3d', false, 'nineties-3d']);
+  assert.equal(g.row('artStyle').answer, lib.looks.styles['nineties-3d'].label);
+  /* Colours they chose themselves stay. */
+  Object.assign(g.w, { palNow: { range: 'full' }, pal: { range: 'full', ids: { full: 'x' }, mine: [] } });
+  g.d.confirmed.palette = true;
+  g.actions.walkStyle('low-poly');
+  assert.equal(g.d.confirmed.palette, true);
+  assert.ok(!g.calls.slice(asked).some(([url, b]) => /sketch/.test(url) || b.who === 'world'), 'nothing is drawn');
+});
+
+test('one answer opened from "Here\'s your game" goes back there, from Done and from Back', async () => {
+  const { predecessor } = await import('../public/js/guide/state.js');
+  const g = walk({ post: () => reading(brief()) });
+  await g.actions.walkRead();
+  for (const step of ['edit-light', 'edit-fog', 'edit-finish', 'edit-characters', 'edit-setting', 'edit-subject', 'edit-cast', 'edit-art']) {
+    g.actions.walkEdit(step);
+    assert.equal(W.walkStepOf(dataset, g.state), step);
+    assert.deepEqual(predecessor(dataset, g.state, lib), { screen: 'route', step: 'review' }, step);
+    g.actions.walkNext();
+    assert.equal(g.state.walkStep, 'review', step);
+  }
+});

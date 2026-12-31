@@ -3,7 +3,8 @@
  *
  * A palette here is a list: dark, main, light, highlight, second, extra. The last three may be missing.
  * A picture is shown in one of three ways: 'full' (its own colours), 'limited' (every colour becomes one of the palette's) or
- * 'single' (greys, with one colour on the few things that were the most colourful).
+ * 'single' (greys, with one colour on the few things that were the most colourful). The ready-made pictures of screens.js carry their own
+ * panels for where a colour goes, so there it is never a guess.
  */
 export const C = (() => {
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
@@ -56,6 +57,20 @@ export const C = (() => {
       if (w > .02) unlab(L + (pop[0] - L) * w * .55, pop[1] * w, pop[2] * w, d, i); else unlab(L, 0, 0, d, i);
     }
   }
+  const ramp3 = (a, m, b, p = .5) => { const o = new Float32Array(768); for (let i = 0; i < 256; i++) { const t = i / 255, [u, v, k] = t < p ? [a, m, t / p] : [m, b, (t - p) / (1 - p)]; for (let j = 0; j < 3; j++) o[i * 3 + j] = u[j] + (v[j] - u[j]) * k; } return o; };
+  function paintParts(x, im, colours, w, h) {
+    const H = im.height / 3, get = (n) => { x.drawImage(im, 0, H * n, im.width, H, 0, 0, w, h); return x.getImageData(0, 0, w, h); }, T = get(0), R = get(1).data, B = get(2).data, d = T.data, q = parts(colours), P = labOf(q.danger), Q = labOf(q.pickup), ra = ramp3(labOf(q.dark), labOf(q.mid), labOf(q.light));
+    for (let i = 0; i < d.length; i += 4) { let r = R[i] / 255, b = B[i] / 255; const s = r + b; if (s > 1) { r /= s; b /= s; } const g = 1 - r - b, k = d[i] * 3; unlab(ra[k] * g + P[0] * r + Q[0] * b, ra[k + 1] * g + P[1] * r + Q[1] * b, ra[k + 2] * g + P[2] * r + Q[2] * b, d, i); }
+    x.putImageData(T, 0, 0);
+  }
+  /* Single colour: true black, white and grey, and one colour on a few things. The picture is two parts: how light it is, and where the colour goes. */
+  function paintPop(x, im, colours, w, h) {
+    const H = im.height / 2, get = (n) => { x.drawImage(im, 0, H * n, im.width, H, 0, 0, w, h); return x.getImageData(0, 0, w, h); }, T = get(0), K = get(1).data, d = T.data, pop = colours[3], P = pop && labOf(pop), ra = ramp3([.06, 0, 0], P || [.86, 0, 0], P ? [1, P[1] * .12, P[2] * .12] : [1, 0, 0]);
+    for (let i = 0; i < d.length; i += 4) { const g = d[i], m = K[i] / 255; if (m > .02) { const k = g * 3, r = [0, 0, 0]; unlab(ra[k], ra[k + 1], ra[k + 2], r, 0); for (let j = 0; j < 3; j++) d[i + j] = g + (Math.min(255, r[j]) - g) * m; } else d[i + 1] = d[i + 2] = g; }
+    x.putImageData(T, 0, 0);
+  }
+  /* A ready-made picture for one range (screens.js) is stored as panels of 16:9 under each other: three for limited, two for single. */
+  const panels = (im) => Math.round((im.height * 16) / (im.width * 9));
   const cache = new Map(); let plain = false;
   /* Draw src into the canvas. mode: 'full', 'limited' or 'single'. */
   async function paint(cv, src, colours, w, h, mode = colours ? 'limited' : 'full') {
@@ -63,8 +78,10 @@ export const C = (() => {
     const key = [src, colours ? colours.join() : '', mode, w].join('|'), want = cv._want = key; let made = cache.get(key);
     if (!made) {
       const im = await load(src); made = document.createElement('canvas'); made.width = w; made.height = h; const x = made.getContext('2d', { willReadFrequently: true });
-      const s = Math.max(w / im.width, h / im.height), draw = () => x.drawImage(im, (w - im.width * s) / 2, (h - im.height * s) / 2, im.width * s, im.height * s); draw();
-      if (colours) {
+      const s = Math.max(w / im.width, h / im.height), draw = () => x.drawImage(im, (w - im.width * s) / 2, (h - im.height * s) / 2, im.width * s, im.height * s), ready = { limited: 3, single: 2 }[mode], split = ready && panels(im) === ready;
+      if (split) { try { (mode === 'single' ? paintPop : paintParts)(x, im, colours || [], w, h); } catch { x.clearRect(0, 0, w, h); x.drawImage(im, 0, 0, im.width, im.height / ready, 0, 0, w, h); } }
+      else draw();
+      if (colours && !split) {
         try { if (plain) throw 0; const id = x.getImageData(0, 0, w, h); (mode === 'single' ? gradeOne : grade)(id.data, measure(src, id.data), colours); x.putImageData(id, 0, 0); }
         catch { plain = true; const r = roles(colours); x.filter = 'grayscale(1) contrast(1.1)'; draw(); x.filter = 'none'; if (mode !== 'single') { x.globalCompositeOperation = 'color'; x.fillStyle = r.main; x.fillRect(0, 0, w, h); x.globalCompositeOperation = 'source-over'; } }
       }

@@ -213,25 +213,24 @@ test('the page starts from the enemies they wrote about, but not from one big vi
   for (const cast of ['The Robot King', 'Friendly villagers', 'Enemies']) assert.equal(start(cast).w.mobOwn, '', cast);
 });
 
-test('a monster off the set list: picked like the rest, and nothing on the page moves for it', async () => {
-  const g = walk('Doom but with updated graphics', { answers: [{ ok: true, ideas: MOBS }] });
+test('a ready-made kind: picked like the rest, and nothing on the page moves for it', () => {
+  const g = walk('Doom but with updated graphics');
   g.actions.walkMobsStart();
-  await g.actions.walkIdeas('mobs');
-  const order = () => g.actions.walkMonsters().map((m) => m.id);
-  const first = order(), ideas = JSON.stringify(g.w.mobIdeas.list), m = g.actions.walkMonsters()[0];
-  assert.ok(first.length >= 9);
+  const order = (x = g) => x.actions.walkFoes().best.map((m) => m.id), first = order(), m = g.actions.walkFoes().best[0];
+  assert.ok(first.length >= 8);
   g.actions.walkMobPick({ title: m.label, text: m.text, does: m.does, job: m.job, kind: m.id });
   g.actions.walkPerson('mobs', 'Tall mops that slap you with wet strings');
-  g.actions.walkIdeasCheck('mobs');
-  assert.deepEqual([order(), JSON.stringify(g.w.mobIdeas.list), g.w.mobs[0].kind], [first, ideas, m.id]);
+  assert.deepEqual([order(), g.w.mobs[0].kind, g.calls.length], [first, m.id, 0], 'and nothing is asked of the AI');
   const doc = W.mobsOf(g.state).find((x) => x.name === m.label);
   assert.deepEqual([doc.look, doc.does, doc.kind], [m.text, m.does, m.id]);
   g.actions.walkMobPick(g.w.mobs[0]);
   assert.equal(g.w.mobs.length, 0);
   g.actions.walkPerson('mobs', 'Corrupt police officers');
-  assert.deepEqual(order(), [], 'people only, so no list next time');
-  assert.deepEqual(walk('a ww2 shooter on omaha beach').actions.walkMonsters(), []);
-  assert.ok(!walk('You are a zombie. Bite your way through the city, chased by hunters').actions.walkMonsters().some((x, i) => i === 0 && x.id === 'zombies'), 'who you are is not who you fight');
+  assert.equal(order()[0], 'police', 'written here, so it is first next time');
+  assert.ok(!order().includes('zombies'));
+  const war = walk('a ww2 shooter on omaha beach').actions.walkFoes();
+  assert.ok([...war.best, ...war.rest].every((x) => x.id !== 'zombies' && x.id !== 'future'), 'a real war has nobody made up in it');
+  assert.notEqual(order(walk('You are a zombie. Bite your way through the city, chased by hunters'))[0], 'zombies', 'who you are is not who you fight');
 });
 
 test('the ideas know who the player is, and picks stay when four more come', async () => {

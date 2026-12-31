@@ -136,7 +136,7 @@ const LOOK = `(() => { const t = (e) => (e ? e.innerText.replace(/\\s+/g, ' ').t
     cards: all('.g-ask-card').map((c) => ({ id: c.dataset.value || c.dataset.place, label: t(c.querySelector('.g-ask-label')), on: c.getAttribute('aria-pressed') === 'true', guess: t(c.querySelector('.g-ask-guess')) })),
     tiles: all('.g-review-tile').map((x) => ({ key: x.dataset.tile, id: x.dataset.id || null, label: t(x.querySelector('.g-review-title')), answer: t(x.querySelector('.g-review-answer')), guess: x.classList.contains('is-guess') })),
     rows: all('.g-review-row').map((x) => { const q = (s) => (x.querySelector(s) || {}).textContent || ''; return { key: x.dataset.row, label: q('.g-review-row-label'), answer: q('.g-review-row-answer'), source: q('.g-review-row-source') }; }),
-    looks: all('.g-walk-look').map((x) => ({ id: x.dataset.look, label: t(x.querySelector('.g-walk-look-name')) })) }); })()`;
+    looks: all('.g-walk-look').map((x) => ({ id: x.dataset.look, label: t(x.querySelector('.g-walk-look-name') || x) })) }); })()`;
 
 async function play(g, { base, room, ...at }) {
   const b = await openWindow(at);
