@@ -222,10 +222,14 @@ function mount() {
   const tab = el('button', { class: 'tab', type: 'button', 'aria-expanded': 'false', text: 'Feedback', onclick: () => open() });
   const name = el('input', { type: 'text', maxlength: '60', placeholder: 'e.g. Ed or Flavio', autocomplete: 'name' });
   name.value = storage.get(NAME_KEY) || '';
+  /* Remembered as it is typed (2026-12-08): saving only when a note sent meant a name typed before a failed send, or
+   * before moving to another page, had to be typed again. The review page reads the same key. */
+  name.addEventListener('input', () => storage.set(NAME_KEY, name.value.trim()));
   const text = el('textarea', { maxlength: '4000', placeholder: 'What should change? Be as specific as you like: "make this image warmer", "this question needs a second option"…' });
   const targetBox = el('div', { class: 'target', hidden: true });
   const forReview = el('input', { type: 'checkbox' });
   forReview.checked = storage.get(REVIEW_KEY) !== 'false';
+  forReview.addEventListener('change', () => storage.set(REVIEW_KEY, String(forReview.checked)));
   const send = el('button', { class: 'btn primary', type: 'button', text: 'Send', onclick: () => submit() });
   const status = el('p', { class: 'status', role: 'status' });
   const ctxList = el('ul');

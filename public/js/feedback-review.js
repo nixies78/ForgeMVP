@@ -37,6 +37,9 @@ let state = { items: [], counts: {}, filter: 'review' };
 
 $('who').value = store.get(NAME_KEY);
 $('code').value = store.get(CODE_KEY);
+/* The name is remembered as it is typed (2026-12-08), the same key the pop-out on every page uses, so a name given on
+ * either is already there on the other. The team code is still kept only when "Open" is pressed. */
+$('who').addEventListener('input', () => store.set(NAME_KEY, $('who').value.trim()));
 $('auth').addEventListener('submit', (e) => {
   e.preventDefault();
   store.set(NAME_KEY, $('who').value.trim());
