@@ -40,7 +40,7 @@ export function nineFor(f) {
 }
 
 const part = (k, v) => (v ? `${k}: ${v}\n` : '');
-export const factLines = (o) => `GAME NAME (exact): ${o.name}\n${part('WHAT IT IS', o.about || 'not said; work it out from the name')}${part('FEELING', o.feel)}${part('PLACE', o.world)}${part('LOOK', o.look)}${part('PLAYER', o.player)}${part('ENEMIES', o.foes)}`;
+export const factLines = (o) => `GAME NAME (exact): ${o.name}\n${part('WHAT IT IS', o.about || 'not said; work it out from the name')}${part('KIND OF GAME', o.kind)}${part('WHY IT HAS THIS NAME (what the logo should make people feel or guess)', o.why)}${part('FEELING', o.feel)}${part('PLACE', o.world)}${part('LOOK', o.look)}${part('PLAYER', o.player)}${part('ENEMIES', o.foes)}`;
 
 const light = (h) => { const v = [1, 3, 5].map((i) => { const x = parseInt(h.slice(i, i + 2), 16) / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] + 0.05) / 0.0553; };
 /** A palette in words: dark, main, light, highlight, second, extra. */

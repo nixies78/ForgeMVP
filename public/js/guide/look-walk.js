@@ -5,7 +5,7 @@
  * Kept on design.walk, so it is saved with the game:
  *   pal    { range, ids: { full, limited, single }, mine: [{ id, range, name, c }] }
  *   menus  { skin, layout, parts: { 'play:shooter:map': true }, titleLook }
- *   logo   { sets: [{ kind, name, from, change, items: [{ src, idea }] }], at, pick: { set, i }, src, name, finished }
+ *   logo   { asked: names the nine were drawn for by themselves, job: { id, step, name, change } while one is being drawn, sets: [{ kind, name, from, change, items: [{ src, idea }] }], at, pick: { set, i }, src, name, finished }
  * A guess is never kept, only a pick, so a changed answer above still moves the guesses.
  */
 import { eightRoles, lookModel, mineOf, paletteNow, rangeOf, skinOf } from '../look/model.js';
@@ -34,6 +34,8 @@ export function lookActions(ctx, on, { redraw }) {
   const logo = () => { const w = walkOf(state); return (w.logo = w.logo || { sets: [], at: 0 }); };
   const now = () => { const c = colourChoices(ctx.lib, state, on.record()), w = walkOf(state), range = rangeOf(w, state.design.artStyle); return { range, kit: c.kit, ...paletteNow(ctx.lib, state.design, w, range, c.first) }; };
   let busy = null;
+  /** The drawing goes on while they are on another page, and leaves that page alone. */
+  const here = () => state.screen === 'design' && state.walkStep === 'logo';
 
   /** The palette on the page becomes the game's own: Forge's by its name, any other as eight colours of their own. */
   const keep = () => {
@@ -45,7 +47,7 @@ export function lookActions(ctx, on, { redraw }) {
   };
   const settled = (soft) => { keep(); on.save(); if (!soft) redraw(); };
 
-  return {
+  const actions = {
     /* --- colours --- */
     walkRange(id) { if (!RANGES[id]) return; pal().range = id; state.palFilter = null; state.palDraft = null; settled(); },
     walkPalette(id) { const { range } = now(); pal().ids[range] = id; pal().range = range; settled(); },
@@ -77,8 +79,9 @@ export function lookActions(ctx, on, { redraw }) {
     /* --- the logo --- */
     walkLogoStatus() {
       if (state.logos) return;
-      state.logos = { on: false };
-      on.getJson('/api/logo').then((r) => { state.logos = { on: Boolean(r && r.on) }; if (state.logos.on && state.screen === 'design') redraw(); }).catch(() => {});
+      state.logos = { on: false, asking: true };
+      const known = (yes) => { state.logos = { on: yes }; if (here()) redraw(); };
+      Promise.resolve(on.getJson('/api/logo')).then((r) => known(Boolean(r && r.on)), () => known(false));
     },
     walkLogoBusy: () => busy,
     walkLogoShow(at) { logo().at = at; on.save(); redraw(); },
@@ -92,23 +95,48 @@ export function lookActions(ctx, on, { redraw }) {
     },
     walkLogoNone() { const l = logo(); delete l.pick; delete l.src; on.touched(); on.save(); redraw(); },
 
+    /**
+     * They are on the page: the nine are drawn once for a name, without a press. Coming back, a reload or Back never draws again: what was going on is
+     * picked up, and a new name is offered new ones by a button. Returns what is going on: 'draw', 'resume' or ''.
+     */
+    walkLogoArrive(body) {
+      const l = logo(), name = String(state.gameName || '').trim();
+      if (busy || !name || !state.logos || !state.logos.on) return '';
+      const later = (fn) => { Promise.resolve().then(fn); };
+      if (l.job) { const j = l.job; later(() => actions.walkLogoDraw(j.step, {}, { change: j.change, resume: j })); return 'resume'; }
+      /* Whoever has a logo already, from before this page, is not charged for nine others. */
+      if ((l.asked || []).length || (l.sets || []).length || l.src) return '';
+      l.asked = [name];
+      on.save();
+      later(() => actions.walkLogoDraw('nine', body));
+      return 'draw';
+    },
+
     /** step: 'nine', 'more' (from the one they picked, with the change they asked for) or 'finish'. Each is shown the moment it is drawn. */
-    async walkLogoDraw(step, body, { change = '' } = {}) {
+    async walkLogoDraw(step, body, { change = '', resume = null } = {}) {
       if (busy) return;
-      const l = logo(), name = String(state.gameName || '').trim(), mine = busy = { step, name, ideas: [], got: [], wrong: {}, t: Date.now() };
-      state.logoWhy = null; redraw();
+      const l = logo(), name = resume ? resume.name : String(state.gameName || '').trim(), mine = busy = { step, name, ideas: [], got: [], wrong: {}, t: resume ? resume.t || Date.now() : Date.now() };
+      const id = resume ? resume.id : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      l.job = { id, step, name, change, t: mine.t };
+      if (step === 'nine') l.asked = [...new Set([...(l.asked || []), name])].slice(-20);
+      on.save();
+      const design = state.design, draw = () => { if (here() && state.design === design) redraw(); };
+      state.logoWhy = null; draw();
       let last = null;
-      try {
-        const r = await fetch('/api/logo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, name, change, ...body }) });
+      /* A connection that is cut (a reload, a laptop asleep) is not the end of the drawing: the job stays on the save, so the page that comes back picks it
+         up, and a page that is still here picks it up itself. What was half done is never kept as if it was all of it. */
+      for (let go = 0; go < 4 && !last; go += 1) { if (go) await new Promise((done) => { setTimeout(done, ctx.logoWait || 1500); }); try {
+        const r = await fetch('/api/logo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ step, name, change, ...body, job: id, ...(resume || go ? { resume: true } : {}) }) });
         const lines = r.body.getReader(), read = new TextDecoder(); let rest = '';
         const take = async (line) => {
           if (!line.trim()) return;
           const x = JSON.parse(line);
-          if (x.ideas) { mine.ideas = x.ideas; redraw(); } else if (x.wrong) { mine.wrong[x.i] = true; redraw(); } else if (x.i !== undefined) { mine.got[x.i] = x.image ? await cutLogo(x.image, step === 'finish' ? 1600 : 1000).catch(() => null) : null; delete mine.wrong[x.i]; if (ctx.onLogo) ctx.onLogo(mine); else redraw(); } else last = x;
+          if (x.ideas) { mine.ideas = x.ideas; draw(); } else if (x.wrong) { mine.wrong[x.i] = true; draw(); } else if (x.i !== undefined) { mine.got[x.i] = x.image ? await cutLogo(x.image, step === 'finish' ? 1600 : 1000).catch(() => null) : null; delete mine.wrong[x.i]; if (ctx.onLogo && here()) ctx.onLogo(mine); else draw(); } else last = x;
         };
         for (;;) { const { done, value } = await lines.read(); rest += done ? '' : read.decode(value, { stream: true }); const all = rest.split('\n'); rest = done ? '' : all.pop(); for (const line of all) await take(line); if (done) break; }
-      } catch { last = null; }
+      } catch { last = null; } }
       busy = null;
+      delete l.job;
       if (!last || last.ok === false) state.logoWhy = (last && last.reason) || 'failed';
       const got = mine.got.filter(Boolean);
       if (got.length && step === 'finish') { Object.assign(l, { src: got[0].large, name, finished: true }); state.logoFull = got[0].full; on.touched(); } else if (got.length) {
@@ -117,7 +145,8 @@ export function lookActions(ctx, on, { redraw }) {
         state.logoLarge = { ...(state.logoLarge || {}), [l.sets.length]: mine.got.map((x) => x && x.large) };
         on.touched();
       }
-      on.save(); redraw();
+      on.save(); draw();
     }
   };
+  return actions;
 }

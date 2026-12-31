@@ -5,7 +5,7 @@
  */
 import { heroOf, isGroup } from './who-plays.js';
 import { cap, sentences } from './own-words.js';
-import { isOpen, pitchOf, stillOpen } from './own-game.js';
+import { TO_DECIDE, isOpen, isToDecide, pitchOf, stillOpen } from './own-game.js';
 
 const lowFirst = (t) => (t ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 const dot = (t) => (t ? (/[.!?…]["')\]]?$/.test(t.trim()) ? t.trim() : `${t.trim()}.`) : '');
@@ -16,12 +16,13 @@ export const typeOf = (own, sheet) => (sheet && sheet.typeLabel ? cap(sheet.type
 
 /** The rows of "Rules of play": who, how long, how it ends, then every answer that somebody gave or the named game settles. */
 export function ruleRows(own, sheet) {
-  const rows = [['Players', `${own.players || 'Not decided yet'}${own.players && isOpen(own, 'players') ? ' (a guess: this is still open)' : ''}`]];
+  const rows = [['Players', `${own.players || 'Not decided yet'}${own.players && isOpen(own, 'players') && !isToDecide(own, 'players') ? ' (a guess: this is still open)' : ''}`]];
   if (own.sides) rows.push(['Sides', own.sides]);
   rows.push(['How long', own.session || 'Not decided yet']);
   if (own.view) rows.push(['View', own.view]);
   rows.push(['Controls', own.said.oneButton && !(sheet && /one button/i.test(sheet.controls || '')) ? 'One button, and nothing else.' : (sheet && sheet.controls) || own.control || 'Not decided yet']);
-  const win = (sheet && sheet.win) || stillOpen(own, 'win', own.win), lose = (sheet && sheet.lose) || stillOpen(own, 'lose', own.lose);
+  const row = (k, topic) => (isToDecide(own, topic) ? stillOpen(own, topic, own[k]) : (sheet && sheet[k]) || stillOpen(own, topic, own[k]));
+  const win = row('win', 'win'), lose = row('lose', 'lose');
   if (win) rows.push([own.noWin ? 'How it ends' : 'Win', dot(win)]);
   if (lose) rows.push(['Lose', dot(lose)]);
   return rows;
@@ -92,6 +93,21 @@ export function openQuestions(own, list) {
   const left = ((own && own.leftOpen) || []).map((x) => x.question);
   const same = (a, b) => { const x = words(a), y = words(b), n = [...x].filter((w) => y.has(w)).length; return x.size > 0 && n >= Math.min(x.size, y.size) * 0.7; };
   return [...left, ...list.filter((q) => !left.some((l) => same(l, q)))];
+}
+
+/** Fights that go one battle at a time: what somebody has to build, in place of anything that walks around. Only suggestions, unless they said it. */
+export function battleBlock(own, sheet = null) {
+  if (!own || !own.battles) return null;
+  const turn = own.answer('turnOrder'), theirs = own.asked.find((x) => x.topic === 'turn'), firm = Boolean(turn && turn.from !== 'guess');
+  const line = (t) => `${t} (a suggestion)`;
+  /* The rules written for this game may say it already: then the general way is not set beside them. */
+  const ruled = (re) => ((sheet && sheet.rules) || []).some((r) => re.test(`${r.title}. ${r.line}`));
+  return { type: 'titled', title: 'How a battle goes', items: [
+    { title: 'Who takes turns', line: theirs ? dot(theirs.answer) : isToDecide(own, 'turn') ? `${TO_DECIDE}.` : turn ? `${turn.value.replace(/[.\s]+$/, '')}${firm ? '.' : ' (a suggestion).'}` : line('You take your turn, then each opponent takes one.') },
+    ruled(/\b(?:pattern|in (?:this|a fixed|a set) order|cycles?|picks? (?:its|their|a) (?:next )?(?:move|attack))\b/i) ? null : { title: 'How an opponent picks its move', line: line('Give each one two to four moves and an order that repeats. Players learn it, and it is quick to build.') },
+    ruled(/\bintents?\b|\bnext (?:move|attack|turn)\b[^.]*\b(?:shown?|see|icon|above)|\b(?:shows?|see|icon|above)\b[^.]*\b(?:next|will do|plans?)\b/i) ? null : { title: 'Do players see it coming', line: line('Yes. Show what each opponent will do next, and how hard, before the player chooses.') },
+    { title: 'What they do not need', line: own.roams ? 'In a battle they stay where they are. They only move around between battles.' : 'They stay where they are. There is no roaming, no chasing and no pathfinding to build.' }
+  ].filter(Boolean) };
 }
 
 /** How each system works: the heart of the document. */
@@ -188,16 +204,14 @@ const FACE_WORDS = /\b(?:(?:from|by|read(?:s|ing)?|watch(?:es|ing)?|tell|see|kno
 /** Does playing it depend on reading a face? */
 export const readsFaces = (record) => FACE_WORDS.test([record.desc, record.castText, record.playText, record.heroText, record.signature, ...(record.ideaHow || []).map((x) => x.answer), ...(record.people || []).flatMap((p) => [p.who, p.look])].filter(Boolean).join(' . '));
 export const FACES_LINE = 'This game is about reading a face, and a character you bring into UEFN has no moving face. A way round it: make one finished face for each feeling and swap them, and let the colour, the way the body moves and the sound say the same thing. Try this first, with one character and two feelings, before anything else is built.';
-/** One image prompt for each of the ones they have, in the creator's words. */
+/** One image prompt for each of the ones they have, in the creator's words. The everyday enemies have none: they come from an asset pack (gdd-pro.js). */
 export function castPrompts(record, own, prompts) {
   const said = (name, look) => [name, look].filter(Boolean).join(': ').replace(/[.\s]+$/, '').slice(0, 260);
   const swap = (text, who) => text.replace(/^A (?:common enemy from this game|character the creator adds to this game \(not the player's own Fortnite outfit\))/, () => who);
-  const foes = own.noFoes ? [] : (record.enemies || []).filter((x) => x.look || x.name).slice(0, 4);
   const people = (record.people || []).filter((x) => x.look || x.who || x.name).slice(0, 4);
   const hero = String(record.heroText || record.playText || '').trim();
   return [
     ...(hero ? [{ title: 'The player\'s character', line: swap(prompts.character, said('', hero)) }] : []),
-    ...foes.map((x) => ({ title: x.name || 'Who you are up against', line: swap(prompts.enemy, said(x.name, x.look)) })),
     ...people.map((x) => ({ title: x.name || 'Somebody you meet', line: swap(prompts.character, said(x.name, x.look || x.who)) }))
   ];
 }

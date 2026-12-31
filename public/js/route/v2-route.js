@@ -558,19 +558,20 @@ export function settleRoute(arch, a) {
 /**
  * Two answers that cannot both be true (facts.js CONTRADICTIONS): the one that is only a guess gives way. An answer the creator gave,
  * or their words say, is never touched; when only those disagree, both stand and the review screen shows them. (One player on their own
- * settles more than a few words the AI read as "each side wins its own way", so there only a picked answer stands.)
+ * settles more than a few words the AI read as "each side wins its own way", so there only a picked answer stands. The same for a rule that is
+ * `mild`: it says better what the same words mean.)
  */
 function agree(arch, a) {
   const v = a.v2;
   const known = new Map(allQuestions(arch.qdata, v.pack).map((q) => [q.key, q]));
   for (let pass = 0; pass < 4; pass += 1) {
     const now = v2Resolve(arch, a).effective;
-    const ctx = contextFor((kindOf(a) || {}).id, bothBoxes(a), a.band === 'solo');
+    const ctx = { ...contextFor((kindOf(a) || {}).id, bothBoxes(a), a.band === 'solo'), battles: Boolean(v.battles) };
     let changed = false;
     for (const c of CONTRADICTIONS) {
       if (!c.bad(now, ctx)) continue;
       const fix = Object.entries(c.fix(now, ctx)).filter(([k]) => known.has(k) && now[k] !== undefined);
-      if (!fix.length || !c.adds && fix.some(([k, val]) => (c.id.startsWith('solo-') ? ['you'] : ['you', 'said']).includes(sourceOf(a, k)) && JSON.stringify(list(val)) !== JSON.stringify(list(now[k])))) continue;
+      if (!fix.length || !c.adds && fix.some(([k, val]) => (c.mild || c.id.startsWith('solo-') ? ['you'] : ['you', 'said']).includes(sourceOf(a, k)) && JSON.stringify(list(val)) !== JSON.stringify(list(now[k])))) continue;
       for (const [k, val] of fix) {
         const q = known.get(k);
         const ids = list(val).filter((x) => q.answers.some((o) => o.id === x));
@@ -1048,6 +1049,7 @@ export const gameNameOf = (known) => (known ? known.name || String(known.id || '
 export function settleDescribed(arch, a, { text = bothBoxes(a), read = null } = {}) {
   const v = v2Of(a);
   v.auto = true;
+  v.battles = true;
   v.conf = v.conf && typeof v.conf === 'object' ? v.conf : {};
   const ok = Boolean(read && read.ok !== false && !read.reason);
   /* From here on every game is spelled out ("mario cart" is Mario Kart); what they typed stays as it is in the design. */

@@ -42,7 +42,7 @@ export const TILE_TEXT = {
   hero: { set: 'One set character', pick: 'Pick from a few', team: 'A team you swap between', make: 'Make your own', none: 'No character' },
   story: { none: 'No set story', some: 'A world with some story', main: 'One story, your own route', set: 'A set story, in order' },
   worldMaking: { handmade: 'Built by hand', shuffled: 'Hand-built, shuffled', generated: 'New every time', 'generated-once': 'Made once, then explored', daily: 'A new one each day' },
-  enemies: { chase: 'Chase and attack', paths: 'Follow set paths', senses: 'See and hear you', director: 'Sent when it gets quiet', townsfolk: 'Townsfolk', rivals: 'Computer rivals', units: 'Your own units' },
+  enemies: { chase: 'Chase and attack', battles: 'One battle at a time', paths: 'Follow set paths', senses: 'See and hear you', director: 'Sent when it gets quiet', townsfolk: 'Townsfolk', rivals: 'Computer rivals', units: 'Your own units' },
   growth: { pick: 'Choose a reward', levels: 'Level up', 'unlock-moves': 'Unlock new moves', gear: 'Better gear', deck: 'A changing deck' },
   'solo-shooter.fights': { arenas: 'Arenas, wave by wave', corridors: 'Corridors and set pieces' },
   'solo-shooter.secrets': { keys: 'Keys, doors and secrets' },

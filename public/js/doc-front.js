@@ -4,6 +4,7 @@
  * guide/app.js, everything they are made of is here. Pure: no DOM, no network.
  */
 import { lookForWriters } from './look-words.js';
+import { doesOf } from './enemy-jobs.js';
 import { ownFactsText, ownGame } from './own-game.js';
 import { ratingLabel } from './age-rating.js';
 import { heroOf } from './who-plays.js';
@@ -19,10 +20,10 @@ export function sheetAsk(record, dataset) {
   return {
     ownText: ownFactsText(own), name: record.name || '', desc: record.desc || '', playsLike: record.playsLike || '', world: record.worldText || record.settingText || '',
     hero: hero === 'none' ? 'nobody: there is no character on screen' : record.playText || '', cast: record.castText || '', look: lookForWriters(record), feel: record.feelText || String(record.tone || '').replace(/-/g, ' '),
-    age: record.ageBand ? ratingLabel(record.ageBand) || '' : '', people: (record.people || []).map((p) => line(p.title || p.name, p.text || p.who, p.look)), enemies: (record.enemies || []).map((e) => line(e.name || e.title, e.look || e.text, e.does)),
+    age: record.ageBand ? ratingLabel(record.ageBand) || '' : '', people: (record.people || []).map((p) => line(p.title || p.name, p.text || p.who, p.look)), enemies: (record.enemies || []).map((e) => line(e.name || e.title, e.look || e.text, doesOf(e, own.battles))),
     crowd: (record.crowd || {}).who || '', boss: own.noFoes ? '' : record.foeText || '', build: LOGIC[record.logicBy] || '', devices: Object.keys(dataset.deviceLibrary || {}), romance: record.romance === true, changes: record.changes || [],
     /* Only when there are any: a document written before this page is not written again for nothing. */
-    ...((record.ideaHow || []).length ? { idea: record.ideaHow } : {})
+    ...((record.ideaHow || []).length ? { idea: record.ideaHow } : {}), ...((record.clicked || []).length ? { clicked: record.clicked } : {})
   };
 }
 

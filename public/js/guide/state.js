@@ -24,7 +24,7 @@ import { skipsScreen, isLight, depthFor } from '../project-scope.js';
 import { RATING_GUESS } from '../age-rating.js';
 import { connectRoute, looksLikeRoute, RouteEngine as RE } from '../route/apply.js';
 import { romanceIn } from './scene.js';
-import { gapAnswers, ideaAnswers, leftOpen } from '../idea-how.js';
+import { clickedIn, gapAnswers, ideaAnswers, leftOpen } from '../idea-how.js';
 import { lookGiven } from './world-pic.js';
 import { genderOf, heroOf } from '../who-plays.js';
 import { crowdShown, meets, mobsOf, peopleOf, realHistory, walkMain, walkShare, walkSteps, walkStepOf } from './walk.js';
@@ -316,6 +316,8 @@ export function recordFromState(state) {
     ...(romanceIn(d) ? { romance: true } : {}),
     /* "How does it work?": what they answered about the special idea. */
     ...(!isRealBrand(state.brandKey) && ideaAnswers(d).length ? { ideaHow: ideaAnswers(d) } : {}),
+    /* Suggestions they clicked for the place and the player: theirs to have, but scenery. Only for documents made since that is told apart. */
+    ...(!isRealBrand(state.brandKey) && ((d.walk || {}).how || {}).v === 4 && clickedIn(d).length ? { clicked: clickedIn(d) } : {}),
     /* The gaps they were asked about: their answers, and what they left open. */
     ...(gaps.length ? { asked: gaps.map(({ i, ...x }) => x) } : {}),
     ...(!isRealBrand(state.brandKey) && leftOpen(d).length ? { leftOpen: leftOpen(d) } : {}),
@@ -346,6 +348,8 @@ export function recordFromState(state) {
     lookBrief: d.lookBrief || null,
     artText: d.artText || null,
     name: state.gameName || '',
+    /* Why it has that name; not when it was renamed since. */
+    ...(state.gameName && String(d.nameWhy || '').trim() && d.nameWhyFor === state.gameName ? { nameWhy: d.nameWhy.trim() } : {}),
     experienceLevel: state.experienceChosen ? state.experienceLevel : null,
     purpose: d.purpose || null,
     timeline: d.timeline || null,
@@ -739,7 +743,7 @@ export function walkthroughSteps(experienceLevel, allSteps) {
  * Each item is `{ label, href }`; the last one has no href because it is where you already are.
  */
 /** The part of the guide each screen belongs to (2026-12-06): Part 1 How it plays, Brand, Part 2 How it looks, Part 3 Finish. */
-export const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'Set the scene', found: 'Art style', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', 'mobs-sketch': 'Enemy sketches', foe: 'Boss', 'foe-sketch': 'Boss sketches', crowd: 'Who you see most', 'crowd-sketch': 'Sketches', people: 'People', 'people-sketch': 'Sketches of people', idea: 'Last questions', menus: 'Menus and HUD', name: 'Title and logo' };
+export const WALK_TITLES = { age: 'Age rating', feel: 'Feeling', world: 'Set the scene', found: 'Art style', colour: 'Colours', hero: 'Character', sketch: 'Sketches', fight: 'Enemies', mobs: 'Enemies', foe: 'Boss', 'foe-sketch': 'Boss sketches', crowd: 'Who you see most', 'crowd-sketch': 'Sketches', people: 'People', 'people-sketch': 'Sketches of people', idea: 'Last questions', menus: 'Menus and HUD', name: 'Title', logo: 'Logo' };
 const FOE_TITLES = { rival: ['Rival', 'Rival sketches'] };
 const walkTitle = (dataset, state) => {
   const step = walkMain(walkStepOf(dataset, state));

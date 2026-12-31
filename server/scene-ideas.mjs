@@ -187,7 +187,7 @@ export function buildScenePrompt(ask) {
       : 'open: "Where does it happen?". They have not said where, so the choices are places, far apart from each other, that suit what you do in the game.',
     'where: six answers to that question, as far apart as they can be. A choice only counts if picking it changes at least THREE of these: who lives there, what players do all day, what the danger is, the mood, what gets built. Two that differ only in weather, scenery, decoration or one odd detail are the same choice: drop one and think again.',
     'RANGE, so that they are not six versions of one idea. "works" says where the grip of the place comes from: "place" (the ground itself, the elements, machines, beasts), "people" (society: who rules, ranks, work, trade, families, rivals; or simply the others you are stuck with), "mind" (inside each person: memory, guilt, wishes, dreams, a life that is almost their own). Two of each. The first row is the version everybody expects, said plainly; at least two of the others would surprise a friend.',
-    'EACH ROW IS SHORT, or it is thrown away. name: 2 to 5 plain words for the kind of place, that somebody could say in a pub. line: 6 to 11 words, counted, ONE thought, with one comma at most: how life there works, what people have to do, who decides, what you want or fear there. NEVER how it looks. who: who lives there, 1 or 2 words. do: what players do all day there, 2 or 3 words. danger: 1 to 3 words. mood: 1 word.',
+    'EACH ROW IS SHORT, or it is thrown away. name: 2 to 5 plain words for the kind of place, that somebody could say in a pub. line: 6 to 11 words, counted, ONE thought, with one comma at most: how life there works, what people have to do, who decides, what you want or fear there. NEVER how it looks, and NEVER how the game is played: no cards, spells, levels, floors, runs, turns or upgrades, and nothing about what they are or do. who: who lives there, 1 or 2 words. do: what players do all day there, 2 or 3 words. danger: 1 to 3 words. mood: 1 word.',
     `Every choice leaves room for what you do in THIS game, and is a whole place, never one room of it.${romance ? ' A school is called a college, an academy for adults or a university, in every one, and there is room for romance between grown-ups.' : ''} When they named a country, a city, a year or a real place, it stays there and then, with what could really be there, unless their own words are fantastic.`,
     showsOf(ask.tone) ? `THE FEELING THEY CHOSE is "${ask.tone.label}". It colours how each one is told and which ones you take, but it is never the choice itself: the six stay six different decisions. It leans to: ${showsOf(ask.tone).place}. Never name the feeling. Nothing against it, unless the creator wrote it: no ${showsOf(ask.tone).not}.` : ask.tone ? `The feeling they want players to leave with: ${ask.tone.label}. It colours the choices and is never the choice itself.` : '',
     'HOW IT SOUNDS: plain spoken words, the way you would tell a friend. No poetry, no made-up names, no full stop, no brackets, no "or", no "eternal", "endless", "realm", "ancient", "twisted", "sentient", "vast". Nothing taken from one film, game or book, and no brand names. The six names share no main word, except what the creator wrote.',
@@ -201,6 +201,8 @@ export function buildScenePrompt(ask) {
   ]);
 }
 
+/** "Each card is a memory": a rule of the game slipped in as a place. They click a place, and the document had guilt cards nobody asked for (2026-12-31). */
+const A_RULE = /\b(?:each|every|your|all|the)\s+(?:new\s+|next\s+)?(?:cards?|decks?|spells?|levels?|floors?|runs?|turns?|rounds?|upgrades?|weapons?|fights?|battles?)\b/i;
 /** Two answers about a place that say the same thing: half of the shorter one is in the other. */
 const alike = (a, b) => { const x = mains(a), y = new Set(mains(b)); return !x.length || !y.size || x.filter((w) => y.has(w)).length * 2 >= Math.min(x.length, y.size); };
 /** How much of the game changes between two kinds of place: who is there, what is done, the danger and the mood, 0 to 4. */
@@ -242,7 +244,7 @@ export function cleanKinds(list, ask, had = [], last = false) {
     let t = unstiff(`${name.charAt(0).toUpperCase()}${name.slice(1)}: ${/^(I|[A-Z][a-z]+(?:'s)? [A-Z])\b/.test(line) ? line : line.charAt(0).toLowerCase() + line.slice(1)}`);
     if (romance) t = grownUp(t);
     t = withoutLiving(milder(ask, t));
-    if (!t || t.length > KIND_MAX || !t.includes(': ') || (!last && STIFF.test(t) && !STIFF.test(own)) || againstFeeling(ask.tone, t, own) || oneRoom(t.split(': ')[0], ask) || breaksHistory(ask, t) || tooStrong(ask, t) || (SUFFERING.test(`${t} ${x.who} ${x.do}`) && !SUFFERING.test(own))) continue;
+    if (!t || t.length > KIND_MAX || !t.includes(': ') || (!last && STIFF.test(t) && !STIFF.test(own)) || againstFeeling(ask.tone, t, own) || (A_RULE.test(t) && !A_RULE.test(own)) || oneRoom(t.split(': ')[0], ask) || breaksHistory(ask, t) || tooStrong(ask, t) || (SUFFERING.test(`${t} ${x.who} ${x.do}`) && !SUFFERING.test(own))) continue;
     if (romance && (SCHOOLWEAR.test(t) || (STAFF.test(t) && /\bstudents?\b/i.test(t) && DRAWN.test(t)))) continue;
     const head = main(name);
     if (seen.some((s) => s.toLowerCase() === name.toLowerCase() || (head.length && main(s).filter((w) => head.includes(w)).length * 2 > head.length))) continue;

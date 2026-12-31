@@ -111,6 +111,10 @@ function build(record, dataset) {
   /* Answered in their own words since: the guess it stood on says nothing any more. */
   const answered = new Set(over.answered);
   const changed = record.over || {};
+  const closed = { players: Boolean(changed.players || changed.sides), win: Boolean((changed.answers || {}).win), lose: Boolean((changed.answers || {}).failure) };
+  const leftOpen = (record.leftOpen || []).filter((x) => !(x.still && closed[x.topic])), open = (topic) => isToDecide({ leftOpen }, topic);
+  /* Guesses at what they were asked and left empty are not in the game. */
+  const undecided = new Set([...(open('players') ? ['sides'] : []), ...(open('win') ? ['win'] : []), ...(open('lose') ? ['failure'] : []), ...(open('after') ? ['carry'] : [])]);
   const kept = { players: !changed.players && !changed.sides, win: answered.has('win'), lose: answered.has('failure') };
   const qs = new Map(allQuestions(arch.qdata, r.pack).map((q) => [q.key, q]));
   const at = (key) => (answered.has(key) ? [] : list((r.effective || {})[key]));
@@ -122,7 +126,7 @@ function build(record, dataset) {
     if (!labels.length) continue;
     const firm = !x.defaulted && isFirm(route, x.key);
     const mine = (over.answers || {})[x.key];
-    if (mine === '') continue;
+    if (mine === '' || (undecided.has(x.key) && !firm)) continue;
     if (ONLY_THEIRS.has(x.key) && !mine && sourceOf(route, x.key) !== 'you' && sourceOf(route, x.key) !== 'said') continue;
     /* "A rule of my own": the rule itself, not the examples on the button. */
     if (x.key === 'win' && !mine && x.chosen.includes('rule')) {
@@ -165,16 +169,18 @@ function build(record, dataset) {
   const described = (record.enemies || []).length > 0 || Boolean(record.foeText);
   const noFoes = !described && (said.noFight || (record.noFoes === true && (solo || at('sides')[0] === 'coop') && !(answer('activity') && answer('activity').from === 'you' && at('activity').some((x) => x === 'fight' || x === 'shoot'))) || (at('enemies').length > 0 && at('enemies').every((x) => NOTHING.has(x) || x === 'townsfolk' || x === 'units')));
   if (noFoes) for (const a of all) if (a.key === 'turnOrder') a.value = a.value.replace(/then all the enemies/i, 'then everything else in the game');
+  /* One battle at a time: whoever is against the player waits in it and takes its turn. `roams`: they also move about between the battles. */
+  const foes = at('enemies'), battles = !noFoes && foes.includes('battles'), roams = foes.some((x) => ['chase', 'paths', 'senses'].includes(x));
   const scored = said.noScore ? false : !at('scoring').every((x) => NOTHING.has(x));
   const lose = said.noLose ? 'You cannot lose.' : wins.includes('board-full') ? '' : label('failure');
 
   return {
     kind: kind ? kind.name : '', kindId: kind ? kind.id : '', kindLine: kind ? kind.line : '', pack: r.pack, said, solo, span,
-    players: over.players || playersLine(counted) || (solo ? 'One player' : valueLabel('playerCount', record.playerCount) || ''), sides,
-    session, view: over.view || label('view'), control: label('control'), win: said.noLose && !wins.length ? '' : label('win'), lose, carry: label('carry'), save: label('save'), story: label('story'),
+    players: open('players') && !over.players ? TO_DECIDE : over.players || playersLine(counted) || (solo ? 'One player' : valueLabel('playerCount', record.playerCount) || ''), sides,
+    session, view: over.view || label('view'), control: label('control'), win: open('win') ? TO_DECIDE : said.noLose && !wins.length ? '' : label('win'), lose: open('lose') ? TO_DECIDE : lose, carry: label('carry'), save: label('save'), story: label('story'),
     endless, noWin: endless || (wins.length > 0 && wins.every((w) => w === 'none')) || (answered.has('win') && NEVER_WON.test(over.answers.win)),
     /* What was answered on the page of last questions, but for what they changed on the document since. */
-    asked: (record.asked || []).filter((x) => kept[x.topic] !== false), leftOpen: record.leftOpen || [], levels, noFoes, described, scored, health: !at('health').every((x) => NOTHING.has(x) || x === 'one-hit'), timed: wins.includes('timer') || Boolean(said.minutes && said.minutes.of !== 'session'),
+    asked: (record.asked || []).filter((x) => kept[x.topic] !== false), leftOpen, levels, noFoes, battles, roams, described, scored, health: !at('health').every((x) => NOTHING.has(x) || x === 'one-hit'), timed: wins.includes('timer') || Boolean(said.minutes && said.minutes.of !== 'session'),
     keeps: !at('carry').every((x) => NOTHING.has(x)) || ['anytime', 'end-of-day', 'server', 'checkpoint'].includes(at('save')[0]),
     answers: all, answer, at, typedRules,
     /* Only what they said no to. What a game they named does without says little about theirs: "no day and night" stood beside a rule about nightfall. */
@@ -184,7 +190,13 @@ function build(record, dataset) {
 
 /** Were they asked this, and left it open? Then nothing about it is printed as if they had decided it. */
 export const isOpen = (own, topic) => ((own && own.leftOpen) || []).some((x) => x.topic === topic);
-export const stillOpen = (own, topic, text) => (text && isOpen(own, topic) ? `${text.trim().replace(/[.\s]+$/, '')} (a suggestion: this is still open).` : text);
+/** Asked at the very end and left empty: no suggestion stands in for it. */
+export const TO_DECIDE = 'Still to decide';
+export const isToDecide = (own, topic) => ((own && own.leftOpen) || []).some((x) => x.topic === topic && x.still);
+export const stillOpen = (own, topic, text) => (isToDecide(own, topic) ? `${TO_DECIDE}.` : text && isOpen(own, topic) ? `${text.trim().replace(/[.\s]+$/, '')} (a suggestion: this is still open).` : text);
+
+/** For the AI that writes the rules, the parts and the devices. */
+const battleFact = (own) => `- Fights: one battle at a time. The opponents stand in the battle and take their turn. Write how a battle goes: who takes turns, how an opponent picks its move, and whether the player sees it coming. ${own.roams ? 'Between battles they also move about in the world; in a battle nobody walks around' : 'Nothing roams, patrols, chases, notices or walks up to the player, so never write movement, pathfinding, patrols or spawn areas for them'}`;
 
 /** The first whole sentences of what they typed, for a pitch. */
 export const pitchOf = (record, n = 260) => sentences(record.desc || record.playsLike, n);
@@ -201,13 +213,13 @@ export function ownFactsText(own) {
     `- Kind of game: ${own.kind}${own.kindLine ? ` (${own.kindLine})` : ''}`,
     `- Players: ${own.players || 'not said'}${own.sides ? `. ${own.sides}` : ''}${own.solo ? '. Any other number of people, passengers or creatures is part of the game, run by the computer, never players' : ''}`, `- How long: ${own.session || 'not said'}`,
     own.said.oneButton ? '- Controls: one button and nothing else' : '', own.said.endless ? '- It never ends: no last level and no finish line' : '',
-    own.said.levels ? `- There are ${own.said.levels.n} ${own.said.levels.what}` : '', own.noFoes ? '- There are no enemies and no fighting' : '', own.said.noText ? '- Nothing is written on the screen: everything is shown as a picture or said aloud' : '', own.said.noLose ? '- The player cannot lose' : '', own.said.noScore ? '- There is no score' : ''
+    own.said.levels ? `- There are ${own.said.levels.n} ${own.said.levels.what}` : '', own.noFoes ? '- There are no enemies and no fighting' : '', own.battles ? battleFact(own) : '', own.said.noText ? '- Nothing is written on the screen: everything is shown as a picture or said aloud' : '', own.said.noLose ? '- The player cannot lose' : '', own.said.noScore ? '- There is no score' : ''
   ].filter(Boolean);
   return [
     'FACTS', ...top,
     ...(of('you').length || (own.typedRules || []).length || (own.asked || []).length ? ['THE CREATOR SAID OR PICKED (never contradict these)', ...(own.typedRules || []).map((t) => `- Typed about the rules, money and goods (every part of it has to be in the game): ${t}`), ...(own.asked || []).map((x) => `- Answered when asked "${x.question.slice(0, 60).replace(/:/g, '')}" (has to be in the game): ${x.answer}`), ...of('you')] : []),
     ...(of('game').length ? ['KNOWN FROM THE GAME THEY NAMED (true unless their own words say otherwise)', ...of('game')] : []),
     ...(of('guess').length || (own.leftOpen || []).length ? ['ONLY GUESSES (drop any that do not fit their words)', ...of('guess'),
-      ...(own.leftOpen || []).map((x) => `- NOT DECIDED (they were asked and left it open. Suggest an answer where the game needs one, always marked as suggested, never as theirs): ${x.question}`)] : [])
+      ...(own.leftOpen || []).map((x) => (x.still ? `- STILL TO DECIDE (they were asked and have not decided. Never answer it anywhere: no rule, number, step, screen or line may take one answer for granted, and none may suggest one. Leave it out, or say "still to decide"): ${x.question}` : `- NOT DECIDED (they were asked and left it open. Suggest an answer where the game needs one, always marked as suggested, never as theirs): ${x.question}`))] : [])
   ].join('\n');
 }

@@ -23,8 +23,8 @@ const D = await import('../server/logo-draw.mjs');
 if (!globalThis.document) globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: (t) => ({ width: String(t).length * 60, actualBoundingBoxAscent: 70, actualBoundingBoxDescent: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(t).length * 60 }) }) }), fonts: { load: async () => [], check: () => true } };
 const lib = await loadLibrary((f) => readJson(`public/data/library/${f}`));
 
-test('the pages stand in this order, and the title and logo are last', () => {
-  assert.deepEqual([...W.ORDER.slice(0, 3), ...W.ORDER.slice(-3)], ['age', 'feel', 'world', 'idea', 'menus', 'name'], 'the age and the feeling are a page each');
+test('the pages stand in this order, and only the last questions come after the title and logo', () => {
+  assert.deepEqual([...W.ORDER.slice(0, 3), ...W.ORDER.slice(-4)], ['age', 'feel', 'world', 'menus', 'name', 'logo', 'idea'], 'the age and the feeling are a page each');
 });
 
 test('every range of colours has palettes, and a pick stays while the suggestion moves', () => {

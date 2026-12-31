@@ -119,14 +119,14 @@ test('the name is asked for once, last, and may be left empty', () => {
   const state = game('Tetris', 'Falling shop signs');
   state.screen = 'design';
   const steps = W.walkSteps(dataset, state);
-  assert.equal(steps.at(-1), 'name');
+  assert.deepEqual(steps.slice(-2), ['name', 'logo']);
   assert.equal(steps.filter((x) => x === 'name').length, 1);
   assert.ok(W.walkReady(state, 'name'), 'nothing has to be written');
   assert.match(all(docOf(game('Tetris', 'Falling shop signs', { name: 'Signs of Life' }))), /Signs of Life/);
 });
 
 test('the bar at the top only goes on, whatever pages come and go', () => {
-  const order = ['age', 'feel', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'people', 'fight', 'mobs', 'mobs-sketch', 'foe', 'name'].map(W.walkShare);
+  const order = ['age', 'feel', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'people', 'fight', 'mobs', 'foe', 'name'].map(W.walkShare);
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 

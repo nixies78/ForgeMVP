@@ -330,7 +330,7 @@ test('the design walk: every page draws, the rating starts on 12, and Next waits
     assert.ok('disabled' in next(out).attrs);
     state.design.tone = 'full-of-wonder';
     state.design.walk.feel = true;
-    for (const [step, says] of [['world', /Where is it set\?[\s\S]*Who do you play as\?[\s\S]*What should it look like\?/], ['found', /Working out your world/], ['colour', /Your colours[\s\S]*Limited/], ['hero', /What does your character look like/], ['mobs', /Who you fight[\s\S]*Add a boss/], ['menus', /Menus and HUD[\s\S]*Title screen/], ['name', /Title and logo[\s\S]*Your game is called/]]) {
+    for (const [step, says] of [['world', /Where is it set\?[\s\S]*Who do you play as\?[\s\S]*What should it look like\?/], ['found', /Working out your world/], ['colour', /Your colours[\s\S]*Limited/], ['hero', /What does your character look like/], ['mobs', /Who you fight[\s\S]*Add a boss/], ['menus', /Menus and HUD[\s\S]*Title screen/], ['name', /Name your game[\s\S]*Your game is called[\s\S]*Why this name/], ['logo', /Your logo[\s\S]*Simple lettering, not finished logos/]]) {
       state.walkStep = step;
       if (step === 'found') state.design.walk.world = true;
       if (step === 'hero') Object.assign(state.design, { palette: 'dark-one-glow', confirmed: { ...state.design.confirmed, palette: true } });

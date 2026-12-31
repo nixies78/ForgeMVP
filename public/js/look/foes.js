@@ -13,6 +13,9 @@ export const FOE_DIR = 'concepts/_media/enemies';
 const PIC = { zombies: 'zombies', skeletons: 'skeletons', vampires: 'vampires', werewolves: 'werewolves', demons: 'demons', 'orcs-goblins': 'goblins', dragons: 'dragons', dinosaurs: 'dinosaurs', aliens: 'aliens', 'giant-monsters': 'giants', robots: 'robots', wolves: 'wildlife' };
 const foe = (id, label, text, does, job, from = 3, people = false) => ({ id, pic: id, label, text, does, job, from, people });
 
+/** The ready-made picture of a kind, or null: the document shows it beside the enemy that was picked. */
+export const foePicSrc = (id) => { const f = FOES.find((x) => x.id === id); return f ? `${FOE_DIR}/${f.pic}.webp` : null; };
+
 export const FOES = [
   ...MONSTERS.map((m) => ({ ...m, pic: PIC[m.id] })).filter((m) => m.pic),
   foe('knights', 'Knights', 'Armoured foot soldiers with shields and helmets that hide their faces, all in the same colours.', 'Block with a shield, then swing', 'tough', 3, true),
@@ -98,7 +101,8 @@ const fillers = (setting, people) => (people ? EARTHLY : `${SPACE} ${NEON} near-
 const NO = '(?:no|not|never|without|zero|isn\'?t|aren\'?t|don\'?t want)\\s+(?:\\w+\\s+){0,2}?';
 export const BEST = 10;
 /**
- * The kinds for this game: { best: at most ten, best first; rest: the others it may have; sure: the first one really suits it }. What they wrote about
+ * The kinds for this game: { best: at most ten, best first; rest: the others it may have; sure: the first one really suits it;
+ * top: the first, and any as good }. What they wrote about
  * the enemy counts most, then the rest of their words, the subject and the place. ctx as monstersFor() takes it, with tone.
  */
 export function foesFor(ctx = {}) {
@@ -114,5 +118,68 @@ export function foesFor(ctx = {}) {
   }).filter((x) => !x.out).sort((a, b) => b.score - a.score || a.i - b.i);
   const best = scored.filter((x) => x.score > 0).slice(0, BEST);
   for (const id of fillers(setting, people)) if (best.length < 8 || best.length === 9) { const x = scored.find((y) => y.f.id === id && !best.includes(y)); if (x && !(gentle && GRIM.has(id))) best.push(x); }
-  return { best: best.map((x) => x.f), rest: scored.filter((x) => !best.includes(x)).map((x) => x.f), sure: Boolean(best[0] && best[0].score >= 5) };
+  return { best: best.map((x) => x.f), rest: scored.filter((x) => !best.includes(x)).map((x) => x.f), sure: Boolean(best[0] && best[0].score >= 5), top: best.filter((x) => x.score > 0 && x.score === best[0].score).map((x) => x.f) };
+}
+
+/* ------------------------------- the ones Forge is sure of ------------------------------- */
+
+/**
+ * "Who you fight" opens with one picked when Forge is about 80% sure of it (2026-12-31, the owner). A score cannot tell "a tiny robot" who is the
+ * player from robots to fight, so it goes by three plain things, in this order:
+ *   1. their own words about who else is in the game name it (walk.js reads those one character at a time: kindNamed);
+ *   2. the rest of their words name it as something to fight: several of them, or with a word such as "fight" or "chased by" beside it. People,
+ *      animals and war machines always need such a word. Never what they ride, train, collect or play as, and never the name of another game;
+ *   3. the subject can hardly mean anybody else (SIGNATURE), and it is the top match as well.
+ */
+export const MAX_SURE = 3;
+/** Only the words that name the kind itself. `words` also has what merely goes with it: "caves" for bats, "snow" for ice spirits. */
+const PLAIN = {
+  zombies: 'zombies?|infected', skeletons: 'skeletons?|skellies', ghosts: 'ghosts?|phantoms?|poltergeists?', minotaurs: 'minotaurs?', mutants: 'mutants?', spiders: 'spiders?', slimes: 'slimes?', dinosaurs: 'dino(?:saur)?s?|raptors?|t-?rex(?:es)?',
+  fire: 'fire (?:spirits?|elementals?|monsters?)', ice: 'ice (?:spirits?|elementals?|monsters?)', soldiers: 'soldiers?|troops?|nazis?', future: 'troopers?|future soldiers?', heavies: 'heavy gunners?', thugs: 'thugs?|gangsters?|mobsters?|mafia|criminals?|crooks?', robots: 'robots?|bots|androids?|cyborgs?|automatons?',
+  rats: 'rats?|vermin', bats: 'bats', guards: 'guards?', police: 'police|policem[ae]n|cops?|sheriffs?', hunters: 'hunters?|poachers?|trappers?', townsfolk: 'angry (?:villagers?|townsfolk|neighbou?rs?|farmers?)|mobs? of villagers', workers: 'workers?|miners?', cultists: 'cultists?', rivals: 'rival (?:adventurers?|explorers?|treasure hunters?)'
+};
+const plainOf = (f) => PLAIN[f.id] || f.words;
+const FIGHTY = /\b(?:fight\w*|shoot\w*|kill\w*|slay\w*|defeat\w*|destroy\w*|battl\w*|blast\w*|smash\w*|against|waves?|hordes?|swarms?|packs? of|hunt(?:s|ed|ing)?|chas(?:e|es|ed|ing)|attack\w*|escap\w*|surviv\w*|defend\w*|invad\w*|infest\w*|overrun|full of|crawling with|enem(?:y|ies)|evil|hostile|killer|sneak\w*|dodg\w*|avoid\w*|flee\w*|from)\b/i;
+const OURS = '(?:rid(?:e|es|ing)|tam(?:e|es|ing)|train(?:s|ing)?|collect(?:s|ing)?|catch(?:es|ing)?|befriend(?:s|ing)?|breed(?:s|ing)?|rais(?:e|es|ing)|feed(?:s|ing)?|look(?:s|ing)? after|build(?:s|ing)?|sell(?:s|ing)?|command(?:s|ing)?|control(?:s|ling)?|lead(?:s|ing)?|help(?:s|ing)?|rescu(?:e|es|ing)|sav(?:e|es|ing)|heal(?:s|ing)?|race|racing|play(?:s|ing)?(?: as)?|as|become|army of|team of|crew of|family of|friendly|friends? with|your|my|our)';
+const KINDLY = /\b(?:friendly|friends?|pets?|kind|gentle|helpful|cute)\b/i;
+/** A kind that is as easily the player, a friend or part of the scenery: it takes a word of fighting to make it an enemy. */
+const NEEDS_FIGHT = (f) => f.group === 'people' || f.id === 'vehicles' || f.id === 'helis' || f.id === 'mechs' || (f.group === 'animals' && f.id !== 'dinosaurs');
+const SIGNATURE = { zombies: ['zombies-outbreak'], ghosts: ['ghosts-and-paranormal'], dinosaurs: ['dinosaurs'], aliens: ['alien-invasion'], soldiers: ['war-military', 'military-warzone'], demons: ['demons-and-occult', 'hellscape'], pirates: ['pirates', 'age-of-sail'] };
+
+/** The kind one character of theirs is, or null: { f, said }. Two in one name ("robot guards"): the one that is not only a person's job. */
+export function kindNamed(name, text = '') {
+  const head = (t) => String(t || '').split(/[,:.]| (?:who|whose|that|which|with|in|on|at|from|of|by|behind|chasing|hunting) /i)[0];
+  for (const t of [head(name), head(text)]) {
+    const hits = FOES.map((f) => ({ f, m: t.match(new RegExp(`\\b(?:${plainOf(f)})\\b`, 'i')) })).filter((x) => x.m);
+    if (hits.length) { const x = hits.sort((a, b) => (a.f.group === 'people') - (b.f.group === 'people') || b.m.index - a.m.index)[0]; return { f: x.f, said: x.m[0] }; }
+  }
+  return null;
+}
+/** Is this kind named here as one to fight? "Spider-Man" is nobody's spider. */
+function foughtIn(f, text) {
+  const re = new RegExp(`\\b(?:${plainOf(f)})\\b`, 'gi');
+  for (const clause of String(text || '').replace(/\bplants vs\.? zombies\b/gi, ' ').split(/[.;,!?\n]+|\s(?:but|while)\s/)) {
+    for (const m of clause.matchAll(re)) {
+      /* "Ghost of Tsushima": a capital in the middle is another game's name. */
+      if (/^[A-Z]/.test(m[0]) && clause.slice(0, m.index).trim()) continue;
+      if (KINDLY.test(clause) || new RegExp(`\\b${OURS}\\s+(?:(?!from\\b|against\\b)[\\w'-]+\\s+){0,2}$`, 'i').test(clause.slice(0, m.index))) continue;
+      if (/^(?:\s*of [A-Z]|-)/.test(clause.slice(m.index + m[0].length))) continue;
+      const many = /(?:s|infected|vermin|mafia|police|men)$/i.test(m[0]);
+      if (FIGHTY.test(clause) || (many && !NEEDS_FIGHT(f))) return true;
+    }
+  }
+  return false;
+}
+/**
+ * The kinds to have picked on arrival, the surest first, or []. ctx as foesFor() takes it, with `player`: who they play as. What they wrote about
+ * the others in it is not looked at here (kindNamed).
+ */
+export function foesSure(ctx = {}) {
+  const { text = '', player = '', setting = null, themes = [] } = ctx;
+  const { best, rest, top } = foesFor(ctx);
+  const isPlayer = (f) => new RegExp(`\\b(?:${plainOf(f)})\\b`, 'i').test(player);
+  const offered = [...best, ...rest].filter((f) => !isPlayer(f));
+  const fought = offered.filter((f) => foughtIn(f, text));
+  if (fought.length) return fought.slice(0, MAX_SURE);
+  return offered.filter((f) => { const s = SIGNATURE[f.id]; return s && top.includes(f) && themes.includes(s[0]) && (!s[1] || setting === s[1]); }).slice(0, 1);
 }

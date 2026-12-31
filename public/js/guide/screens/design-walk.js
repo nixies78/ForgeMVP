@@ -15,7 +15,7 @@ import { OPEN_SETTING, OWN_SETTING } from '../../gdd-library.js';
 import { lookList } from '../../design-looks.js';
 import { MAX_CAST, MAX_PLAY, MAX_WHERE, isSomebody } from '../../world-words.js';
 import { archOf } from '../../route/v2-route.js';
-import { jobOf } from '../../enemy-jobs.js';
+import { doesOf, jobOf } from '../../enemy-jobs.js';
 import { RATINGS, ratingOf } from '../../age-rating.js';
 import { RULES_LINE, RULES_LINK, TONED, cleanToned, roomierAge } from '../../real-history.js';
 import { MAX_TITLES, SCENE_BOXES, SCENE_FIELD, SCENE_TITLE, ideaParts, isPicked, moreWords, ownLook, pickedIn, romanceIn, sceneExample, sceneOf, titleRows, titleTyped, titlesIn } from '../scene.js';
@@ -24,14 +24,15 @@ import { GENDERS, PLAY_ASKS, genderFrom, heroOf, isGroup } from '../../who-plays
 import { briefOf, briefTitles, unknownLooks } from '../../look-brief.js';
 import { MAX_ART, artIsOlder, artLines, artRows, canGoBack } from '../../art-style.js';
 import { nameSaid } from '../../doc-front.js';
-import { MAX_IDEA_OWN } from '../../idea-how.js';
+import { MAX_IDEA_OWN, answerText } from '../../idea-how.js';
 import { artGroupPage, artStylePage } from './looks.js';
 import { colourPage, logoPage, menusPage } from './walk-look.js';
+import { titlePage } from './walk-title.js';
 import { FOES, FOE_DIR, GROUPS } from '../../look/foes.js';
 import { I } from '../../look/icons.js';
 import { node } from '../../look/draw.js';
 import { nameParts } from './name.js';
-import { CAST, MAX_HERO, MAX_MOBS, ageShown, foeOf, fromIdea, hasBoss, hasHero, MAX_PEOPLE, castChanged, crowdChanged, crowdOf, meets, mobFits, mobTypes, needsReading, peopleTypes, typesOf, placeChoices, realHistory, walkMain, walkOf, walkReady, walkStepOf, walkSteps, placeSaid, worldAnswers, suggestedAge, hintsKey, suggestedTones } from '../walk.js';
+import { CAST, MAX_HERO, MAX_MOBS, ageShown, battlesIn, foeOf, fromIdea, hasBoss, hasHero, MAX_PEOPLE, castChanged, crowdChanged, crowdOf, meets, mobFits, mobTypes, needsReading, peopleTypes, typesOf, placeChoices, realHistory, walkMain, walkOf, walkReady, walkStepOf, walkSteps, placeSaid, worldAnswers, suggestedAge, hintsKey, suggestedTones } from '../walk.js';
 
 const link = (label, onClick, id = null) => h('button', { type: 'button', class: 'g-link-button', ...(id ? { id } : {}), on: { click: onClick } }, label);
 
@@ -57,7 +58,7 @@ export function renderWalk(ctx) {
         ready && page.tip ? h('span', { class: 'g-meta-line g-walk-need' }, page.tip) : null,
         ready ? null : h('span', { class: 'g-meta-line g-walk-need' }, page.need || 'Pick one to go on'),
         page.skip && !page.skipLabel ? button({ label: 'Skip this question', variant: 'quiet', onClick: page.skip }) : null,
-        button({ label: editing && !page.next ? 'Done' : page.next || (last ? 'Make my design document' : 'Next'), variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => actions.walkNext() }))
+        button({ label: editing && !page.next ? 'Done' : page.next || (last && !(step === 'logo' && actions.walkHowAsking()) ? 'Make my design document' : 'Next'), variant: 'primary', iconName: 'arrow', disabled: !ready, onClick: () => actions.walkNext() }))
     ], { between: true, sticky: true })
   );
 }
@@ -168,10 +169,11 @@ const PAGES = {
   /* The look, one page each: what they show and keep is in ../look-walk.js. */
   colour: colourPage,
   menus: menusPage,
-  /* The last page. Empty is an answer too: the document has a small box for the name. A real brand has its own logo. */
+  /* A page each, so there is time for both. Empty is an answer too: the document has a small box for the name. A real brand has its own logo. */
+  logo: logoPage,
   name(ctx) {
     const { state, actions } = ctx;
-    if (!isRealBrand(state.brandKey)) return logoPage(ctx);
+    if (!isRealBrand(state.brandKey)) return titlePage(ctx);
     const d = state.design;
     if (!d.nameAsked && !d.nameLooked) { d.nameLooked = true; if (!state.gameName) state.gameName = nameSaid(d.desc, d.playsLike).slice(0, 60); }
     return { title: 'Name your game', help: 'Write your own or start from an idea. Leave it empty to name it later.', nodes: nameParts(ctx, { submit: () => actions.walkNext(), empty: () => {} }).nodes, ready: true };
@@ -438,8 +440,7 @@ const PAGES = {
   'crowd-sketch': crowdSketchPage,
   people: peoplePage,
   'people-sketch': (ctx) => castSketchPage(ctx, 'people'),
-  mobs: mobsPage,
-  'mobs-sketch': (ctx) => castSketchPage(ctx, 'mobs')
+  mobs: mobsPage
 };
 
 /* ------------------------------- your art style ------------------------------- */
@@ -499,47 +500,38 @@ function artStyle({ state, actions, lib }) {
 /* ------------------------------- the last questions ------------------------------- */
 
 /**
- * Up to three questions written for this game (2026-12-29 and 30, the owner: "Yes, add them"): how its special idea works, and what somebody who builds it
- * would have to make up. Each has three answers and a box, each can be left open, and so can all of them: the document is made all the same. With nothing
- * to ask there is no page. What the answers become is in ../../idea-how.js.
+ * The last look before the document (2026-12-31, the owner: "we almost need to do this right at the very end ... are there some core questions that we still
+ * need to ask in order to get this working?"). One question under another, each with a box: what is written there is theirs, and what is left empty is
+ * listed as still to decide. No answers of ours to pick, only a few usual ones as an example in the empty box. With nothing to ask there is no page.
  */
 function ideaPage(ctx) {
   const { state, actions } = ctx;
   if (!actions.walkHowAsking()) actions.walkHowCheck();
   const how = walkOf(state).how || {};
-  const list = how.list || [];
   if (actions.walkHowAsking()) {
     actions.walkHowWait();
-    const wait = () => h('div', { class: 'g-idea g-how-card is-waiting', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {}));
-    return { title: 'A few last questions', nodes: [h('div', { class: 'g-people-place g-how-wait', 'aria-busy': 'true' }, h('div', { class: 'g-idea-grid is-three' }, wait(), wait(), wait()),
-      h('div', { class: 'g-scene-wait' }, h('span', { class: 'g-scene-thinking', role: 'status' }, h('span', { class: 'g-spinner', 'aria-hidden': 'true' }), 'Looking for anything still missing from your game...')))], next: 'Skip this' };
+    return { title: 'One last look', nodes: [h('div', { class: 'g-scene-wait g-last-wait' }, h('span', { class: 'g-scene-thinking', role: 'status' }, h('span', { class: 'g-spinner', 'aria-hidden': 'true' }), 'Checking that nothing important is missing...'))] };
   }
+  /* Of the older questions only the ones they answered: the others are not worth asking any more. */
+  const list = (how.list || []).map((q, i) => ({ q, i })).filter((x) => how.v === 4 || answerText(how.answers[x.i]));
   const title = list.length > 1 ? 'A few last questions' : 'One last question';
   if (!list.length) {
-    return how.list
-      ? { title, nodes: [h('p', { class: 'g-notice g-ai-line', role: 'status' }, 'You explained it well already. Nothing to add here.')] }
-      : { title, nodes: [h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, how.why === 'off' ? 'AI is off, so there are no questions. You can go on.' : 'The questions did not come. You can go on without them. ', how.why === 'off' ? null : link('Try again', () => actions.walkHowCheck({ again: true }), 'walk-how-again'))] };
+    return how.list || !how.why
+      ? { title: 'One last look', nodes: [h('p', { class: 'g-notice g-ai-line', role: 'status' }, 'Nothing important is missing. Your document can be made.')] }
+      : { title: 'One last look', nodes: [h('p', { class: 'g-notice g-notice-warn g-ai-line', role: 'status' }, how.why === 'off' ? 'AI is off, so there are no questions. You can go on.' : 'The check did not work this time. You can go on without it. ', how.why === 'off' ? null : link('Try again', () => actions.walkHowCheck({ again: true }), 'walk-how-again'))] };
   }
   how.seen = true;
-  const many = list.length > 1;
-  const one = (q, i) => {
-    const a = () => walkOf(state).how.answers[i];
-    const head = h('h2', { class: 'g-how-q', id: `walk-how-q-${i}` }, q.question);
-    if (many && a().skip) return h('section', { class: 'g-how is-left', 'aria-labelledby': `walk-how-q-${i}` }, head, h('p', { class: 'g-meta-line' }, 'Left open. Your document will list it as still to decide. ', link('Answer it after all', () => actions.walkHowLeave(i), `walk-how-leave-${i}`)));
-    const box = h('textarea', { id: `walk-how-${i}`, class: 'g-textarea g-describe-box g-people-box', rows: '1', maxlength: String(MAX_IDEA_OWN), 'aria-label': `${q.question} Your own words`, placeholder: 'Your own words, or something to add', on: { input: () => actions.walkHowOwn(i, box.value) } });
-    box.value = a().own || '';
-    const cards = q.options.map((o, n) => h('button', { type: 'button', id: `walk-how-${i}-${n}`, class: 'g-idea g-how-card', on: { click: () => { actions.walkHowPick(i, n); mark(); } } }, h('b', { class: 'g-idea-title' }, o.title), h('span', { class: 'g-idea-text' }, o.text)));
-    const mark = () => cards.forEach((c, n) => { const on = Boolean(a().pick && a().pick.text === q.options[n].text); c.classList.toggle('is-on', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
-    mark();
-    return h('section', { class: 'g-how', 'aria-labelledby': `walk-how-q-${i}` }, head, h('div', { class: `g-idea-grid ${many ? 'is-one' : 'is-three'}` }, ...cards), box,
-      many ? h('p', { class: 'g-meta-line g-how-leave' }, link('Skip this one', () => actions.walkHowLeave(i), `walk-how-leave-${i}`)) : null);
+  const one = ({ q, i }) => {
+    const hints = q.hints || [];
+    const box = h('textarea', { id: `walk-how-${i}`, class: 'g-textarea g-last-box', rows: '3', maxlength: String(MAX_IDEA_OWN), placeholder: hints.length ? `For example: ${hints.join(', ')}` : '', on: { input: () => actions.walkHowOwn(i, box.value) } });
+    box.value = answerText(how.answers[i]) && !how.answers[i].pick ? how.answers[i].own : answerText(how.answers[i]);
+    return h('div', { class: 'g-last' }, h('label', { class: 'g-last-q', for: `walk-how-${i}` }, q.question), box);
   };
-  const sections = list.map(one);
   return {
     title,
-    help: 'Your document would have to guess this. Pick an answer, write your own, or skip it.',
-    nodes: [many ? h('div', { class: `g-how-row is-${list.length}` }, ...sections) : sections[0], actions.walkHowOld() ? h('p', { class: 'g-meta-line' }, 'You changed your game since these were written. ', link('Write new questions', () => actions.walkHowCheck({ again: true }), 'walk-how-again')) : null],
-    skip: () => actions.walkHowSkip(), skipLabel: many ? 'Skip all of these' : 'Skip this'
+    help: `Whoever builds your game would have to guess ${list.length > 1 ? 'these' : 'this'}. Write what you want, or leave a box empty: your document then lists it as still to decide.`,
+    nodes: [h('div', { class: 'g-lasts' }, ...list.map(one)), actions.walkHowOld() ? h('p', { class: 'g-meta-line' }, 'You changed your game since these were written. ', link('Check again', () => actions.walkHowCheck({ again: true }), 'walk-how-again')) : null],
+    skip: () => actions.walkHowSkip(), skipLabel: list.length > 1 ? 'Skip these' : 'Skip this'
   };
 }
 
@@ -785,12 +777,13 @@ function peoplePage(ctx) {
 /* ------------------------------- the everyday enemies ------------------------------- */
 
 const tick = () => node(I.i('check'));
-/** The ordinary ones on the levels: four ideas made for this game, then every ready-made kind with its picture; at the right who is in, up to four in all. A boss is one small link. */
+/** The ordinary ones on the levels: the ready-made kinds that fit, each with its picture; at the right who is in, up to four in all. One Forge is sure of is in already (walkMobsStart). A boss is one small link. */
 function mobsPage(ctx) {
   const { state, actions } = ctx;
+  const fights = battlesIn(archOf(ctx.data), state.design);
   actions.walkMobsStart();
   const w = walkOf(state);
-  const box = h('textarea', { id: 'walk-mobs', class: 'g-textarea g-describe-box', rows: '2', maxlength: String(MAX_HERO), placeholder: 'For example: small rusty patrol robots that roll in groups', on: { input: () => { actions.walkPerson('mobs', box.value); redrawAll(); } } });
+  const box = h('textarea', { id: 'walk-mobs', class: 'g-textarea g-describe-box', rows: '2', maxlength: String(MAX_HERO), placeholder: fights ? 'For example: a rusty robot that guards, then hits very hard' : 'For example: small rusty patrol robots that roll in groups', on: { input: () => { actions.walkPerson('mobs', box.value); redrawAll(); } } });
   box.value = w.mobOwn || '';
   /* Worked out once for the page: the ones that fit this game, and the rest behind "See all". */
   const { best = [], rest = [], sure = false } = actions.walkFoes() || {};
@@ -805,7 +798,7 @@ function mobsPage(ctx) {
   const tile = (m, i) => {
     const now = walkOf(state), pick = (now.mobs || []).find((p) => p.kind === m.id), on = Boolean(pick), id = `walk-kind-${m.id}`;
     const img = h('img', { src: `${FOE_DIR}/${m.pic}.webp`, alt: '', on: { error: () => img.replaceWith(h('span', { class: 'nopic' }, node(I.i('person')))) } });
-    return h('button', { type: 'button', id, class: `foe${on ? ' on' : ''}`, title: `${m.text} ${m.does}.`, 'aria-pressed': on ? 'true' : 'false', ...(!on && !mobFits(now, asPick(m)) ? { disabled: true } : {}), on: { click: () => toggle(pick || asPick(m), id) } },
+    return h('button', { type: 'button', id, class: `foe${on ? ' on' : ''}`, title: `${m.text} ${doesOf({ ...m, kind: m.id }, fights)}.`, 'aria-pressed': on ? 'true' : 'false', ...(!on && !mobFits(now, asPick(m)) ? { disabled: true } : {}), on: { click: () => toggle(pick || asPick(m), id) } },
       img, sure && i === 0 && !everyone ? h('em', {}, 'Suggested') : null, h('strong', {}, m.label), on ? tick() : null);
   };
   const all = [...best, ...rest], groups = GROUPS.map(([id, label]) => [label, all.filter((m) => m.group === id)]).filter(([, list]) => list.length);
@@ -814,9 +807,10 @@ function mobsPage(ctx) {
     h('p', { class: 'foehead' }, h('span', {}, everyone ? 'All of them' : 'These fit your game'), rest.length ? link(everyone ? 'Only the ones that fit' : `See all ${all.length}`, swap, 'walk-foes-all') : null),
     everyone ? groups.map(([label, list]) => h('div', { class: 'foegroup' }, h('h2', {}, label), h('div', { class: 'foes', role: 'group', 'aria-label': label }, ...list.map(tile)))) : h('div', { class: `foes few${shown().length > 8 ? '' : ' four'}`, role: 'group', 'aria-label': 'Kinds that fit your game' }, ...shown().map(tile)));
   const picksNode = () => {
-    const now = walkOf(state), picks = now.mobs || [], n = mobTypes(now).length;
-    const row = (p, i) => { const f = FOES.find((x) => x.id === p.kind), job = jobOf(p.job); return h('div', { class: 'pk' }, f ? h('img', { src: `${FOE_DIR}/${f.pic}.webp`, alt: '' }) : h('span', { class: 'noimg' }, node(I.i('pencil'))), h('div', {}, h('strong', {}, p.title), h('p', {}, p.does || (job ? job.label : ''))), h('button', { type: 'button', id: `walk-out-${i}`, class: 'ib', 'aria-label': `Take out ${p.title}`, on: { click: () => toggle(p, 'walk-mobs') } }, node(I.i('x')))); };
+    const now = walkOf(state), picks = now.mobs || [], n = mobTypes(now).length, mine = picks.filter((p) => p.auto);
+    const row = (p, i) => { const f = FOES.find((x) => x.id === p.kind), job = jobOf(p.job); return h('div', { class: 'pk' }, f ? h('img', { src: `${FOE_DIR}/${f.pic}.webp`, alt: '' }) : h('span', { class: 'noimg' }, node(I.i('pencil'))), h('div', {}, h('strong', {}, p.title), h('p', {}, doesOf(p, fights) || (job ? job.label : ''))), h('button', { type: 'button', id: `walk-out-${i}`, class: 'ib', 'aria-label': `Take out ${p.title}`, on: { click: () => toggle(p, 'walk-mobs') } }, node(I.i('x')))); };
     return h('div', { class: 'inside' }, h('h2', {}, 'In your game ', h('span', { class: 'n' }, `${n} of ${MAX_MOBS}`)),
+      mine.length ? h('p', { class: 'g-meta-line autoline', id: 'walk-auto' }, `Forge picked ${mine.length > 1 ? 'these' : mine.length < picks.length ? mine[0].title : 'this one'} from your idea. Take ${mine.length > 1 ? 'any' : 'it'} out with the ×.`) : null,
       h('div', { class: 'picked' }, ...picks.map(row), n ? null : h('p', { class: 'empty' }, 'Nobody yet. Pick some, or write your own.')));
   };
   const bossNode = () => h('p', { class: 'g-meta-line bossline' }, hasBoss(walkOf(state)) ? h('span', {}, 'A boss comes after these. ', link('No boss', () => actions.walkBoss(false), 'walk-boss-off')) : link('Add a boss', () => actions.walkBoss(true), 'walk-boss'));
@@ -824,7 +818,7 @@ function mobsPage(ctx) {
   function redrawAll() { const next = { foes: foesNode(), picks: picksNode() }; for (const k of Object.keys(next)) if (parts[k].parentNode) parts[k].replaceWith(next[k]); parts = next; }
   return {
     title: 'Who you fight', cls: 'p5',
-    help: `The ones who fight, chase or get in your way again and again. Pick up to ${NUMBER[MAX_MOBS]} kinds.`,
+    help: `${fights ? 'The ones you fight in your battles, again and again.' : 'The ones who fight, chase or get in your way again and again.'} Pick up to ${NUMBER[MAX_MOBS]} kinds.`,
     nodes: [h('div', { class: 'fit foefit' }, h('div', { class: 'foeleft', 'data-keep': 'foes' }, parts.foes, rulesLine(state)),
       h('aside', { class: 'card picks', 'data-keep': 'picks' }, parts.picks, h('div', { class: 'addown' }, h('label', { for: 'walk-mobs' }, 'Your own words'), box), bossNode()))],
     skip: () => actions.walkMobsSkip(), skipLabel: 'Nobody, skip this'
@@ -832,10 +826,9 @@ function mobsPage(ctx) {
 }
 
 const SHEET = {
-  mobs: { many: 'them', max: MAX_MOBS, upTo: 'four' },
   people: { many: 'the people', max: MAX_PEOPLE, upTo: 'four' }
 };
-/** One sheet of the whole side, or of everybody you can romance. A few are kept, each with who it is. */
+/** One sheet of everybody you can romance or meet. A few are kept, each with who it is. The enemies have none: they come from an asset pack. */
 function castSketchPage(ctx, who) {
   const { state, actions } = ctx;
   const w = walkOf(state);

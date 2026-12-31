@@ -62,124 +62,23 @@ function game([like, desc], { age = 'pegi7', reply = { ok: true, list: ASKED }, 
 }
 const docOf = (g, sheet = null) => { const record = recordFromState(g.state); return buildProDocument({ dataset, lib, record, edits: {}, authored: {}, ai: null, front: sheet, mobs: [] }); };
 const SHEET = { sheet: 2, overview: 'You farm on a tortoise.', coreLoop: 'Plant, water, harvest.', rules: [{ title: 'Water', line: 'Hold to water a bed.', from: 'said' }, { title: 'Sell', line: 'Sell at the hatch.', from: 'suggested' }, { title: 'Animals', line: 'Feed them once a day.', from: 'suggested' }] };
-const answered = async (over = {}) => { const g = game(TORTOISE, over); await g.actions.walkHowCheck(); g.actions.walkHowPick(0, 0); return g; };
+/** A game saved before 31 December: its questions had answers to pick, and what was picked stays theirs. */
+const older = (g, list, v = 3) => { g.w.how = { v, key: v === 3 ? I.lastKey(g.d) : I.ideaKey(g.d), list, answers: list.map(() => ({ pick: null, own: '' })) }; return g; };
+const pick = (g, i, n) => { const a = g.w.how.answers[i], o = g.w.how.list[i].options[n]; a.pick = a.pick && a.pick.text === o.text ? null : o; a.skip = false; };
+const answered = async (over = {}) => { const g = older(game(TORTOISE, over), ASKED); pick(g, 0, 0); return g; };
 
-/* ------------------------------- the page ------------------------------- */
-
-test('it is asked in the background, once, from their own words, and its page comes right before the name', async () => {
-  const g = game(TORTOISE, { worldText: 'A farm on a shell' });
-  assert.ok(!g.steps().includes('idea'), 'no page before anything was asked');
-  g.state.walkStep = 'colour';
-  g.actions.walkNext();
-  assert.ok(g.steps().includes('idea'), 'the page counts while the questions are written');
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(g.calls.length, 1);
-  assert.equal(g.calls[0].desc, TORTOISE[1]);
-  assert.match(g.calls[0].facts, /FACTS/);
-  assert.deepEqual(g.steps().slice(-3), ['idea', 'menus', 'name']);
-  g.state.walkStep = g.steps().at(-4);
-  g.actions.walkNext();
-  assert.equal(g.calls.length, 1, 'the same words are not asked about twice');
-});
-
-test('nothing to ask, AI off or no answer: no page, and nobody is held up', async () => {
-  for (const reply of [{ ok: true, list: [] }, { ok: false, reason: 'off' }, null]) {
-    const g = game(TORTOISE, { reply });
-    await g.actions.walkHowCheck();
-    assert.ok(!g.steps().includes('idea'), JSON.stringify(reply));
-    assert.deepEqual(recordFromState(g.state).ideaHow, undefined);
-  }
-  /* Standing on it when the call fails: it goes on by itself. */
-  const g = game(TORTOISE, { reply: null });
-  g.state.walkStep = 'idea';
-  assert.ok(W.walkReady(g.state, 'idea'));
-  await g.actions.walkHowCheck();
-  assert.equal(g.state.walkStep, 'menus');
-});
-
-test('Next works while the questions are still being written', async () => {
-  let give;
-  const g = game(TORTOISE, { reply: () => new Promise((r) => { give = r; }) });
-  g.state.walkStep = 'idea';
-  const asked = g.actions.walkHowCheck();
-  assert.ok(g.actions.walkHowAsking());
-  g.actions.walkNext();
-  assert.equal(g.state.walkStep, 'menus');
-  await new Promise((r) => setTimeout(r, 0));
-  give({ ok: true, list: ASKED });
-  await asked;
-  assert.equal(g.w.how.list.length, 2, 'and they are there on the way Back');
-});
-
-test('picking, typing, going back and a reload keep the answers and the questions', async () => {
-  const g = await answered();
-  g.actions.walkHowOwn(0, 'It only likes red ones');
-  g.actions.walkHowOwn(1, 'Frost comes in the hills');
-  const before = JSON.stringify(g.w.how);
-  g.state.walkStep = 'idea';
-  g.actions.walkNext();
-  g.state.walkStep = 'idea';
-  await g.actions.walkHowCheck();
-  assert.equal(JSON.stringify({ ...g.w.how, skip: undefined }), before);
-  /* Words typed about the game since do not throw them away either. */
-  g.d.desc += ' and make friends';
-  await g.actions.walkHowCheck();
-  assert.equal(g.calls.length, 1);
-  assert.ok(g.actions.walkHowOld());
-  const box = new Map(), storage = { getItem: (k) => box.get(k) || null, setItem: (k, v) => box.set(k, v), removeItem: (k) => box.delete(k) };
-  saveSession(storage, g.state);
-  const again = createState(dataset);
-  assert.ok(restoreSession(storage, again, dataset));
-  assert.equal(recordFromState(again).ideaHow[0].answer, `${ASKED[0].options[0].text} It only likes red ones.`);
-  assert.equal(recordFromState(again).ideaHow[1].answer, 'Frost comes in the hills.');
-});
-
-test('a second click takes a pick away, and Skip leaves the answers out of the document', async () => {
-  const g = await answered();
-  g.actions.walkHowPick(0, 0);
-  assert.deepEqual(I.ideaAnswers(g.d), []);
-  g.actions.walkHowPick(0, 1);
-  g.state.walkStep = 'idea';
-  g.actions.walkHowSkip();
-  assert.equal(g.state.walkStep, 'menus');
-  assert.deepEqual(I.ideaAnswers(g.d), []);
-  g.state.walkStep = 'idea';
-  g.actions.walkNext();
-  assert.equal(I.ideaAnswers(g.d).length, 1, 'Next takes them back in');
-});
+/* The page itself, and which questions are asked, is in last-questions.test.mjs. */
 
 test('every page of the design walk has a name in the line at the top', async () => {
   const { WALK_TITLES } = await import('../public/js/guide/state.js');
   assert.deepEqual(W.ORDER.filter((x) => !WALK_TITLES[x]), []);
 });
 
-/* ------------------------------- the questions ------------------------------- */
-
-test('never more than two, each with real answers, and an empty list is an answer', () => {
-  const q = (n) => ({ about: `Idea ${n}`, question: `How does ${n} work?`, options: ASKED[0].options });
-  assert.equal(Q.cleanIdeaQuestions({ questions: [q(1), q(2), q(3)] }).length, 2);
-  assert.deepEqual(Q.cleanIdeaQuestions({ questions: [] }), []);
-  assert.equal(Q.cleanIdeaQuestions({ questions: [{ ...q(1), options: [] }] }), null, 'a question without answers is asked again');
-  assert.equal(Q.cleanIdeaQuestions({ questions: [{ ...q(1), question: 'Tell me more' }] }), null);
-  assert.equal(Q.cleanIdeaQuestions({}), null);
-  const gun = { title: 'Shoot it', text: 'Fire your pistol at the shell until the tortoise turns the other way.' };
-  assert.equal(Q.cleanIdeaQuestions({ questions: [{ ...q(1), options: [...ASKED[0].options.slice(0, 2), gun] }] }, { age: 7 })[0].options.length, 2, 'too strong for the rating');
-});
-
-test('the prompt has their words and what is settled, and may ask nothing', () => {
-  const p = Q.buildIdeaPrompt(Q.cleanIdeaAsk({ desc: TORTOISE[1], like: TORTOISE[0], facts: 'FACTS\n- Players: One player\nONLY GUESSES\n- Money: Yes', age: 7 }));
-  assert.match(p, /giant walking tortoise/);
-  assert.match(p, /Players: One player/);
-  assert.doesNotMatch(p, /Money: Yes/, 'a guess is not settled');
-  assert.match(p, /ask nothing/);
-  assert.match(p, /RATED 7/);
-});
-
 test('romance about children gets no questions, and an answer that makes it one never reaches the document', async () => {
   assert.deepEqual(await Q.createIdeaQuestions({ env: {} })({ desc: 'A dating game where schoolgirls of 14 fall in love' }), { ok: true, list: [] });
   assert.deepEqual(await Q.createIdeaQuestions({ env: {} })({ desc: TORTOISE[1] }), { ok: false, reason: 'off' });
   const g = game(['', 'A dating game in a seaside town for grown ups']);
-  await g.actions.walkHowCheck();
+  older(g, ASKED);
   g.actions.walkHowOwn(0, 'You can romance the 14 year old girl');
   g.actions.walkHowOwn(1, 'Dates get longer when you bring flowers');
   assert.deepEqual(I.ideaAnswers(g.d).map((x) => x.answer), ['Dates get longer when you bring flowers.']);

@@ -30,6 +30,7 @@
  *   hero, foe      the character, and the boss or rival, in their words (heroFrom, foeFrom: what the reading put there); foeRole says which
  *   fight          'yes' or 'no': their answer to "Are there enemies to fight?", when it was asked
  *   mobs           the everyday enemies picked: [{ title, text, does, job }]; mobOwn the ones in their own words (mobFrom: from the reading)
+ *   mobAuto        { ids }: the kinds Forge picked itself the first time the page opened ([] when it was not sure). Its being there means never again
  *   mobSkip        "Skip the enemies" was pressed; boss: a boss was added
  *   crowd...       who players see the most, when it is not enemies, and how they all dress (crowd.js)
  *   people         "Anyone special?": who you can romance or meet the most (people.js): [{ title, text, look, nature }]; peopleOwn, peopleFrom, peopleSkip, peopleIdeas, peopleSketch as above
@@ -63,14 +64,14 @@ import { SCENE_BOXES, SCENE_FIELD, keepScene, placeKey, romanceIn, ownWords, pic
 import { askAgain } from './ask-again.js';
 import { crowdGuess } from './crowd.js';
 import { feelingsFor } from './feelings.js';
-import { foesFor } from '../look/foes.js';
+import { MAX_SURE, foesFor, foesSure, kindNamed } from '../look/foes.js';
 import { MAX_PEOPLE, meetsOf } from './people.js';
 import { bodyIn, castIn, castKey, keepRead, onlyThese, readFor } from '../cast-list.js';
 import { genderId, genderOf, heroOf, isGroup, storyOf } from '../who-plays.js';
 import { lookContext, lookPicks, matchLooks, moodClashes, wordsMood, worldMood, TONE_MOOD, lookPicById, cuteButScary } from '../look-match.js';
 
 import { playsRomance } from '../grown-ups.js';
-import { MAX_IDEA_OWN, MAX_LAST_QUESTIONS, answerText, ideaAnswered, ideaKey, ideaWords, lastKept, lastKey, lastOld } from '../idea-how.js';
+import { MAX_IDEA_OWN, MAX_LAST_QUESTIONS, answerText, askKey, askWords, ideaAnswered, lastOld } from '../idea-how.js';
 import { ownFactsText, ownGame } from '../own-game.js';
 import { drawnFrom, lookGiven, nudgesFor, worldPicAsked, worldPicBody, worldPicFor, worldPicNow, worldPicOld } from './world-pic.js';
 import { briefAnswer, briefOf, briefSource, briefText, chosenLook, putLookBrief, putNearest } from '../look-brief.js';
@@ -131,7 +132,7 @@ export function hasHero(arch, design) {
 }
 
 /** Computer characters who are against the player. The rest (townsfolk, units of your own) are nobody's enemy. */
-const HOSTILE = new Set(['chase', 'paths', 'senses', 'director', 'rivals']);
+const HOSTILE = new Set(['chase', 'battles', 'paths', 'senses', 'director', 'rivals']);
 const HOSTILE_WORDS = /\b(enem(y|ies)|villains?|evil|rivals?|monsters?|hunt(s|ed|ing|ers?)?|chas(e|es|ing)|attack(s|ed|ing)?|invaders?|bandits?|zombies?|demons?|ghosts?|boss(es)?|guards?|killers?|thie(f|ves))\b/i;
 const FRIENDLY_WORDS = /\b(friends?|friendly|famil(y|ies)|couple|villagers?|neighbou?rs?|shop ?keepers?|customers?|guests?|helpers?|pets?|mother|father|mum|dad|grand\w+|team ?mates?|kind|gentle)\b/i;
 
@@ -155,7 +156,7 @@ const TENSE = /\b(es?x?[sc]cap\w*|surviv\w*|danger\w*|fight\w*|battle\w*|war|reb
 /** "Nothing scary, can't lose" is the opposite of tense, not a reason to ask about enemies. */
 const NOT_TENSE = new RegExp(`\\b(?:no|not|nothing|never|without|zero|isn'?t|aren'?t|don'?t|doesn'?t|won'?t)\\s+(?:[a-z']+\\s+){0,3}?${TENSE.source}(?:\\s*(?:,|\\bor\\b|\\bnor\\b|\\band\\b)\\s*(?:no\\s+)?${TENSE.source})*`, 'gi');
 /** Kinds in which the ones against you are other players: the guards of a hide and seek are nobody's computer enemies. */
-const FIGHTERS = new Set(['fighting', 'platform-fighter']);
+const FIGHTERS = new Set(['fighting', 'platform-fighter', 'auto-battler']);
 const BETWEEN_PLAYERS = new Set(['prop-hunt', 'social-deduction', 'asym-horror', 'io-arena', 'elimination-show', 'sports', 'arcade-sports']);
 
 /** Is a real war or a real hate group in what they wrote? Then the page and the document carry one line from Epic's own rules. */
@@ -238,17 +239,19 @@ const own3 = (w) => String((w || {}).mobOwn || '').trim();
  */
 export function mobTypes(walk) {
   const w = walk || {};
-  return chosenOf(w, w.mobs, own3(w), w.mobFrom, MAX_MOBS, (x) => x.side !== 'friend');
+  /* What Forge picked itself does not push out the others they wrote about: only their own pick does. */
+  const kept = ((w.mobAuto || {}).ids || []).length > 0;
+  return chosenOf(w, w.mobs, own3(w), kept ? null : w.mobFrom, MAX_MOBS, (x) => x.side !== 'friend', kept);
 }
 /** Is there room for this one? Their own words count, but not twice for one that says the same. */
 export const mobFits = (walk, idea) => { const mobs = [...((walk || {}).mobs || []), idea]; return mobs.length <= MAX_MOBS && mobTypes({ ...walk, mobs }).some((x) => x.text === idea.text) && mobs.every((m) => mobTypes({ ...walk, mobs }).some((x) => x.text === m.text)); };
 /** The people chosen, at most four, by the same rule: [{ title, text: who they are, look, nature, own }]. */
 export const peopleTypes = (walk) => { const w = walk || {}; return chosenOf(w, w.people, String(w.peopleOwn || '').trim(), w.peopleFrom, MAX_PEOPLE, () => true); };
-function chosenOf(walk, list, text, from, max, keep) {
+function chosenOf(walk, list, text, from, max, keep, short = false) {
   const picks = (Array.isArray(list) ? list : []).slice(0, max);
   const mine = contentWords(text);
   const covered = picks.some((p) => { const has = new Set(contentWords(`${p.title} ${p.text} ${p.does || p.look || ''}`)); return mine.filter((x) => has.has(x)).length >= mine.length * 0.6; });
-  const counts = text.length >= MIN_HERO && (!picks.length || (!covered && mine.length >= 3 && text !== String(from || '').trim()));
+  const counts = text.length >= MIN_HERO && (!picks.length || (!covered && (short || mine.length >= 3) && text !== String(from || '').trim()));
   if (!counts) return picks;
   /* Several in one sentence are several: each has a name, words and drawings of its own. One that a picked idea already is does not come twice. */
   const read = castIn(walk, text);
@@ -262,13 +265,13 @@ function chosenOf(walk, list, text, from, max, keep) {
 const sameName = (a, b) => { const x = contentWords(a), y = new Set(contentWords(b)); return x.length > 0 && y.size > 0 && x.filter((w) => y.has(w)).length >= Math.min(x.length, y.size) * 0.6; };
 /** Which of the ones on the page a kept sketch shows: the one it was drawn for, unless its name says it is another. */
 export const drawnFor = (types, name, of) => { const own = types.find((t) => of && t.key === of); if (own && (!own.name || sameName(own.name, name))) return own; return types.find((t) => t.name && t !== own && sameName(t.name, name)) || own || null; };
-/** The sketches they kept, each with its own name: a second design of one enemy is a second entry, not a second picture under the first one's name. `one`: each is a single person, who may be drawn twice. */
-function withPics(types, kept, make, fill, one = false) {
+/** The sketches of people they kept, each under who it is: one person may be drawn twice. */
+function withPics(types, kept, make, fill) {
   for (const k of kept) {
     const own = drawnFor(types, k.name, k.of);
-    if (own && (one || !own.pics.length || !k.name || own.name === k.name || own.drawn === k.name)) { own.pics.push(k.src); own.drawn = own.drawn || k.name; if (!own.name) own.name = k.name || ''; fill(own, k); } else types.push(make(k));
+    if (own) { own.pics.push(k.src); if (!own.name) own.name = k.name || ''; fill(own, k); } else types.push(make(k));
   }
-  return types.map(({ key, drawn, ...t }) => t);
+  return types.map(({ key, ...t }) => t);
 }
 const mobKey = (list) => JSON.stringify(list.map((x) => `${x.title}: ${x.text}`));
 
@@ -284,13 +287,22 @@ export function hasBoss(walk) {
   return Boolean(String(w.foe || '').trim()) && (w.foe !== w.foeFrom || Boolean(w.foeSketch) || Object.hasOwn(w.passed || {}, 'foe'));
 }
 
-/** For the document: every type with what it looks like, what it does and its sketches. A sketch of another kind on the same side is a type too. */
+/**
+ * For the document: every enemy in the game with what it looks like and does. No sketches: the enemies come from an asset pack (2026-12-31, the owner),
+ * and the document shows the ready-made picture of a `kind`. Sketches kept in an older game stay in its walk.mobSketch and are not shown.
+ */
 export function mobsOf(state) {
   const w = (state.design || {}).walk || {};
   if (w.mobSkip || w.fight === 'no') return [];
-  const kept = (w.mobSketch || {}).kept || [];
-  const types = mobTypes(w).map((x) => ({ name: x.title, look: x.text, does: x.does || '', job: x.job || null, ...(x.kind ? { kind: x.kind } : {}), pics: [], key: `${x.title}: ${x.text}` }));
-  return withPics(types, kept, (k) => ({ name: k.name, look: k.look || '', does: k.does || '', job: k.job || null, pics: [k.src] }), (own, k) => { if (!own.does && k.does) { own.does = k.does; own.job = own.job || k.job; } });
+  return mobTypes(w).map((x) => ({ name: x.title, look: x.text, does: x.does || '', job: x.job || null, ...(x.kind ? { kind: x.kind } : {}) }));
+}
+
+/** Do they fight one battle at a time, with nobody walking around in it? */
+export function battlesIn(arch, design) {
+  const a = design && design.route;
+  if (!arch || !a || !a.v2) return false;
+  const q = v2Resolve(arch, a).asked.find((x) => x.key === 'enemies');
+  return Boolean(q && (q.chosen || []).includes('battles'));
 }
 
 /** For the document: each person, who they are, how they look and their sketches. */
@@ -298,7 +310,7 @@ export function peopleOf(state) {
   const w = (state.design || {}).walk || {};
   if (w.peopleSkip) return [];
   const all = peopleTypes(w).map((x) => ({ name: x.title, nature: x.nature || '', who: x.text, look: x.look || '', pics: [], key: `${x.title}: ${x.text}` }));
-  return withPics(all, (w.peopleSketch || {}).kept || [], (k) => ({ name: k.name || '', nature: '', who: '', look: k.look || '', pics: [k.src] }), () => {}, true);
+  return withPics(all, (w.peopleSketch || {}).kept || [], (k) => ({ name: k.name || '', nature: '', who: '', look: k.look || '', pics: [k.src] }), () => {});
 }
 /** What the page of people asks, or null when this game has no such page (people.js). */
 export const meets = (arch, design) => { const w = (design || {}).walk || {}; return meetsOf(design, Boolean(w.special || (w.people || []).length || String(w.peopleOwn || '').trim() || (w.foeRole === 'other' && String(w.foe || '').trim()))); };
@@ -337,7 +349,7 @@ export const canSketch = (state, who = 'hero') => wordsOf(state, who).length >= 
 /** The page count is honest from the start: the drawing page counts while the page before it can still be filled in. */
 const drawsNext = (state, who) => {
   const w = state.design.walk || {};
-  if ((who === 'foe' && w.foeSkip) || (who === 'mobs' && w.mobSkip) || (who === 'people' && w.peopleSkip) || (who === 'crowd' && w.crowdSkip)) return false;
+  if ((who === 'foe' && w.foeSkip) || (who === 'people' && w.peopleSkip) || (who === 'crowd' && w.crowdSkip)) return false;
   return canSketch(state, who) || Boolean(state.sketches && state.sketches.on && !(w.passed || {})[who]);
 };
 /** The sketch they picked, for the document. */
@@ -346,10 +358,15 @@ export const heroPicOf = (state) => (((state.design || {}).walk || {}).sketch ||
 export const worldPicOf = (state, record) => worldPicFor(state.design, record);
 export const foePicOf = (state) => { const w = (state.design || {}).walk || {}; return w.foeSkip ? null : (w.foeSketch || {}).pick || null; };
 
-/** The page of last questions is there while they are being written and when there are any; one that is open stays open. */
+/** The page of last questions is only there when there are any; one that is open stays open. */
 export function ideaPage(state) {
   const how = (state.design.walk || {}).how;
-  return state.walkStep === 'idea' || Boolean(state.ideaAsking) || Boolean(how && how.list && how.list.length);
+  return state.walkStep === 'idea' || Boolean(how && how.list && how.list.length);
+}
+/** Is it settled what is asked? Then the document can be written; before that, an answer would only have it written again. */
+export function lastSettled(state) {
+  const how = (state.design.walk || {}).how;
+  return isRealBrand(state.brandKey) || Boolean(!state.ideaAsking && how && (!(how.list || []).length || how.passed));
 }
 
 /** The walk's pages for this design, in order. */
@@ -376,20 +393,29 @@ export function walkSteps(data, state) {
   if (!love) people();
   if (foe && foe.role === 'enemy') {
     steps.push('mobs');
-    if (drawsNext(state, 'mobs')) steps.push('mobs-sketch');
   }
   if (foe && (foe.role === 'rival' || (foe.role === 'enemy' && hasBoss(w)))) {
     steps.push('foe');
     if (drawsNext(state, 'foe')) steps.push('foe-sketch');
   }
-  if (ideaPage(state)) steps.push('idea');
   if (!real) steps.push('menus');
-  /* Last of all, once they know what they made: what it is called (skippable), and its logo. Every one of 20 test documents said "Untitled game". */
+  /* Once they know what they made: what it is called (skippable), and its logo. Every one of 20 test documents said "Untitled game". */
   steps.push('name');
+  if (!real) steps.push('logo');
+  /* The very end: everything is written and picked, so only now can anybody say what is missing. Mostly nothing is, and then there is no page. */
+  if (!real && ideaPage(state)) steps.push('idea');
   return steps;
 }
 /** Every page in the order they can come, so the bar at the top only ever goes on: pages that come and go do not move the others. */
-export const ORDER = ['age', 'feel', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'crowd-sketch', 'people', 'people-sketch', 'fight', 'mobs', 'mobs-sketch', 'foe', 'foe-sketch', 'idea', 'menus', 'name'];
+export const ORDER = ['age', 'feel', 'world', 'found', 'colour', 'hero', 'sketch', 'crowd', 'crowd-sketch', 'people', 'people-sketch', 'fight', 'mobs', 'foe', 'foe-sketch', 'menus', 'name', 'logo', 'idea'];
+export const MAX_NAME_WHY = 300;
+/** What the names are made from. */
+export function titleBody(state, record, own) {
+  const d = state.design, w = walkOf(state), rating = ratingOf((d.route || {}).age);
+  return { desc: d.desc || '', like: likeOf(d), kind: (own || {}).kind || '', world: d.worldText || d.settingText || '', play: w.hero || d.playText || '', cast: d.castText || '',
+    foes: [...(w.mobSkip ? [] : (w.mobs || []).map((x) => x.title)), w.mobSkip ? '' : w.mobOwn, w.foeSkip ? '' : w.foe].filter(Boolean).join(', '),
+    feel: [String((record || {}).tone || '').replace(/-/g, ' '), d.feelText || ''].filter(Boolean).join('. '), look: d.lookText || '', rules: ((own || {}).typedRules || []).join('. '), age: rating ? rating.age : 12 };
+}
 export const walkShare = (step) => Math.max(0, ORDER.indexOf(walkMain(step))) / ORDER.length;
 
 /** One answer of "Here's your world", opened on a page of its own. It counts as that page: Back and Done both go there. */
@@ -416,6 +442,7 @@ export function walkStepOf(data, state) {
   if ((want === 'crowd' || want === 'crowd-sketch') && !steps.includes(want)) want = steps.includes('crowd') ? 'crowd' : steps[steps.length - 1];
   /* The main enemy's page is the everyday enemies' now, and back from a page that is gone is the one before it. */
   if ((want === 'foe' || want === 'foe-sketch') && !steps.includes(want)) want = steps.includes('mobs') ? 'mobs' : steps[steps.length - 1];
+  /* A game saved on the enemies' sketches, a page until 31 December, opens on the enemies. */
   if ((want === 'mobs' || want === 'mobs-sketch') && !steps.includes(want)) want = steps.includes('mobs') ? 'mobs' : steps[steps.length - 1];
   const at = Math.max(0, steps.indexOf(walkMain(want)));
   for (let i = 0; i < at; i += 1) if (MUST[steps[i]] && !MUST[steps[i]](state)) return steps[i];
@@ -675,8 +702,8 @@ function within(ms, promise) {
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); })]).finally(() => clearTimeout(timer));
 }
 
-/** How long the page of last questions waits for them before it goes on without. */
-export const HOW_WAIT = 40000;
+/** How long the page of last questions waits for them before it goes on to the document without. They are asked for two pages earlier. */
+export const HOW_WAIT = 15000;
 /** What a gap question is never about, because they typed or picked it. */
 export function settledTopics(design, own) {
   if (!own) return [];
@@ -684,7 +711,7 @@ export function settledTopics(design, own) {
   /* How many play stood on "Here's your game", and they went on from it. That will do for one player, and for a group that comes from the game they
    * named; a group that is only our guess is worth asking about: a shadow called Moth was made for two to four, and Miss Thorne's greenhouse for ten. */
   const v = (design.route || {}).v2 || {}, checked = Boolean(v.review && (v.review.seen || v.review.done)) && (own.solo || isFirm(design.route, 'players'));
-  return [checked || own.said.players || ['you', 'said'].includes(sourceOf(design.route, 'players')) ? 'players' : '', theirs('win') ? 'win' : '', theirs('failure') || own.said.noLose ? 'lose' : '', ...own.asked.map((x) => x.topic).filter((t) => t !== 'rule')].filter(Boolean);
+  return [checked || own.said.players || ['you', 'said'].includes(sourceOf(design.route, 'players')) ? 'players' : '', theirs('win') ? 'win' : '', theirs('failure') || own.said.noLose ? 'lose' : '', theirs('carry') ? 'after' : '', ...own.asked.map((x) => x.topic).filter((t) => t !== 'rule')].filter(Boolean);
 }
 
 /** What is known, for whoever writes the questions: how many play is not a fact while it is only a guess ("How do the other players help Oda?"). */
@@ -720,6 +747,12 @@ export function walkActions(ctx, on) {
   const leaveEdit = () => { const from = state.walkEditFrom; state.walkEditFrom = null; if (from === 'review') on.navigate({ screen: 'route', step: 'review' }); else go('found'); };
   const theirs = (field) => { const w = walkOf(state); if (w.took) delete w.took[field]; };
 
+  /** What the enemies are worked out from: what was written before their page, and who they fight in their own words once they typed that there. */
+  const foeWords = () => {
+    const w = walkOf(state), d = state.design, c = lookContext(on.record());
+    const own = own3(w), typed = own && own !== w.mobFrom ? own : '';
+    return { foes: [String(d.castText || ''), typed].filter(Boolean).join('. '), text: [likeOf(d), d.worldText, d.desc].map(aboutOthers).join('. '), setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, history: Boolean(realHistory({ ...d, walk: null })) };
+  };
   /** Sheets being drawn and ideas being thought of now, for the character and for the enemy. */
   const drawing = { world: null, hero: null, foe: null, mobs: null, people: null, crowd: null };
   const thinking = { hero: null, foe: null, mobs: null, people: null, crowd: null };
@@ -751,11 +784,9 @@ export function walkActions(ctx, on) {
     walkNext() {
       /* The styles of one group are the second half of the art style step. */
       const at = walkStepOf(data, state), step = at === 'edit-artStyle' ? 'found' : at;
-      /* The questions about the special idea are written while they do the pages before it, and again when they typed more about the game since. */
-      if (ORDER.indexOf(walkMain(step)) >= ORDER.indexOf('found') && !['name', 'idea', 'menus'].includes(step)) actions.walkHowCheck();
       const steps = walkSteps(data, state);
       /* Who is who is read in good time: from the page after the boxes on, and again for anything typed about them. */
-      if (steps.indexOf(step) >= steps.indexOf('found') && step !== 'name') actions.walkCastRead(state.design.castText);
+      if (steps.indexOf(step) >= steps.indexOf('found') && !['name', 'logo'].includes(step)) actions.walkCastRead(state.design.castText);
       if (step === 'mobs' || step === 'people') actions.walkCastRead(walkOf(state)[CAST[step].words]);
       /* The rating on the page, touched or not, is theirs once they go on with it. */
       if (step === 'age' && !walkReady(state, 'age')) actions.walkAge(ageShown(state), { draw: false });
@@ -775,8 +806,26 @@ export function walkActions(ctx, on) {
         }
       }
       if (!walkReady(state, step)) return;
-      if (step === 'idea' && walkOf(state).how) { const h = walkOf(state).how; h.skip = h.skip === 'now'; if (h.seen) h.passed = true; on.save(); }
-      if (step === 'name') { state.gameName = String(state.gameName || '').trim(); state.design.nameAsked = true; on.save(); on.finish(); return; }
+      if (step === 'idea') {
+        const h = walkOf(state).how;
+        if (h) { h.skip = h.skip === 'now'; if (!h.skip) for (const a of h.answers || []) if (answerText(a)) a.skip = false; if (h.seen) h.passed = true; on.save(); }
+        on.finish();
+        return;
+      }
+      if (step === 'name') {
+        state.gameName = String(state.gameName || '').trim();
+        Object.assign(state.design, { nameAsked: true, nameWhyFor: state.gameName });
+        on.save();
+        if (steps.includes('logo')) { go('logo'); return; }
+        on.finish();
+        return;
+      }
+      if (step === 'logo') {
+        /* Looked over since the menus, and again when anything was changed since. */
+        actions.walkHowCheck();
+        if (actions.walkHowAsking() || ((walkOf(state).how || {}).list || []).length) go('idea'); else on.finish();
+        return;
+      }
       const who = ['hero', 'foe', 'mobs', 'people', 'crowd'].includes(step) ? step : null;
       if (who) {
         const w = walkOf(state);
@@ -789,6 +838,8 @@ export function walkActions(ctx, on) {
       }
       const now = who ? walkSteps(data, state) : steps;
       const next = now[now.indexOf(step) + 1];
+      /* Everything about the game is said by now: what is missing is looked for while they do the menus and the name. */
+      if (next === 'menus' || step === 'menus') { actions.walkHowCheck(); actions.walkTitles(); }
       /* Going on with what the page says settles it, though nothing there was picked; a place nobody knows stays open. */
       if (step === 'found') {
         const d = state.design;
@@ -803,7 +854,6 @@ export function walkActions(ctx, on) {
       if (step === 'crowd-sketch' && walkOf(state).crowdSketch) { walkOf(state).crowdSketch.keep = true; on.save(); }
       if (next === 'crowd-sketch' && !walkOf(state).crowdSketch) actions.walkSketch({ who: 'crowd' });
       if (next === 'people-sketch' && !walkOf(state).peopleSketch) actions.walkSketch({ who: 'people' });
-      if (next === 'mobs-sketch' && !walkOf(state).mobSketch) actions.walkSketch({ who: 'mobs' });
       if (next) go(next);
       else on.finish();
     },
@@ -906,27 +956,58 @@ export function walkActions(ctx, on) {
     walkMobsStart() {
       const w = walkOf(state);
       const cast = String(state.design.castText || '').trim();
+      /* The first time the page opens, before anything here is theirs: a game that was here already is left as it is. */
+      const fresh = w.mobAuto === undefined && w.mobFrom === undefined && !own3(w) && w.mobs === undefined && !w.mobIdeas && !w.mobSkip && !w.mobSketch && !Object.hasOwn(w.passed || {}, 'mobs');
       if (own3(w) && w.mobOwn !== w.mobFrom) return;
       const says = contentWords(cast).some((x) => !NO_LOOK.test(x));
       const love = (meets(archOf(data), state.design) || {}).love;
       /* Read or not: a friend, the player and a big villain are left out, and whoever is left fills the box. */
       const foe = (x) => (x.side === null ? !FRIENDLY_WORDS.test(`${x.name} ${x.text}`) && !BOSSY.test(`${x.name} ${x.text}`) && (!love || HOSTILE_WORDS.test(x.text)) : x.side === 'foe' && !x.boss);
-      const text = cast && says ? onlyThese(w, cast, foe) : '';
+      if (fresh) {
+        w.mobAuto = { ids: [] };
+        const sure = actions.walkFoesSure(cast && says ? castIn(w, cast).filter(foe) : []);
+        for (const x of sure) if (mobFits(w, x)) { w.mobs = [...(w.mobs || []), { ...x, auto: true }]; w.mobAuto.ids.push(x.kind); }
+        if (w.mobAuto.ids.length) on.touched();
+        on.save();
+      }
+      /* One that Forge picked for them is not in their own words as well, nor back there once they took it out. */
+      const picked = (x) => ((w.mobAuto || {}).ids || []).includes(((kindNamed(x.name, x.text) || {}).f || {}).id);
+      const text = cast && says ? onlyThese(w, cast, (x) => foe(x) && !picked(x)) : '';
       w.mobOwn = text.slice(0, MAX_HERO);
       w.mobFrom = w.mobOwn;
+    },
+    /** The ones Forge is sure of (look/foes.js), as picks: the ones they wrote about in their own words, else what the rest of their words tell. `cast` is who they wrote about that may be an enemy. */
+    walkFoesSure(cast = []) {
+      const d = state.design, w = walkOf(state);
+      const all = [d.desc, d.worldText, d.playText, d.castText].filter(Boolean).join('. ');
+      const foe = foeOf(archOf(data), d);
+      if (!foe || foe.role !== 'enemy' || w.fight === 'no' || NO_FIGHT.test(all)) return [];
+      const barred = new Set([...String(all).matchAll(/\b(?:no|not|without|never|zero)\s+(?:any\s+|more\s+)?([a-z-]+)/gi)].map((m) => ((kindNamed(m[1]) || {}).f || {}).id).filter(Boolean));
+      const own = [];
+      for (const x of cast) {
+        const k = kindNamed(x.name, x.text);
+        if (!k || barred.has(k.f.id) || own.some((o) => o.kind === k.f.id)) continue;
+        const { f, said } = k, bare = contentWords(x.text).length <= contentWords(said).length;
+        /* Their own name and words for it, where they gave any. */
+        const name = String(x.name || '').trim(), title = name && name.length <= 40 ? name : f.label.toLowerCase().includes(said.toLowerCase().replace(/s$/, '')) || said.length < 4 ? f.label : said.charAt(0).toUpperCase() + said.slice(1);
+        own.push({ title, text: bare ? f.text : x.text, does: f.does, job: f.job, kind: f.id });
+      }
+      if (own.length) return own.slice(0, MAX_SURE);
+      /* A love story's vampires are there to meet. */
+      if ((meets(archOf(data), d) || {}).love) return [];
+      return foesSure({ ...foeWords(), text: [d.worldText, d.desc].map(aboutOthers).join('. '), player: [d.playText, w.hero, ...[...String(all).matchAll(/\b(?:you are|you're|you play(?: as)?|play as|playing as|our hero is)\s+([^.,;!?]*)/gi)].map((m) => m[1].split(/ (?:who|that|which|against|fighting|hunting|chased|and|with|in|on|from) /i)[0])].filter(Boolean).join('. ') })
+        .filter((f) => !barred.has(f.id)).map((f) => ({ title: f.label, text: f.text, does: f.does, job: f.job, kind: f.id }));
     },
     /**
      * The ready-made kinds that fit this game, best first, and the rest behind "See all" (look/foes.js). It goes by what was written before this
      * page, so nothing typed or picked here moves it.
      */
     walkFoes() {
-      const w = walkOf(state);
-      const d = state.design;
-      const c = lookContext(on.record());
-      const own = own3(w);
-      const typed = own && own !== w.mobFrom ? own : '';
-      /* Coming back after writing who they fight themselves: that counts as said about them too. */
-      return foesFor({ foes: [String(d.castText || ''), typed].filter(Boolean).join('. '), text: [likeOf(d), d.worldText, d.desc].map(aboutOthers).join('. '), setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, history: Boolean(realHistory({ ...d, walk: null })) });
+      const got = foesFor(foeWords()), mine = (walkOf(state).mobAuto || {}).ids || [];
+      /* The ones Forge picked come first, and stay there once taken out, so nothing moves under the click. */
+      const at = (m) => { const i = mine.indexOf(m.id); return i < 0 ? mine.length : i; };
+      const front = [...got.best, ...got.rest].filter((m) => mine.includes(m.id)).sort((a, b) => at(a) - at(b));
+      return { ...got, best: [...front, ...got.best.filter((m) => !front.includes(m))], rest: got.rest.filter((m) => !front.includes(m)) };
     },
     /** Click to add one, click again to take it out. At most four, their own words among them. */
     walkMobPick(idea) {
@@ -1056,7 +1137,8 @@ export function walkActions(ctx, on) {
       redraw();
     },
     walkMobsSkip() {
-      actions.walkPast('mobs', () => { walkOf(state).mobSkip = true; });
+      /* One only Forge picked goes with it: "nobody" means nobody, on coming back too. */
+      actions.walkPast('mobs', () => { const w = walkOf(state); w.mobSkip = true; if (w.mobs) w.mobs = w.mobs.filter((x) => !x.auto); });
     },
     /** A boss is extra: its pages come after the enemies, and go again with one click. */
     walkBoss(add) {
@@ -1158,7 +1240,7 @@ export function walkActions(ctx, on) {
       const got = await within(26000, on.postJson('/api/character-ideas', {
         ...(who === 'hero' ? { gender: genderOf(design) } : {}), ...(met ? { them: met.them, does: met.does, ...dressed(state) } : {}), ...(crowd ? { crowd: crowd.who || '', mine: crowd.by === 'you' } : {}), hero: base, who: who === 'mobs' || met || crowd ? who : foe ? 'enemy' : 'hero', player: who !== 'hero' ? wordsOf(state, 'hero') : '',
         cast: [design.castText || '', side ? `Its ordinary enemies, who work for this one: ${side}` : ''].filter(Boolean).join('. ').slice(0, 400),
-        foes: who === 'mobs' || met || crowd || w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, ...(briefOf(on.record()) ? { drawn: lookForWriters(on.record()) } : {}), setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen
+        foes: who === 'mobs' || met || crowd || w.mobSkip ? '' : String(w.mobOwn || '').trim(), like: likeOf(design), desc: design.desc || '', place: c.place, words: c.words, ...(briefOf(on.record()) ? { drawn: lookForWriters(on.record()) } : {}), setting: c.setting, themes: c.themes, tone: c.tone, age: c.age, style: design.artStyle || null, more: seen, ...(who === 'mobs' && battlesIn(archOf(data), design) ? { battles: true } : {})
       }).catch(() => null));
       if (thinking[who] !== run) return;
       thinking[who] = null;
@@ -1470,7 +1552,7 @@ export function walkActions(ctx, on) {
       }
     },
 
-    /* ---- the last questions: the special idea and the gaps (../idea-how.js, server/idea-questions.mjs) ---- */
+    /* ---- the last questions (../idea-how.js, server/idea-questions.mjs) ---- */
 
     walkHowAsking: () => Boolean(state.ideaAsking),
     /** Has the game changed since these were asked? Answers are never thrown away for it: the page offers new questions. */
@@ -1481,26 +1563,22 @@ export function walkActions(ctx, on) {
       howPause = setTimeout(() => { howPause = null; if (actions.walkHowAsking()) actions.walkHowOn(); }, HOW_WAIT);
       if (howPause && howPause.unref) howPause.unref();
     },
-    /** On to the next page from a page with nothing on it, which is not there on the way back either. */
+    /** On to the document from a page with nothing on it, which is not there on the way back either. */
     walkHowOn() {
-      if (state.screen !== 'design' || state.walkStep !== 'idea') return;
-      const steps = walkSteps(data, state), next = steps[steps.indexOf('idea') + 1];
-      if (next) go(next, { replace: true });
+      if (state.screen === 'design' && state.walkStep === 'idea') on.finish();
     },
     /** Asks once for the same words; `again` is the button. Answers given keep their questions, and nobody who went on from them is asked anew. */
     async walkHowCheck({ again = false } = {}) {
-      const design = state.design, w = walkOf(state), key = lastKey(design), a = ideaWords(design), how = w.how, kept = lastKept(design);
+      const design = state.design, w = walkOf(state), key = askKey(design), a = askWords(design), how = w.how;
       if (isRealBrand(state.brandKey) || a.desc.length + a.like.length < 3 || state.ideaAsking === key) return;
-      const same = Boolean(how) && how.key === (how.v === 3 ? key : ideaKey(design));
-      /* A question about somebody is asked anew when they have picked people since: it may be answered. */
-      const met = Boolean(how) && how.v === 3 && how.kept !== kept && (how.list || []).some((q) => q.topic === 'who');
-      if (!again && how && (ideaAnswered(how) || (how.passed && how.list) || (same && !met && (how.list || how.why === 'off' || how.tries > 1)))) return;
+      const same = Boolean(how) && how.v === 4 && how.key === key;
+      if (!again && how && (ideaAnswered(how) || (how.v === 4 && how.passed && how.list) || (same && (how.list || how.why === 'off' || how.tries > 1)))) return;
       const tries = !again && how && how.key === key ? how.tries || 0 : 0;
       state.ideaAsking = key;
       const rating = ratingOf((design.route || {}).age);
       const record = on.record && on.record(), own = record ? ownGame(record, data) : null;
       if (again && state.walkStep === 'idea') redraw();
-      const got = await within(66000, Promise.resolve(on.postJson('/api/idea-questions', { ...a, facts: factsToAsk(design, own), settled: settledTopics(design, own), kept, feel: [w.feel && design.tone ? ((ctx.lib.tone || {})[design.tone] || {}).label || '' : '', design.feelText || ''].filter(Boolean).join('. '), kind: (own || {}).kind || '', romance: Boolean(record && record.romance), age: rating ? rating.age : 12 })).catch(() => null));
+      const got = await within(66000, Promise.resolve(on.postJson('/api/idea-questions', { ...a, facts: factsToAsk(design, own), settled: settledTopics(design, own), rules: ((own || {}).typedRules || []).join('. '), feel: [w.feel && design.tone ? ((ctx.lib.tone || {})[design.tone] || {}).label || '' : '', design.feelText || ''].filter(Boolean).join('. '), kind: (own || {}).kind || '', romance: Boolean(record && record.romance), age: rating ? rating.age : 12 })).catch(() => null));
       /* Another game, or newer words: that call's answer is the one that counts. */
       if (state.ideaAsking !== key) return;
       state.ideaAsking = null;
@@ -1509,37 +1587,66 @@ export function walkActions(ctx, on) {
       /* New questions never cost them an answer: the ones they answered stay in front. */
       const old = again && how && Array.isArray(how.list) ? how.list.map((q, i) => ({ q, a: (how.answers || [])[i] })).filter((x) => answerText(x.a)) : [];
       const fresh = (list || []).filter((q) => !old.some((x) => x.q.question === q.question)).slice(0, MAX_LAST_QUESTIONS - old.length);
-      if (list || !old.length) w.how = list ? { v: 3, key, kept, list: [...old.map((x) => x.q), ...fresh], answers: [...old.map((x) => x.a), ...fresh.map(() => ({ pick: null, own: '' }))] } : { v: 3, key, kept, list: null, why: (got && got.reason) || 'failed', tries: tries + 1 };
+      if (list || !old.length) w.how = list ? { v: 4, key, list: [...old.map((x) => x.q), ...fresh], answers: [...old.map((x) => x.a), ...fresh.map(() => ({ pick: null, own: '' }))] } : { v: 4, key, list: null, why: (got && got.reason) || 'failed', tries: tries + 1 };
       on.save();
-      if (state.screen !== 'design' || state.walkStep !== 'idea') return;
+      if (state.screen !== 'design') return;
+      if (state.walkStep !== 'idea') {
+        /* On the pages of the name and the logo the document starts being written now, if nothing is asked. A name being typed is left alone. */
+        if (!['name', 'logo'].includes(state.walkStep)) return;
+        const at = typeof document !== 'undefined' && document.activeElement;
+        if (at && /^(?:INPUT|TEXTAREA)$/.test(at.tagName || '')) { if (on.ready) on.ready(); } else redraw();
+        return;
+      }
       /* Nothing to ask, or nobody to ask it: no empty page. */
       if (!again && !(w.how.list || []).length) actions.walkHowOn();
       else redraw();
     },
-    walkHowPick(i, n) {
-      const how = walkOf(state).how, a = how && how.answers[i], o = how && how.list[i].options[n];
-      if (!a || !o) return;
-      a.pick = a.pick && a.pick.text === o.text ? null : { title: o.title, text: o.text };
-      a.skip = false;
-      on.save();
-    },
+    /** What is in the box is the answer. In a game from before, an answer they had picked stands there too and is theirs to change. */
     walkHowOwn(i, text) {
       const a = (walkOf(state).how || { answers: [] }).answers[i];
-      if (a) { a.own = String(text || '').slice(0, MAX_IDEA_OWN); if (a.own.trim()) a.skip = false; on.save(); }
-    },
-    /** One question left open. What was picked or typed stays under it, out of the document, until they take it back. */
-    walkHowLeave(i) {
-      const a = (walkOf(state).how || { answers: [] }).answers[i];
-      if (!a) return;
-      a.skip = !a.skip;
-      on.save();
-      redraw();
+      if (a) { a.own = String(text || '').slice(0, MAX_IDEA_OWN); a.pick = null; a.skip = false; on.save(); }
     },
     walkHowSkip() {
       const how = walkOf(state).how;
       if (how) how.skip = 'now';
       actions.walkNext();
     },
+
+    /* ---- names for the game (screens/walk-title.js, server/title-ideas.mjs) ---- */
+
+    walkTitlesBusy: () => Boolean(state.titlesAsking),
+    /** Six names, asked for while they do the menus. The same game is not asked about twice; `more` is the button, and none comes back. */
+    async walkTitles({ more = false } = {}) {
+      const design = state.design, w = walkOf(state), record = on.record && on.record();
+      if (isRealBrand(state.brandKey) || state.titlesAsking || !record) return;
+      const body = titleBody(state, record, ownGame(record, data)), key = JSON.stringify(body), t = w.titles || {};
+      if (body.desc.length + body.like.length < 3 || (!more && (t.list || []).length) || (!more && t.key === key && t.why)) return;
+      const run = state.titlesAsking = {};
+      if (more && state.walkStep === 'name') redraw();
+      const seen = [...(t.seen || []), ...(t.list || []).map((x) => x.name)];
+      const got = await within(62000, Promise.resolve(on.postJson('/api/title-ideas', { ...body, seen })).catch(() => null));
+      if (state.titlesAsking !== run) return;
+      state.titlesAsking = null;
+      if (state.design !== design) return;
+      const list = got && got.ok && Array.isArray(got.list) ? got.list.filter((x) => x && x.name && x.why).map((x) => ({ name: String(x.name), why: String(x.why) })) : [];
+      /* Those on the page stay when no new ones come. */
+      w.titles = list.length ? { key, list, seen: seen.slice(-40) } : { ...t, key, why: (got && got.reason) || 'failed' };
+      on.save();
+      if (state.screen !== 'design' || state.walkStep !== 'name') return;
+      if (ctx.onTitles) ctx.onTitles(); else redraw();
+    },
+    /** One of them goes in the box with its reason, and both are theirs to change. A reason they wrote themselves stays. */
+    walkTitlePick(name) {
+      const d = state.design, x = ((walkOf(state).titles || {}).list || []).find((y) => y.name === name);
+      if (!x) return;
+      state.gameName = x.name;
+      d.nameAuto = false;
+      if (!String(d.nameWhy || '').trim() || d.nameWhy === d.nameWhyFrom) d.nameWhy = d.nameWhyFrom = x.why;
+      d.nameWhyFor = x.name;
+      on.touched(); on.save(); redraw();
+    },
+    walkTitleType(text) { state.gameName = String(text || '').slice(0, 60); state.design.nameAuto = false; state.design.nameWhyFor = state.gameName.trim(); on.touched(); },
+    walkTitleWhy(text) { state.design.nameWhy = String(text || '').slice(0, MAX_NAME_WHY); state.design.nameWhyFor = String(state.gameName || '').trim(); on.save(); },
 
     walkSketching: (who = 'hero') => Boolean(drawing[who]),
 
@@ -1565,6 +1672,8 @@ export function walkActions(ctx, on) {
 
     /** One sheet of sketches. Costs money each time, so only ever from a button. The one picked stays until another is. */
     async walkSketch({ more = false, who = 'hero' } = {}) {
+      /* The enemies are found in an asset pack, never drawn. */
+      if (who === 'mobs') return;
       if (drawing[who]) return;
       const at = CAST[who];
       const w = walkOf(state);

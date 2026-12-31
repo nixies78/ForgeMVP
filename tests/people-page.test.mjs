@@ -46,7 +46,7 @@ function walk(text, { cast = '', play = '', where = '', answers = [], sketches =
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() { on.done += 1; }, record: () => recordFromState(state), cutSheet: async (i, b) => b.map((n) => `data:${calls.length}-${n}`),
     getJson: async () => ({ on: false }), postJson: async (url, body) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
   });
-  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'menus', 'idea'].includes(x)), role: () => (W.foeOf(arch, state.design) || {}).role || null };
+  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'logo', 'menus', 'idea'].includes(x)), role: () => (W.foeOf(arch, state.design) || {}).role || null };
 }
 
 const FOLK = [

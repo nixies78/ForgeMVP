@@ -77,9 +77,9 @@ test('a sketch is captioned with who is on it', () => {
   const types = [{ name: 'Aggressive Wasp', key: 'a' }, { name: 'Bumbling Dog', key: 'b' }];
   assert.equal(W.drawnFor(types, 'Bumbling dog', 'a').name, 'Bumbling Dog', 'the dog drawn in the wasp\'s place');
   assert.equal(W.drawnFor(types, 'Stinger wasp', 'a').name, 'Aggressive Wasp');
-  const state = { design: { walk: { mobOwn: 'The Drowned: the old lighthouse crew with the sea got into them', mobSketch: { kept: [
+  const state = { design: { walk: { peopleOwn: 'The Drowned: the old lighthouse crew with the sea got into them', peopleSketch: { kept: [
     { src: '1', name: 'Drowned lighthouse keeper', of: ': The Drowned: the old lighthouse crew with the sea got into them', look: 'keeper' }, { src: '2', name: 'Drowned watchman', of: ': The Drowned: the old lighthouse crew with the sea got into them', look: 'watchman' }, { src: '3', name: 'Barnacle brute', of: null, look: 'brute' }] } } } };
-  assert.deepEqual(W.mobsOf(state).map((x) => [x.name, x.pics.length]), [['Drowned lighthouse keeper', 1], ['Drowned watchman', 1], ['Barnacle brute', 1]]);
+  assert.deepEqual(W.peopleOf(state).map((x) => [x.name, x.pics.length]), [['Drowned lighthouse keeper', 2], ['Barnacle brute', 1]], 'one person may be drawn twice');
 });
 
 test('nobody is a crowd by mistake, and a farm is nobody', () => {

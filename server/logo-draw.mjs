@@ -5,12 +5,14 @@
  *   - it is OFF unless FORGE_LOGOS=on; the local --live copy has it on (FORGE_LOGOS=off stops that). The live site cannot reach the picture service,
  *     so there the page offers its own lettered logos, which cost nothing;
  *   - FORGE_LOGO_DAILY pictures a day from everyone together, FORGE_LOGO_VISITOR presses a day for one visitor;
- *   - it draws only when a button is pressed. Nothing here runs on its own.
+ *   - the page starts the nine once for a name, and every other drawing is a press. A page that was reloaded picks up the drawing that is going on
+ *     (`job`), so it is never paid for twice.
  *
  * GET  /api/logo -> { on }
- * POST /api/logo { step: 'nine' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, change }
+ * POST /api/logo { step: 'nine' | 'more' | 'finish', name, about, feel, world, look, player, foes, age, palette: ['#...'], single, image, change, why, kind, job, resume }
  *   -> one JSON object a line, as each thing is ready, so the page can show a logo the moment it is drawn:
  *      { ideas: [9] }   { i, image: 'data:image/png;base64,...' }   { i, wrong: true } (misspelt, a new one is coming)   { done: true, left }
+ *   job is a word of the page's own for this drawing; with resume: true it only picks that one up, or says { ok: false, reason: 'gone' }.
  *   or { ok: false, reason: 'off' | 'busy' | 'empty' | 'unsafe' | 'daily' | 'visitor' | 'failed' } when nothing was drawn.
  * No error says where the picture service is or what it answered.
  */
@@ -100,7 +102,7 @@ export function onGrey(buf, step = 2, grey = 110) {
 export function cleanLogoAsk(b) {
   const o = { name: clean(b && b.name, 32) };
   if (!/[\p{L}\p{N}]/u.test(o.name)) return null;
-  for (const [k, n] of [['about', 400], ['feel', 80], ['world', 240], ['look', 240], ['player', 240], ['foes', 240], ['change', 200]]) o[k] = clean(b[k], n);
+  for (const [k, n] of [['about', 400], ['feel', 80], ['world', 240], ['look', 240], ['player', 240], ['foes', 240], ['change', 200], ['why', 300], ['kind', 80]]) o[k] = clean(b[k], n);
   o.palette = (Array.isArray(b.palette) ? b.palette : []).filter((x) => /^#[0-9a-f]{6}$/i.test(String(x))).slice(0, 6);
   if (o.palette.length < 3) o.palette = ['#101014', '#2F6FED', '#F5F7FA', '#FFB020'];
   o.single = b.single === true;
@@ -172,19 +174,35 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
 export function createLogoHandler(options = {}) {
   const maker = options.maker || createLogoDraw(options);
   const limiter = options.limiter || createLimiter({ perMinute: 6 });
+  /* Drawings going on or just done: { lines, tell: who is reading along }. Kept a few minutes, and only a few: nine logos are some 15 MB. */
+  const jobs = new Map(), KEEP = options.keepMs || 4 * 60000;
   return async (req, res) => {
     if (req.method === 'GET') return sendJson(res, 200, maker.status());
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Use POST.' });
     if (!maker.status().on) return sendJson(res, 200, { ok: false, reason: 'off' });
     const who = clientAddress(req);
-    if (!limiter(who)) return sendJson(res, 200, { ok: false, reason: 'busy' });
     const { body, error, status } = await readJsonBody(req, MAX_BODY);
     if (error) return sendJson(res, status, { ok: false, error });
+    const word = /^[\w-]{8,40}$/.test(String((body || {}).job || '')) ? `${who} ${body.job}` : '';
+    let job = word ? jobs.get(word) : null;
+    if (!job) {
+      if (body && body.resume === true) return sendJson(res, 200, { ok: false, reason: 'gone' });
+      if (!limiter(who)) return sendJson(res, 200, { ok: false, reason: 'busy' });
+      job = { lines: [], tell: new Set(), over: null };
+      if (word) { jobs.set(word, job); while (jobs.size > 6) { const old = [...jobs].find(([, x]) => x.over); if (!old) break; jobs.delete(old[0]); } }
+      const mine = job;
+      const say = (x) => { mine.lines.push(x); for (const t of mine.tell) t(x); };
+      job.end = maker.make(body || {}, who, say).catch((e) => { console.error('[logo]', e.message); return { ok: false, reason: 'failed' }; })
+        .then((last) => { mine.over = last; if (word) { const t = setTimeout(() => jobs.delete(word), KEEP); if (t.unref) t.unref(); } return last; });
+    }
     let open = false;
-    const say = (x) => { if (res.destroyed) return; if (!open) { open = true; res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' }); } res.write(`${JSON.stringify(x)}\n`); };
-    const last = await maker.make(body || {}, who, say).catch((e) => { console.error('[logo]', e.message); return { ok: false, reason: 'failed' }; });
+    const write = (x) => { if (res.destroyed) return; if (!open) { open = true; res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' }); } res.write(`${JSON.stringify(x)}\n`); };
+    for (const x of job.lines) write(x);
+    job.tell.add(write);
+    const last = await job.end;
+    job.tell.delete(write);
     if (!open) return sendJson(res, 200, last);
-    say(last);
+    write(last);
     return res.end();
   };
 }

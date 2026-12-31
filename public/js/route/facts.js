@@ -130,6 +130,15 @@ const PVP = ['ffa', 'teams', 'duel', 'asymmetric', 'secret'];
  * questions it changes. `on` lists the questions that may be changed, least certain first being the caller's job (settleFacts only
  * changes answers that are guesses). The answers are the design's effective ones, defaults included.
  */
+/** Who a fight needs when nobody was named: in a game of turns or of cards they stand opposite and take their turn, elsewhere they come at you. */
+const foesFor = (a) => ((list(a.time).length === 1 && any(a.time, 'turns')) || any(a.activity, 'cards') || any(a.control, 'pieces') ? 'battles' : 'chase');
+
+/* `battles` on the context: the game was described since "one battle at a time" can be answered (2026-12-31). An older game keeps its answers. */
+/** Their own words for enemies that move about in the world. */
+const ROAMING = /\b(?:roam|wander|chas|hunt|patrol|prowl)\w*|\b(?:walk|run|move)(?:s|ing)? (?:around|about|after)\b/i;
+/** Does this kind of game usually go battle by battle? */
+const inBattles = (c) => /(?:^|; *)enemies=[a-z+-]*battles/.test((KIND_BY_ID.get(c.kind) || {}).sheet || '');
+
 export const CONTRADICTIONS = [
   { id: 'solo-shared-world', say: 'A game for one player has no world shared by everyone', on: ['world'], bad: (a, c) => c.solo && any(a.world, 'shared'), fix: () => ({ world: 'save' }) },
   { id: 'solo-server-save', say: 'A game for one player does not need its progress kept on a server', on: ['save'], bad: (a, c) => c.solo && any(a.save, 'server') && !any(a.business, 'gacha', 'energy', 'cosmetics', 'pass'), fix: () => ({ save: 'anytime' }) },
@@ -144,7 +153,7 @@ export const CONTRADICTIONS = [
   { id: 'meet-nobody', say: 'A place to meet other players needs other players', on: [], bad: (a, c) => c.solo && ['shared-world', 'roleplay-town'].includes(c.kind), fix: () => ({}) },
   { id: 'romance-talk', say: 'Romance is talking and choosing', on: ['activity'], adds: true, bad: (a, c) => Boolean(c.romance) && list(a.activity).length < 3 && !any(a.activity, 'talk'), fix: (a) => ({ activity: ['talk', ...list(a.activity)] }) },
   { id: 'none-with-others', say: '"No winning" cannot sit beside a way to win', on: ['win'], bad: (a) => list(a.win).length > 1 && any(a.win, 'none'), fix: (a) => ({ win: list(a.win).filter((x) => x !== 'none') }) },
-  { id: 'waves-without', say: 'Beating every wave needs enemies that come in waves', on: ['arrivals', 'enemies'], bad: (a) => any(a.win, 'waves') && !(any(a.arrivals, 'waves', 'endless') && !any(a.enemies, 'none')), fix: (a) => ({ enemies: any(a.enemies, 'none') || !list(a.enemies).length ? ['chase'] : list(a.enemies), arrivals: [...new Set([...list(a.arrivals).filter((x) => x !== 'placed'), 'waves'])] }) },
+  { id: 'waves-without', say: 'Beating every wave needs enemies that come in waves', on: ['arrivals', 'enemies'], bad: (a) => any(a.win, 'waves') && !(any(a.arrivals, 'waves', 'endless') && !any(a.enemies, 'none')), fix: (a) => ({ enemies: any(a.enemies, 'none') || !list(a.enemies).length ? [foesFor(a)] : list(a.enemies), arrivals: [...new Set([...list(a.arrivals).filter((x) => x !== 'placed'), 'waves'])] }) },
   { id: 'arena-fights', say: 'Arenas that lock until every wave is beaten need enemies in waves', on: ['arrivals'], bad: (a) => any(a['solo-shooter.fights'], 'arenas') && !any(a.arrivals, 'waves', 'endless'), fix: (a) => ({ arrivals: [...new Set([...list(a.arrivals), 'waves'])] }) },
   { id: 'run-world', say: 'When a failed run starts again, the world does too', on: ['world', 'worldMaking'], bad: (a) => any(a.failure, 'run-over') && any(a.session, 'run') && any(a.world, 'save'), fix: () => ({ world: 'run' }) },
   { id: 'match-world', say: 'A match in an arena starts fresh each time', on: ['world'], bad: (a, c) => !c.solo && any(a.session, 'minutes', 'match') && any(a.worldShape, 'arena', 'screen', 'track', 'lanes') && any(a.world, 'save'), fix: () => ({ world: 'match' }) },
@@ -153,7 +162,9 @@ export const CONTRADICTIONS = [
   { id: 'cards-play', say: 'Playing cards from a hand means acting with cards', on: ['cards'], bad: (a) => any(a.activity, 'cards') && any(a.cards, 'no'), fix: () => ({ cards: 'yes' }) },
   { id: 'drive', say: 'A game where you control a vehicle has vehicles', on: ['vehicles'], bad: (a) => any(a.control, 'vehicle') && any(a.vehicles, 'no'), fix: () => ({ vehicles: 'yes' }) },
   { id: 'talk', say: 'Talking to people needs people to talk to', on: ['characters'], bad: (a) => any(a.activity, 'talk') && list(a.characters).length === 1 && any(a.characters, 'none') && !(list(a.sides).some((x) => PVP.includes(x) || x === 'social')), fix: () => ({ characters: ['talk'] }) },
-  { id: 'fight-nobody', say: 'Fighting alone needs something to fight', on: ['enemies'], bad: (a, c) => c.solo && any(a.activity, 'fight', 'shoot') && list(a.enemies).length === 1 && any(a.enemies, 'none') && !any(a.activity, 'cards'), fix: () => ({ enemies: ['chase'] }) },
+  { id: 'fight-nobody', say: 'Fighting alone needs something to fight', on: ['enemies'], bad: (a, c) => c.solo && any(a.activity, 'fight', 'shoot') && list(a.enemies).length === 1 && any(a.enemies, 'none') && !(any(a.activity, 'cards') && !(c.battles && any(a.arrivals, 'encounters'))), fix: (a) => ({ enemies: [foesFor(a)] }) },
+  { id: 'turns-chase', say: 'You fight them one battle at a time', on: ['enemies'], mild: true, bad: (a, c) => c.battles && any(a.enemies, 'chase') && !any(a.enemies, 'battles') && !ROAMING.test(c.words || '') && (inBattles(c) || (list(a.time).length === 1 && any(a.time, 'turns') && any(a.control, 'pieces', 'party', 'squad'))), fix: (a) => ({ enemies: [...new Set(list(a.enemies).map((x) => (x === 'chase' ? 'battles' : x)))] }) },
+  { id: 'battles-placed', say: 'You meet them one battle at a time', on: ['arrivals'], bad: (a, c) => c.battles && any(a.enemies, 'battles') && !any(a.enemies, 'chase', 'paths', 'senses') && any(a.arrivals, 'placed') && !any(a.arrivals, 'encounters') && !any(a.control, 'squad', 'army'), fix: (a) => ({ arrivals: ['encounters', ...list(a.arrivals).filter((x) => x !== 'placed')] }) },
   { id: 'nothing-kept', say: 'Something that carries over has to be saved', on: ['save'], bad: (a) => any(a.save, 'none') && list(a.carry).some((x) => !['nothing', 'knowledge'].includes(x)), fix: () => ({ save: 'anytime' }) },
   { id: 'gather-deck', say: 'A deck that changes means playing cards', on: ['growth'], bad: (a) => any(a.growth, 'deck') && any(a.cards, 'no') && !any(a.activity, 'cards'), fix: (a) => { const l = list(a.growth).filter((x) => x !== 'deck'); return { growth: l.length ? l : ['none'] }; } }
 ];
@@ -171,5 +182,5 @@ export function contextFor(kindId, words, solo) {
   const sheet = (KIND_BY_ID.get(kindId) || {}).sheet || '';
   const usual = (key) => (sheet.match(new RegExp(`(?:^|; *)${key}=([a-z+-]+)`)) || [])[1] || null;
   const romance = playsRomance(words);
-  return { solo, kind: kindId || null, usual, romance, told: usual('story') === 'set' || romance || STORY_WORDS.test(words) };
+  return { solo, kind: kindId || null, words, usual, romance, told: usual('story') === 'set' || romance || STORY_WORDS.test(words) };
 }

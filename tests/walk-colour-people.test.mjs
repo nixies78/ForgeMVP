@@ -48,7 +48,7 @@ function walk(text, { cast = '', answers = [], colour = true } = {}) {
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() { on.done += 1; }, record: () => recordFromState(state),
     getJson: async () => ({ on: false }), postJson: async (url, body) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
   });
-  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, ctx, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'menus', 'idea'].includes(x)) };
+  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, ctx, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'logo', 'menus', 'idea'].includes(x)) };
 }
 const four = (tag) => ({ ok: true, original: false, ideas: ['Plain forest animal', 'Bold explorer', 'Tiny round sweetheart', 'Clumsy joker'].map((title, i) => ({ title: `${title}${tag}`, text: `Fast Fox is ${['a lean red fox on four paws', 'standing upright in a green tunic', 'a small round cub with huge eyes', 'a lanky fox with crossed eyes'][i]} ${tag} under moonlight` })) });
 

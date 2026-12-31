@@ -33,6 +33,8 @@ export function rulesFor(own, record) {
   const out = [];
   if (own.solo) out.push(says(/\b(?:teammates?|other players|another player|with (?:your )?friends|friends playing|play(?:ing|ed)? together|co-?op(?:erative)?|multiplayer|two teams|each team|spectat\w*|compare notes)\b/i));
   if (own.noFoes) out.push(says(/\b(?:enem(?:y|ies)|combat|hit points|boss fights?)\b/i));
+  /* One battle at a time: a line that has them walking about is another game's. */
+  if (own.battles && !own.roams) out.push(says(/\b(?:enem(?:y|ies)|monsters?|opponents?|foes|creatures)\b[^.]*\b(?:roam\w*|wander\w*|patrol\w*|chas(?:e|es|ing)|navmesh|line of sight)\b|\b(?:pathfind\w*|navmesh|patrol (?:routes?|paths?))\b/i));
   if (own.endless) out.push(says(/\b(?:finish line|last level|final level|next level|level \d+|complete (?:all|every) (?:the )?levels?)\b/i));
   if (own.said.noScore) out.push(says(/\b(?:high scores?|scor(?:e|es|ing)|leaderboards?)\b/i));
   if (own.said.noLose) out.push(says(/\b(?:game over|you lose|lose a life|lives left|start again from)\b/i));
@@ -108,7 +110,7 @@ function mend(b, fix) {
 }
 
 /** Blocks that are the creator's own words, and never checked. */
-const THEIRS = new Set(['pro_exec_words', 'pro_exec_like', 'pro_art_world', 'pro_art_cast', 'pro_art_group']);
+const THEIRS = new Set(['pro_exec_name', 'pro_exec_words', 'pro_exec_like', 'pro_art_world', 'pro_art_cast', 'pro_art_group']);
 const isTheirs = (b, typed) => Boolean(b.edited || (b.editId && THEIRS.has(b.editId)) || (b.type === 'para' && b.text && b.text.length > 12 && typed.includes(squash(b.text))));
 
 /** The questions they were asked and left open: listed as asked, whatever an AI's last reading makes of them. */

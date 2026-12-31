@@ -1,33 +1,33 @@
 /**
- * idea-how.js - how the game's special idea works (2026-12-29, the owner: "Yes, add them"). In a test of 20 games the thing that made each one special
- * (a farm on a tortoise that never stops, ghosts who scare off house buyers) got a sentence in the document and no rules. One short page of the design
- * walk now asks one or two questions written for that game (server/idea-questions.mjs), and the document says each answer as a rule in four parts:
- * what the player does, what happens, what limits it and how it goes wrong.
+ * idea-how.js - the last questions before the document (2026-12-31, the owner: "right at the very end ... we look over all of our work and then we go,
+ * okay, are there some core questions that we still need to ask in order to get this working?"). At most five, often none, each with a box to write in and
+ * no answers of ours. An answer is the creator's own word and beats every guess; what they leave empty stands in the document as still to decide.
  *
- * Since 30 December (the owner: "Yes, add them") the same page also asks about the gaps: what somebody who builds the game would have to make up, because
- * it was never typed (how it is won, how many nights, who the captain is). It is one page and one set of questions, three at most, so nobody is asked
- * twice. An answer about the special idea becomes a rule in four parts; an answer about a gap is the creator's own word on it and beats every guess.
+ * Games saved before then have up to three questions with three answers each, and some of those are about the game's special idea (kind 'idea'): their
+ * answers became a rule in four parts in the document, and still do. Those answers are kept, shown in the same boxes, and nothing new is asked beside them.
  *
  * What is kept, on state.design.walk.how (saved with the game):
- *   v         3 since the gaps are asked for too; an older game has none, and keeps its document as it was
- *   key       the words the questions were made from; kept: the people and enemies they had picked by then
- *   list      [{ kind: 'idea' | 'gap', topic, about, question, options: [{ title, text }] }], at most three; none when their words explain it already.
- *             One without a kind is about the special idea
- *   answers   [{ pick: { title, text } | null, own, skip }], one for each question
+ *   v         4 since they are asked at the end and only written; 3 and none are older games
+ *   key       the words the questions were made from; kept: the people and enemies they had picked by then (3 only)
+ *   list      [{ kind: 'gap', topic, about, question, hints: [2 to 4 short examples] }]; in older games also kind 'idea' and options: [{ title, text }]
+ *   answers   [{ pick: { title, text } | null (older games), own, skip }], one for each question
  *   why       'failed' or 'off' when there are none for another reason
  *   seen      the questions were on the screen; passed: they went on from them
- *   skip      "Skip all" was pressed: the answers stay on the page and out of the document
+ *   skip      "Skip" was pressed: the answers stay on the page and out of the document
  *
  * Pure: no DOM, no network. Used by the pages, the document and the server.
  */
 import { aboutChildren } from './grown-ups.js';
+import { ideaParts, ownWords, pickedIn } from './guide/scene.js';
 
 export const MAX_IDEA_QUESTIONS = 2;
 /** All questions on the page together. */
-export const MAX_LAST_QUESTIONS = 3;
-/** What a gap can be about. */
-export const GAP_TOPICS = ['win', 'lose', 'play', 'players', 'amount', 'who', 'place', 'change', 'secret', 'rule'];
-export const MAX_IDEA_OWN = 300;
+export const MAX_LAST_QUESTIONS = 5;
+/** What a question can be about since version 4: only how the first version works. */
+export const ASK_TOPICS = ['play', 'gain', 'win', 'lose', 'after', 'players', 'turn', 'rule'];
+/** What an answer in any saved game can be about. */
+export const GAP_TOPICS = [...new Set([...ASK_TOPICS, 'amount', 'who', 'place', 'change', 'secret'])];
+export const MAX_IDEA_OWN = 600;
 /** The four parts of a rule, as the document heads them. */
 export const IDEA_PARTS = [['does', 'What the player does'], ['happens', 'What happens'], ['limit', 'What limits it'], ['wrong', 'How it goes wrong']];
 
@@ -46,8 +46,34 @@ export const lastKey = (design) => {
   const r = (design || {}).route || {}, v = r.v2 || {};
   return JSON.stringify([ideaKey(design), v.answers || null, v.own || null, (r.q || {}).loop_what || null, r.band || null]);
 };
+/** The suggestions of ours that stand in the boxes for the place and the player. */
+export function clickedIn(design) {
+  const d = design || {}, picks = (((d.walk || {}).scene || {}).picks) || {}, inBox = { where: say(d.worldText), play: say(d.playText) };
+  return ['where', 'play'].map((x) => say((picks[x] || {}).idea)).filter((t, i) => t && inBox[['where', 'play'][i]].includes(t));
+}
+/**
+ * What the questions of version 4 are made from: only what they typed. A suggestion they clicked ("A dying mind: each card is a memory") is given by its
+ * name, as scenery: taken for a rule of theirs it came back as "How do you get spells from the memories of trapped souls?".
+ */
+export function askWords(design) {
+  const d = design || {}, w = d.walk || {}, all = ideaWords(d);
+  const typed = (words, from) => (say(w[words]) && w[words] !== w[from] ? say(w[words]) : '');
+  const names = (list, off) => (off || !Array.isArray(list) ? [] : list.map((x) => say(x.title)));
+  /* Still in the box word for word, with something of theirs typed around it: what is around it is theirs. */
+  const picks = ((w.scene || {}).picks) || {}, inBox = { where: say(d.worldText), play: say(d.playText) };
+  const own = (x) => { const idea = say((picks[x] || {}).idea); return idea && !pickedIn(d, x) ? say(inBox[x].replace(idea, ' ')).replace(/^[.\s]+$/, '') : say(ownWords(d, x)); };
+  const picked = clickedIn(d).map((t) => ideaParts(t).name);
+  return { desc: all.desc, like: all.like, world: own('where'), play: own('play'), cast: d.castText !== w.castFrom ? all.cast : '', foes: all.foes,
+    people: [all.people, typed('hero', 'heroFrom')].filter(Boolean).join('. '), clicked: picked.filter(Boolean).join(', '), kept: [...names(w.mobs, w.mobSkip), ...names(w.people, w.peopleSkip)].filter(Boolean).join(', ') };
+}
+export const askKey = (design) => {
+  const r = (design || {}).route || {}, v = r.v2 || {};
+  return JSON.stringify([askWords(design), r.age || null, v.answers || null, v.own || null, (r.q || {}).loop_what || null, r.band || null]);
+};
+/** The key of these words as that version made it. */
+export const keyFor = (design, how) => (how.v === 4 ? askKey(design) : how.v === 3 ? lastKey(design) : ideaKey(design));
 /** Were the questions made from other words than there are now? */
-export const lastOld = (design) => { const how = ((design || {}).walk || {}).how; return Boolean(how && how.key && how.key !== (how.v === 3 ? lastKey(design) : ideaKey(design))); };
+export const lastOld = (design) => { const how = ((design || {}).walk || {}).how; return Boolean(how && how.key && how.key !== keyFor(design, how)); };
 /** The people and enemies they picked: what a question about somebody may have been answered with since. */
 export function lastKept(design) {
   const w = (design || {}).walk || {}, of = (list) => (Array.isArray(list) ? list : []).map((x) => `${say(x.title)}: ${say(x.text)}`);
@@ -85,7 +111,8 @@ export const gapAnswers = (design) => asked(design).filter((x) => x.kind === 'ga
 /** What they were asked and did not answer: [{ topic, about, question }]. It is still open, and the document says so. Nothing for games from before. */
 export function leftOpen(design) {
   const how = ((design || {}).walk || {}).how;
-  return how && how.v === 3 && how.seen && how.passed ? asked(design).filter((x) => !x.answer).map(({ topic, about, question }) => ({ topic, about, question })) : [];
+  /* `still`: the document says "still to decide" and suggests nothing instead (since version 4; an older document stays as it was). */
+  return how && how.v >= 3 && how.seen && how.passed ? asked(design).filter((x) => !x.answer).map(({ topic, about, question }) => ({ topic, about, question, ...(how.v === 4 ? { still: true } : {}) })) : [];
 }
 
 const SMALL = new Set('a an and the of in on at to with for from his her its their he she it they is are was be has have who that this as by or but my your i you when then each every if not no can only one two into out up down all some more less other them so than until while after before again'.split(' '));

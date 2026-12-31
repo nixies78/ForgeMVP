@@ -36,6 +36,7 @@ import { WORLD_READ_PATH, createWorldReadHandler } from './server/world-read.mjs
 import { SCENE_IDEAS_PATH, createSceneIdeasHandler } from './server/scene-ideas.mjs';
 import { TITLE_PICTURES_PATH, createTitlePicturesHandler } from './server/title-pictures.mjs';
 import { CAST_READ_PATH, createCastReadHandler } from './server/cast-read.mjs';
+import { TITLE_IDEAS_PATH, createTitleIdeasHandler } from './server/title-ideas.mjs';
 import { IDEA_QUESTIONS_PATH, createIdeaQuestionsHandler } from './server/idea-questions.mjs';
 import { CHARACTER_IDEAS_PATH, createCharacterIdeasHandler } from './server/character-ideas.mjs';
 import { TEST_RUNS_PATH, createTestRunsHandler } from './server/test-runs.mjs';
@@ -72,6 +73,7 @@ let sceneIdeasHandler = null;
 let characterIdeasHandler = null;
 let castReadHandler = null;
 let ideaQuestionsHandler = null;
+let titleIdeasHandler = null;
 let characterSketchHandler = null;
 let logoHandler = null;
 let titlePicturesHandler = null;
@@ -426,6 +428,12 @@ export function createServer(publicDir = PUBLIC_DIR, { live = false, feedback = 
     if (pathname === IDEA_QUESTIONS_PATH) {
       ideaQuestionsHandler = ideaQuestionsHandler || createIdeaQuestionsHandler();
       answered(ideaQuestionsHandler, req, res);
+      return;
+    }
+    /* Six names for the game, each with a reason (server/title-ideas.mjs). Text only. */
+    if (pathname === TITLE_IDEAS_PATH) {
+      titleIdeasHandler = titleIdeasHandler || createTitleIdeasHandler();
+      answered(titleIdeasHandler, req, res);
       return;
     }
     /* Six quick sketches of the creator's character (server/character-sketch.mjs). It costs money: off unless FORGE_SKETCHES=on, or --live. */

@@ -58,7 +58,7 @@ import { renderStarter } from './screens/starter.js';
 import { addSwap, applyWorldReview, nextSwap, setWorldSetting, settingOfPlace, starterPack, themeList, worldOf, MAX_THEMES } from '../world-lists.js';
 import { agreeLook } from '../look-match.js';
 import { carryWorld, lookPartOf, worldPartOf } from '../world-words.js';
-import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, walkActions, walkStepOf, worldPicOf } from './walk.js';
+import { crowdShown, foePicOf, heroPicOf, mobsOf, peopleOf, walkActions, walkStepOf, worldPicOf, lastSettled } from './walk.js';
 import { renderWalk } from './screens/design-walk.js';
 import { lookForDocument } from './screens/walk-look.js';
 import { renderTone } from './screens/tone.js';
@@ -2193,6 +2193,7 @@ function createActions(ctx) {
     touched: () => invalidateSignoff(ctx),
     save: () => saveSession(sessionStore(), state),
     finish: () => actions.routeFinish(),
+    ready: () => ensureFront(ctx),
     settle: () => { if (!state.gameTypeKey) return; agreeLook(state.design, state.gameTypeKey, ctx.lib); fillDefaults(ctx); },
     answerAge: (id) => actions.routeAnswer('age', (a) => { a.age = id; }, { draw: false }),
     postJson,
@@ -2591,8 +2592,10 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 function ensureFront(ctx) {
   const { data, state } = ctx;
   /* Naming it takes a moment, so the writing starts there: nothing before that page changes any more, and the name is put in afterwards. */
-  const naming = state.screen === 'design' && state.gameTypeKey && walkStepOf(data, state) === 'name';
+  const naming = state.screen === 'design' && state.gameTypeKey && ['name', 'logo'].includes(walkStepOf(data, state));
   if (!state.gameTypeKey || !(naming || DOC_SCREENS.includes(state.screen))) return;
+  /* A last question answered after that would have it written twice. */
+  if (naming && !lastSettled(state)) return;
   if (naming && (!sheetFrom(recordFromState(state), data) || ctx.frontOver)) return;
   const stamp = frontStamp(state, data);
   const have = state.design.front;

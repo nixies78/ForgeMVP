@@ -36,12 +36,13 @@ import { technicalBreakdown, scaleOf, SCALE, levelCount } from './gdd-pro-tech.j
 import { buildMockups, widgetRows } from './gdd-mockups.js';
 import { purposeOf, timelineOf, depthOf, depthFor, dropsSection } from './project-scope.js';
 import { normalizePlan, planIsAnswered, describePlan, HOW, FALLBACK_LINE, BASES, SOURCES } from './assets-plan.js';
-import { jobOf } from './enemy-jobs.js';
+import { doesOf, jobFor, jobOf } from './enemy-jobs.js';
+import { foePicSrc } from './look/foes.js';
 import { coverPiece, chooseCover, toneColours } from './gdd-covers.js';
 import { ownGame, pitchOf } from './own-game.js';
 import { sentences } from './own-words.js';
 import { ideaBlocks } from './idea-how.js';
-import { FACES_LINE, answerRows, askedBlock, openQuestions, buildParts, dot, hudOf, levelBlocks as ownLevels, progressLine, readsFaces, rulesBlocks as ownRules, screenWords, typeOf, withoutLine } from './gdd-own.js';
+import { FACES_LINE, answerRows, askedBlock, battleBlock, openQuestions, buildParts, dot, hudOf, levelBlocks as ownLevels, progressLine, readsFaces, rulesBlocks as ownRules, screenWords, typeOf, withoutLine } from './gdd-own.js';
 import { checkSections, fitSheet } from './gdd-check.js';
 
 /** Prose at most `n` long, and never cut in the middle of a word. */
@@ -62,6 +63,16 @@ export const THEMES = {
 };
 
 const WORTH = { answers: 1, ai: 0.7, rules: 0.5, missing: 0 };
+
+/** The enemies are found, not made (2026-12-31, the owner: "lean into asset packs"). No pack is named: nobody has checked one for this game. */
+const PACK_STEPS = (n, fights) => [
+  `Look for one asset pack that has ${n > 1 ? `all ${n} of them, or most` : 'this enemy'}, before anybody makes one from nothing. From one pack they already look like one family.`,
+  'Match the shape and the way it moves first. Colours are easy to change later.',
+  `Check that it comes with a skeleton and the animations you need: standing, ${fights ? '' : 'moving, '}attacking, being hit and falling.`,
+  'Read the licence. It must allow a published Fortnite island.',
+  `Bring one into UEFN and try it in a ${fights ? 'battle' : 'level'} before you use the rest.`,
+  'No good match? Change the enemy to one a pack has. Make your own only if the game depends on it.'
+];
 
 export function buildProDocument({ dataset, lib, record, edits = {}, authored = {}, signoff = null, date = null, ai = null, front = null, worldPic = null, worldPicOld = false, heroPic = null, foePic = null, mobs = null, people = null, crowd = null, logo = null, look = [] }) {
   const base = buildGddDocument({ dataset, lib, record, edits, authored, signoff, date, ai: null, front });
@@ -130,6 +141,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
       ...(depth ? [{ label: 'Document depth', value: `${depth.label}: ${depth.short.toLowerCase()}` }] : [])
     ] },
     para('pro_exec_overview', 'What the game is', clip(overview, 620), { ai: aiOn('overview') }),
+    record.nameWhy ? para('pro_exec_name', `Why it is called ${base.meta.name}`, clip(record.nameWhy, 300)) : null,
     playsLikeLine(record) ? para('pro_exec_like', 'Plays most like (for how it plays, not how it looks)', clip(playsLikeLine(record), 600)) : null,
     String(record.desc || '').trim() ? para('pro_exec_words', 'In the creator\'s own words', clip(String(record.desc).trim(), 1200)) : null,
     { type: 'titled', title: 'At a glance', items: [
@@ -154,6 +166,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     own ? askedBlock(own) : null,
     ...(own ? ideaBlocks(record.ideaHow || [], sheet) : []),
     ...(own ? ownRules(own, sheet) : []),
+    battleBlock(own, sheet),
     own && own.typedRules.length ? { type: 'titled', title: 'What the creator wrote about the rules', items: own.typedRules.map((t, i) => ({ title: i ? 'And' : 'In their own words', line: dot(t) })) } : null,
     ...rulesBlocks.filter((b) => b.type === 'table').map((b) => (own ? { ...b, rows: [...b.rows, ...answerRows(own, sheet)] } : b)),
     own && withoutLine(own, record) ? { type: 'para', text: withoutLine(own, record) } : null,
@@ -173,7 +186,7 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
     artLead ? (aiOn('artDirection') ? para('pro_art_ai', 'Art direction (AI draft)', clip(ai.artDirection, 700), { ai: true }) : artLead) : null,
     worldPic && !isRealBrand(record.brandKey) ? { type: 'pictures', title: 'How the creator imagines it', plain: true, wide: true, items: [{ key: 'World', src: worldPic, label: 'The place, in the look they described' }], note: `A quick AI picture to show the idea, not final art.${worldPicOld ? ' It was drawn before the latest changes, so a detail may differ.' : ''}` } : null,
     looks.length ? { type: 'pictures', title: 'The look the creator picked', items: looks.map((x) => ({ key: `Look${x.id}`, src: lookPicSrc(x.id), label: x.label, line: x.traits })), note: 'It is the style that counts, not the place in the picture.' } : null,
-    record.worldText && !isRealBrand(record.brandKey) ? para('pro_art_world', 'The world, in the creator\'s words', clip(record.worldText, 600)) : null,
+    record.worldText && !isRealBrand(record.brandKey) ? para('pro_art_world', (record.clicked || []).some((t) => record.worldText.includes(t)) ? 'The world' : 'The world, in the creator\'s words', clip(record.worldText, 600)) : null,
     record.castText && !isRealBrand(record.brandKey) ? para('pro_art_cast', 'Who else is in it', clip(record.castText, 300)) : null,
     isGroup(heroOf(record)) && record.playText && !isRealBrand(record.brandKey) ? para('pro_art_group', 'The characters', clip(record.playText, 300)) : null,
     heroOf(record) === 'none' ? null : record.heroText ? para('pro_art_hero', isGroup(heroOf(record)) ? 'One of the characters' : heroOf(record) === 'make' ? 'The sort of character players start as' : unseen ? 'Who the player is (never seen, but it is who they are)' : 'The main character', `${clip(record.heroText, 400)}${record.heroGender ? `${/[.!?]$/.test(clip(record.heroText, 400)) ? '' : '.'} ${genderLabel(record.heroGender)}.` : ''}`) : record.heroGender ? para('pro_art_hero', 'The main character', `${genderLabel(record.heroGender)}.`) : null,
@@ -218,13 +231,17 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   /* ================= The everyday enemies ================= */
   const foes = isRealBrand(record.brandKey) ? [] : mobs && mobs.length ? mobs : Array.isArray(record.enemies) ? record.enemies : [];
   if (foes.length) {
+    /* One battle at a time: nothing in it walks, chases or waits behind a door. */
+    const fights = Boolean(own && own.battles);
     const called = (x, i) => x.name || (foes.length > 1 ? `Enemy ${i + 1}` : 'The enemy');
-    const pics = foes.flatMap((x, i) => (x.pics || []).map((src, n) => ({ key: `Mob${i + 1}_${n + 1}`, src, label: called(x, i), line: x.does || '' })));
-    section('enemies', 'Everyday enemies', `The ordinary enemies players meet on the levels: ${foes.length} ${foes.length === 1 ? 'type' : 'types'}, each made once and used many times.`, [
-      ...foes.map((x, i) => para(`pro_enemy_${i + 1}`, called(x, i), clip([x.look && x.look.replace(/[.\s]*$/, '.'), x.does && `What it does: ${x.does.charAt(0).toLowerCase()}${x.does.slice(1).replace(/[.\s]*$/, '.')}`].filter(Boolean).join(' '), 560))),
-      pics.length ? { type: 'pictures', title: 'Sketches', plain: true, items: pics, note: 'Quick AI sketches to show the idea, not final art.' } : null,
-      foes.some((x) => jobOf(x.job)) ? { type: 'table', title: 'Building them (numbers to start from, then play and change)', head: ['Enemy', 'Job', 'Takes', 'Speed', 'How many', 'How it behaves'], rows: foes.filter((x) => jobOf(x.job)).map((x) => { const j = jobOf(x.job); return [called(x, foes.indexOf(x)), j.label, j.health, j.speed, j.many, j.build]; }), weights: [1.3, 1.1, 0.8, 1.2, 1.1, 3.2] } : null,
-      { type: 'list', title: 'To keep them one family, and quick to make', items: ['Share materials, colours and the eyes or badge across all of them.', 'Build the first one, get it working in a level, then change its shape and numbers for the next.', 'Players should know which one is coming from its outline alone.', 'Meet each one alone the first time, then mix them.'] }
+    /* The ready-made picture of each kind: a pointer for finding a pack, not a design to copy. */
+    const pics = foes.map((x, i) => ({ key: `Mob${i + 1}`, src: foePicSrc(x.kind), label: called(x, i), line: doesOf(x, fights) })).filter((x) => x.src);
+    section('enemies', 'Everyday enemies', `The ordinary enemies players meet ${fights ? 'in the battles' : 'on the levels'}: ${foes.length} ${foes.length === 1 ? 'type' : 'types'}, each brought in once and used many times.`, [
+      ...foes.map((x, i) => para(`pro_enemy_${i + 1}`, called(x, i), clip([x.look && x.look.replace(/[.\s]*$/, '.'), doesOf(x, fights) && `What it does: ${doesOf(x, fights).charAt(0).toLowerCase()}${doesOf(x, fights).slice(1).replace(/[.\s]*$/, '.')}`].filter(Boolean).join(' '), 560))),
+      pics.length ? { type: 'pictures', title: 'The kind of enemy', plain: true, items: pics, note: 'Ready-made AI pictures of the kind, to help you find a match. Not final art.' } : null,
+      { type: 'list', title: 'Finding them in an asset pack', items: PACK_STEPS(foes.length, fights) },
+      foes.some((x) => jobOf(x.job)) ? { type: 'table', title: 'Setting them up (numbers to start from, then play and change)', head: ['Enemy', 'Job', 'Takes', fights ? 'When it acts' : 'Speed', 'How many', fights ? 'How it picks its move' : 'How it behaves'], rows: foes.filter((x) => jobOf(x.job)).map((x) => { const j = jobFor(x.job, fights); return [called(x, foes.indexOf(x)), fights ? j.does : j.label, j.health, fights ? j.acts : j.speed, j.many, j.build]; }), weights: [1.3, 1.1, 0.8, 1.2, 1.1, 3.2] } : null,
+      { type: 'list', title: 'To keep them one family', items: ['Give them the same few colours, so they belong to this game and not to the pack.', `Get the first one working in a ${fights ? 'battle' : 'level'}, then change the numbers for the next.`, 'Players should know which one is coming from its outline alone.', 'Meet each one alone the first time, then mix them.'] }
     ], tally([(record.enemies || []).length ? 'answers' : 'rules', 'rules']));
   }
 
@@ -298,7 +315,8 @@ export function buildProDocument({ dataset, lib, record, edits = {}, authored = 
   const source = { fortnite: 'Fortnite library', bought: 'Bought or imported', 'fortnite-plus': 'Fortnite library, some bought', ai: 'AI-created', 'mix-ai': 'AI-created and Fortnite library' }[record.assetsBy] || 'To be decided';
   const assetRows = [
     ['Environment props and set pieces', `${props} (target)`, source, 'Furniture, scenery, set dressing for the levels'],
-    ['Characters, NPCs and outfits', `${Math.max(1, tech.many.filter((m) => /enem|threat|activity|quest/i.test(m.thing)).length + 1)} to ${tech.many.length + 3} (estimate)`, record.outfit && record.outfit !== 'none' ? 'Custom outfits (check Epic\'s rules)' : source, own && own.noFoes ? 'Whoever is seen in the game' : 'Players, opponents and helpers'],
+    ['Characters, NPCs and outfits', `${Math.max(1, tech.many.filter((m) => /enem|threat|activity|quest/i.test(m.thing)).length + 1)} to ${tech.many.length + 3} (estimate)`, record.outfit && record.outfit !== 'none' ? 'Custom outfits (check Epic\'s rules)' : source, own && own.noFoes ? 'Whoever is seen in the game' : foes.length ? 'Players and helpers' : 'Players, opponents and helpers'],
+    ...(foes.length ? [['Everyday enemies', `${foes.length} ${foes.length === 1 ? 'type' : 'types'}`, 'An asset pack that fits', foes.map((x, i) => x.name || `Enemy ${i + 1}`).join(', ')]] : []),
     ['Visual effects', `${sc.vfx} (target)`, 'Fortnite library', own && own.noFoes ? 'Things that are put down, picked up or finished' : 'Hits, pickups, round start and end'],
     ['Sound effects', `${sc.sfx} (target)`, 'Fortnite audio library', own && own.noFoes ? 'What the player does, buttons and the place itself' : 'Footsteps, hits, UI, ambience'],
     ['Music', `${sc.music} (target)`, 'Fortnite audio library', 'Menu and play'],

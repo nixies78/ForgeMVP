@@ -236,7 +236,7 @@ export function buildGddDocument({ dataset, lib, record, edits = {}, authored = 
       s.art.awayFromDefault.length ? { type: 'table', title: 'Moving away from the default look', head: ['Default Fortnite', 'This game'], rows: s.art.awayFromDefault.map((r) => [r.fortnite, r.ours]) } : null,
       { type: 'para', title: 'Image prompt', text: direction.prompt },
       direction.guide && direction.guide.block ? { type: 'para', title: 'Style block (starts every image prompt)', text: `${direction.guide.block}. Avoid: ${direction.guide.negatives}.` } : null,
-      direction.guide && (!own || castPrompts(record, own, direction.guide.prompts).length) ? { type: 'titled', title: 'Image prompts for the cast', items: own ? castPrompts(record, own, direction.guide.prompts) : [{ title: 'Common enemy', line: direction.guide.prompts.enemy }, { title: 'A character you add', line: direction.guide.prompts.character }] } : null,
+      direction.guide && (!own || castPrompts(record, own, direction.guide.prompts).length) ? { type: 'titled', title: 'Image prompts for the cast', items: own ? castPrompts(record, own, direction.guide.prompts) : [{ title: 'A character you add', line: direction.guide.prompts.character }] } : null,
       brand ? { type: 'list', title: `${brand.label} usage rules`, items: brandRules(brand) } : null
     ]);
   } else {

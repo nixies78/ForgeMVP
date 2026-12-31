@@ -181,7 +181,7 @@ test('a change they ask for wins over what it starts from: "Toy Story, but darke
 /* ------------------------------- the pages ------------------------------- */
 
 test('first person and puzzles have no character page; a character on screen has one', () => {
-  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found', 'colour', 'mobs', 'menus', 'name'], 'first person: whoever they are up against takes the place of the character');
+  assert.deepEqual(W.walkSteps(dataset, described('Doom but with updated graphics')), ['age', 'feel', 'world', 'found', 'colour', 'mobs', 'menus', 'name', 'logo'], 'first person: whoever they are up against takes the place of the character');
   assert.ok(!W.walkSteps(dataset, described('tetris but with fruit')).includes('hero'));
   assert.ok(!W.walkSteps(dataset, described('a calm puzzle game where you match coloured tiles')).includes('hero'));
   assert.ok(W.walkSteps(dataset, described('Mario Kart on the moon')).includes('hero'));
@@ -327,7 +327,7 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   actions.walkHero('a tiny robot with a lantern');
   assert.ok(!W.walkSteps(dataset, state).includes('sketch'), 'off: the character page is the last');
   await actions.walkSketchStatus();
-  assert.deepEqual(W.walkSteps(dataset, state).slice(-6), ['hero', 'sketch', 'mobs', 'mobs-sketch', 'menus', 'name'], 'counted from the start');
+  assert.deepEqual(W.walkSteps(dataset, state).slice(-6), ['hero', 'sketch', 'mobs', 'menus', 'name', 'logo'], 'counted from the start');
   actions.walkHero('');
   actions.walkNext();
   assert.equal(state.walkStep, 'mobs', 'nobody described, nobody to draw');
@@ -367,7 +367,10 @@ test('sketches: no page when they are off; the first sheet comes from Next, and 
   actions.walkNext();
   assert.equal(state.walkStep, 'menus');
   actions.walkNext();
-  assert.equal(state.walkStep, 'name', 'the title and the logo come last');
+  assert.equal(state.walkStep, 'name', 'the title and the logo come last, a page each');
+  actions.walkNext();
+  assert.equal(state.walkStep, 'logo');
+  await settle();
   actions.walkNext();
   assert.equal(made, 1);
   actions.walkFoeSkip();

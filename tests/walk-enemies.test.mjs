@@ -48,7 +48,7 @@ function walk(text, { cast = '', play = '', where = '', answers = [], sketches =
     navigate: (r) => { state.walkStep = r.step; }, render() {}, save() {}, touched() {}, finish() { on.done += 1; }, record: () => recordFromState(state), cutSheet: async (i, b) => b.map((n) => `data:${calls.length}-${n}`),
     getJson: async () => ({ on: false }), postJson: async (url, body) => { if (url === '/api/idea-questions') return { ok: false, reason: 'off' }; calls.push([url, body]); return answers[Math.min(calls.length, answers.length) - 1] || null; }
   });
-  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'menus', 'idea'].includes(x)), role: () => (W.foeOf(arch, state.design) || {}).role || null };
+  return { state, d: state.design, w: W.walkOf(state), actions, calls, on, /* The last page is always the name (tests/own-document.test.mjs); these are the ones before it. */ steps: () => W.walkSteps(dataset, state).filter((x) => !['name', 'logo', 'menus', 'idea'].includes(x)), role: () => (W.foeOf(arch, state.design) || {}).role || null };
 }
 const MOBS = [
   { title: 'Patrol roller', text: 'A knee-high rusty ball with one orange eye lamp and a dented lid.', does: 'Rolls at you in groups of four', job: 'grunt' },
@@ -176,9 +176,10 @@ test('the one question: Yes opens the enemies, No ends there, and the answer can
   assert.equal(g.steps().at(-1), 'fight');
   assert.ok(!recordFromState(g.state).enemies, 'no enemies, none in the document');
   g.state.walkStep = 'fight';
-  await new Promise((r) => setTimeout(r, 5)); /* no AI here, so no page about the idea */
   g.actions.walkNext();
   assert.equal(g.state.walkStep, 'menus', 'then only the menus and the name are left');
+  await new Promise((r) => setTimeout(r, 5)); /* no AI here, so no last questions */
+  g.actions.walkNext();
   g.actions.walkNext();
   g.actions.walkNext();
   assert.equal(g.on.done, 1);
@@ -205,9 +206,9 @@ test('up to four (one test game had four chasers and could keep three): click to
 
 test('the page starts from the enemies they wrote about, but not from one big villain or from friends', () => {
   const start = (cast) => { const g = walk('Doom but with updated graphics', { cast }); g.actions.walkMobsStart(); return g; };
-  const g = start('Horned demons with rusty armour');
-  assert.equal(g.w.mobOwn, 'Horned demons with rusty armour');
-  assert.equal(recordFromState(g.state).enemies[0].look, 'Horned demons with rusty armour');
+  const g = start('Tall mops with rusty armour');
+  assert.equal(g.w.mobOwn, 'Tall mops with rusty armour');
+  assert.equal(recordFromState(g.state).enemies[0].look, 'Tall mops with rusty armour');
   g.actions.walkMobPick(MOBS[0]);
   assert.deepEqual(W.mobTypes(g.w).map((x) => x.title), ['Patrol roller'], 'what the reading found steps back for a pick');
   for (const cast of ['The Robot King', 'Friendly villagers', 'Enemies']) assert.equal(start(cast).w.mobOwn, '', cast);
@@ -246,25 +247,94 @@ test('the ideas know who the player is, and picks stay when four more come', asy
   assert.equal(g.calls[1][1].more.length, 4);
 });
 
-test('one sheet of the whole side, up to four kept, each with what it is and does', async () => {
-  const info = Array.from({ length: 6 }, (_, i) => ({ name: `Kind ${i}`, look: `Look ${i}`, does: `Does ${i}`, job: 'fast', of: i < 2 ? 1 : 0 }));
-  const g = walk('Doom but with updated graphics', { sketches: true, answers: [{ ok: true, image: 'x', boxes: [1, 2, 3, 4, 5, 6], names: info.map((x) => x.name), info }] });
-  assert.deepEqual(g.steps().slice(-2), ['mobs', 'mobs-sketch']);
+test('no sketches of them: the enemies lead straight to the next page, both ways, and nothing is drawn', async () => {
+  const g = walk('Doom but with updated graphics', { sketches: true });
+  assert.ok(!W.ORDER.includes('mobs-sketch'));
+  const steps = W.walkSteps(dataset, g.state), after = steps[steps.indexOf('mobs') + 1];
+  assert.equal(after, 'menus');
   g.state.walkStep = 'mobs';
   g.actions.walkMobPick(MOBS[0]);
   g.actions.walkNext();
   await new Promise((r) => setTimeout(r, 5));
-  assert.equal(g.state.walkStep, 'mobs-sketch');
-  assert.deepEqual(g.calls[0][1].kinds.map((k) => k.name), ['Patrol roller']);
-  for (const i of [0, 2, 3, 4, 5]) g.actions.walkSketchPick(i, 'mobs');
-  assert.equal(g.w.mobSketch.kept.length, 4);
-  const list = W.mobsOf(g.state);
-  assert.deepEqual(list.map((x) => [x.name, x.pics.length]), [['Patrol roller', 1], ['Kind 2', 1], ['Kind 3', 1], ['Kind 4', 1]], 'another kind on the same side is one more type');
-  assert.equal(W.castChanged(g.w, 'mobs'), false);
-  g.actions.walkMobPick(MOBS[1]);
-  assert.equal(W.castChanged(g.w, 'mobs'), true);
-  g.actions.walkMobLetGo(g.w.mobSketch.kept[0].src);
-  assert.equal(g.w.mobSketch.kept.length, 3);
+  assert.equal(g.state.walkStep, 'menus');
+  assert.deepEqual(predecessor(dataset, g.state, lib), { screen: 'design', step: 'mobs' });
+  await g.actions.walkSketch({ who: 'mobs' });
+  assert.ok(!g.calls.some(([url]) => url === '/api/character-sketch'));
+  g.actions.walkBoss(true);
+  g.state.walkStep = 'mobs';
+  g.actions.walkNext();
+  assert.equal(g.state.walkStep, 'foe', 'the boss still has its pages');
+});
+
+test('a game saved with enemy sketches opens, keeps them, and shows only who is in the game', () => {
+  const g = walk('Doom but with updated graphics', { sketches: true });
+  const saved = { words: '[]', pics: ['data:a', 'data:b'], names: ['A', 'B'], info: [], kept: [{ src: 'data:a', name: 'Patrol roller two', look: 'x', does: 'y', job: 'fast', of: `${MOBS[0].title}: ${MOBS[0].text}` }, { src: 'data:b', name: 'Another', look: 'z', of: null }] };
+  Object.assign(g.w, { mobs: [{ ...MOBS[0] }], mobOwn: '', mobFrom: '', mobSketch: structuredClone(saved) });
+  g.state.walkStep = 'mobs-sketch';
+  assert.equal(W.walkStepOf(dataset, g.state), 'mobs', 'its page is gone, so the enemies open');
+  g.actions.walkMobsStart();
+  assert.deepEqual(g.w.mobs, [MOBS[0]], 'picks already made are left as they are');
+  assert.equal(g.w.mobAuto, undefined);
+  assert.deepEqual(W.mobsOf(g.state).map((x) => [x.name, x.pics]), [['Patrol roller', undefined]]);
+  assert.deepEqual(g.w.mobSketch, saved, 'nothing is deleted');
+});
+
+/* ------------------------------- the one Forge is sure of ------------------------------- */
+
+const opened = (text, o) => { const g = walk(text, o); g.actions.walkMobsStart(); return g; };
+const kinds = (g) => (g.w.mobs || []).map((x) => x.kind);
+
+test('sure of it: picked on arrival, from their own words or the clear subject, with their words kept', () => {
+  assert.deepEqual(kinds(opened('Doom but with updated graphics', { cast: 'Zombies' })), ['zombies']);
+  assert.deepEqual(kinds(opened('Clear each room and fight demons with a shotgun, first person')), ['demons']);
+  const g = opened('Doom but with updated graphics', { cast: 'Small rusty patrol robots that roll in groups' });
+  assert.deepEqual(kinds(g), ['robots']);
+  assert.equal(g.w.mobs[0].text, 'Small rusty patrol robots that roll in groups');
+  assert.equal(W.mobTypes(g.w).length, 1, 'once, not once more from the box');
+  assert.equal(recordFromState(g.state).enemies[0].kind, 'robots');
+  assert.equal(g.actions.walkFoes().best[0].id, 'robots', 'and it is the first on the page');
+  const both = opened('Doom but with updated graphics', { cast: 'Zombies, and tall mops that slap you' });
+  assert.deepEqual(kinds(both), ['zombies']);
+  assert.equal(W.mobTypes(both.w).length, 2, 'the others they wrote about stay too');
+});
+
+test('not sure, no enemies, or not an enemy: nothing is picked', () => {
+  for (const [text, o] of [
+    ['Doom but with updated graphics', {}], ['Jump across platforms like Mario with a tiny robot', {}], ['Doom but with updated graphics', { cast: 'Friendly robots' }],
+    ['a shooter where you are a zombie', { play: 'A zombie' }], ['Jump across platforms like Mario. No enemies', { cast: 'zombies' }], ['Doom but with no zombies', {}], ['Swing over the city like Spider-Man and fight crime', {}]
+  ]) { const g = opened(text, o); assert.deepEqual(kinds(g), [], text); assert.deepEqual(g.w.mobAuto, { ids: [] }, text); }
+  const g = walk('deliver letters in a village', { cast: 'Zombies' });
+  g.actions.walkFight('no');
+  g.actions.walkMobsStart();
+  assert.deepEqual(kinds(g), []);
+});
+
+test('taken out, it stays out: on coming back, after a reload, and when the reading comes in late', async () => {
+  const g = opened('Doom but with updated graphics', { cast: 'Zombies' });
+  g.actions.walkMobPick(g.w.mobs[0]);
+  assert.deepEqual([kinds(g), g.w.mobOwn, W.mobTypes(g.w).length], [[], '', 0]);
+  g.state.design = JSON.parse(JSON.stringify(g.state.design));
+  g.actions.walkMobsStart();
+  const w = () => g.state.design.walk;
+  assert.deepEqual([w().mobs, w().mobOwn, W.mobTypes(w()).length], [[], '', 0]);
+  w().castReads = { zombies: [{ name: 'Zombies', text: 'Zombies', side: 'foe', body: 'creature', boss: false }] };
+  g.actions.walkMobsStart();
+  assert.deepEqual([w().mobs, w().mobOwn], [[], '']);
+  assert.ok(!recordFromState(g.state).enemies);
+  const s = opened('Doom but with updated graphics', { cast: 'Zombies' });
+  s.state.walkStep = 'mobs';
+  s.actions.walkMobsSkip();
+  s.actions.walkMobsStart();
+  assert.deepEqual(kinds(s), [], '"Nobody" takes it out as well');
+});
+
+test('a page that was open before is never picked for, whatever is on it', () => {
+  for (const was of [{ mobFrom: '' }, { mobs: [] }, { mobs: [{ ...MOBS[0] }] }, { mobOwn: 'Tall mops', mobFrom: '' }, { mobSkip: true }, { passed: { mobs: true } }, { mobSketch: { pics: [] } }]) {
+    const g = walk('Doom but with updated graphics', { cast: 'Zombies' });
+    Object.assign(g.w, structuredClone(was));
+    g.actions.walkMobsStart();
+    assert.deepEqual([g.w.mobs, g.w.mobAuto], [was.mobs, undefined], JSON.stringify(was));
+  }
 });
 
 /* ------------------------------- the boss ------------------------------- */
@@ -306,10 +376,14 @@ test('the document has a chapter for them, with numbers to build from', () => {
   g.state.gameTypeKey = Object.keys(dataset.gameTypes)[0];
   MOBS.slice(0, 2).forEach((m) => g.actions.walkMobPick(m));
   const doc = (mobs) => buildProDocument({ dataset, lib, record: { ...recordFromState(g.state), name: 'Test' }, mobs });
-  const list = W.mobsOf(g.state).map((x, i) => (i ? x : { ...x, pics: ['data:x'] }));
+  const m = g.actions.walkFoes().best[0];
+  g.actions.walkMobPick({ title: m.label, text: m.text, does: m.does, job: m.job, kind: m.id });
+  const list = W.mobsOf(g.state);
   const s = doc(list).sections.find((x) => x.id === 'enemies');
   const text = JSON.stringify(s);
-  for (const re of [/Patrol roller/, /What it does: rolls at you/, /Comes in numbers/, /3 to 6 at once/, /"src":"data:x"/]) assert.match(text, re);
+  for (const re of [/Patrol roller/, /What it does: rolls at you/, /Comes in numbers/, /3 to 6 at once/, new RegExp(`"src":"concepts/_media/enemies/${m.pic}.webp"`), /asset pack/]) assert.match(text, re);
+  assert.equal(s.blocks.find((x) => x.type === 'pictures').items.length, 1, 'a picture for the ready-made one only');
+  assert.doesNotMatch(text, /sketch/i);
   assert.ok(doc(null).sections.some((x) => x.id === 'enemies'), 'from the record alone too');
   g.actions.walkMobsSkip();
   assert.ok(!doc(null).sections.some((x) => x.id === 'enemies'));

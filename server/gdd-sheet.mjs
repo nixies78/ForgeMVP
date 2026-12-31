@@ -36,14 +36,16 @@ export function cleanSheetAsk(b) {
     name: text(src.name, 60), desc: text(src.desc, 1200), playsLike: text(src.playsLike, 600), world: text(src.world, 600), hero: text(src.hero, 500), cast: text(src.cast, 300), look: text(src.look, 1100),
     feel: text(src.feel, 120), age: text(src.age, 80), people: lines(src.people, 6, 260), enemies: lines(src.enemies, 8, 260), crowd: text(src.crowd, 200), boss: text(src.boss, 300),
     build: text(src.build, 200), devices: lines(src.devices, 90, 90), romance: src.romance === true, changes: lines(src.changes, 8, 300),
-    idea: cleanIdeaAnswers(src.idea)
+    idea: cleanIdeaAnswers(src.idea), clicked: lines(src.clicked, 2, 200)
   };
 }
 
+/** Their words without the suggestion they clicked. */
+const typed = (v, a) => (a.clicked || []).reduce((t, x) => t.replace(x, ' '), String(v || '')).replace(/\s+/g, ' ').trim();
 function theGame(a) {
   return [
     'THE CREATOR\'S OWN WORDS (these always win)',
-    row('Name', a.name), row('What you do in it', a.desc), row('It plays most like (how it plays only, never its world, characters or look)', a.playsLike), row('Where it is set', a.world), row('Who the player is', a.hero), row('Others in it', a.cast), row('How it looks (how it is drawn only; it says nothing about what is in the world)', a.look),
+    row('Name', a.name), row('What you do in it', a.desc), row('It plays most like (how it plays only, never its world, characters or look)', a.playsLike), row('Where it is set', typed(a.world, a)), row('Who the player is', typed(a.hero, a)), row('Picked from suggestions, for the place and the player (scenery only, never a rule)', (a.clicked || []).join(' | ')), row('Others in it', a.cast), row('How it looks (how it is drawn only; it says nothing about what is in the world)', a.look),
     row('How it should feel', a.feel), row('Age rating', a.age),
     a.changes.length ? `- Changes they have asked for since (do every one of them): ${a.changes.join(' | ')}` : '',
     a.people.length ? `- People they kept (friends or people to meet, NOT enemies): ${a.people.join(' | ')}` : '', a.enemies.length ? `- Enemies they kept: ${a.enemies.join(' | ')}` : '', row('Who players see most', a.crowd), row('The boss or main rival', a.boss),
@@ -58,6 +60,15 @@ const bigCrowd = (a) => {
   const m = /^- Moving at once: (hundreds|thousands)/im.exec(a.facts || '');
   return m ? [`The facts say ${m[1].toLowerCase()} of things move at once at the busiest. That is the heart of the game: the number at the start, how fast it grows and the most there are at one time are in the rules, and they really reach it (${m[1].toLowerCase() === 'hundreds' ? 'at least 200' : 'at least 1000'} at the busiest). That many cannot each be a Fortnite guard or creature: they are light models that Verse code moves together in groups, so "code" is needed, and one of the "risks" is keeping it smooth, with the plan for it and the lowest number that still feels like the crowd they asked for.`] : [];
 };
+
+/** Asked at the end and left empty: no answer of the AI's may stand in the rules as if it were settled. */
+const openOf = (a) => [...String(a.facts || '').matchAll(/^- STILL TO DECIDE[^\n]*?\): (.+)$/gm)].map((m) => m[1]);
+const undecided = (a) => {
+  const list = openOf(a);
+  return list.length ? ['', `NOT DECIDED BY THE CREATOR: ${list.map((q) => `"${q}"`).join(' ')} Before you write each rule, system, step, part, screen, "progression" and "firstMinute", ask whether it gives an answer to one of these. If it does, leave that out completely, also when nearly every game of this kind has it: with "What happens when you die?" open, there is nothing about starting again, losing or keeping things, or upgrades between goes. Where a line cannot do without it, it says "still to decide". "win" or "lose" is "" when it is one of these.`] : [];
+};
+/** A suggestion of Forge's they clicked is a place or a person. "Every card is a memory of your guilt" once made a whole document of guilt cards. */
+const scenery = (a) => (a.clicked.length ? [`They picked these from a list of suggestions, for the place and the player: ${a.clicked.map((t) => `"${t}"`).join(' ')} They are scenery and nothing more: use them for the place, the look and the mood. No rule, card, power, money, enemy or name of a thing in the game is made from them.`] : []);
 
 /** What is asked for, a line for each key, so that what a cut-off reply left out can be asked for on its own. */
 const keyLines = (a) => [
@@ -83,7 +94,7 @@ const keyLines = (a) => [
     '"layout": 2 or 3 sentences: how the space is laid out and what is where;',
     '"parts": the levels, rounds, places or stages of it, up to 9 of {"name","line","from"}; when they named a number of them, exactly that many. For a game on one board or in one endless place, what changes as it goes on;',
     '"content": 3 to 8 of {"what","count"}: the things to make and how many to start with ("count" is a short text like "7 shapes");',
-    '"make": 6 to 14 short names of things to model or find for the place, the characters and the props;',
+    '"make": 6 to 14 short names of things to model or find for the place, the characters and the props, but not the enemies, which come from an asset pack;',
     `"hud": the 1 to 6 things on screen while playing, only what this game has, each {"kind": one of ${HUD_KINDS.join(' ')}, "label": 1 to 3 words, "value": an example value of at most 12 characters, "note": what it tells the player};`,
     '"goalLine": what the goal on screen says at the start, at most 7 words;',
     '"popup": {"title": at most 4 words, "text": at most 20 words, "button": 1 or 2 words}: a message this game really shows, such as the end of a go;',
@@ -108,6 +119,7 @@ export function buildSheetPrompt(a) {
     'Their words about rules, money and goods, and every place, person and thing they name, are each in what you write: a list of five places gives five parts, "you can go bankrupt" is how it is lost, "there is also a free-build mode" is a rule.',
     'Say each fact one way everywhere. A number, a yes or a no in one place (how many goals, whether chance plays a part, whether anything levels up, where trust starts) is the same in every other. When something is needed for every one of a number of things, there are enough of it.',
     ...bigCrowd(a),
+    ...scenery(a),
     'What is known of UEFN: a character you import has no moving face. When reading a face matters in this game, never write rules that need one: the face changes by swapping between a few finished faces, together with colour, the way the body moves and sound; say so in the rule, and put it in "risks" with that way round it.',
     'Where the facts say nothing is written on the screen, "goalLine", "popup" and "toast" are "" and every "hud" item is a picture; what has to be told is said aloud.',
     'The feeling they chose decides how hard things go wrong: a gentle game has gentle setbacks. Never write suicide or self-harm.',
@@ -117,7 +129,7 @@ export function buildSheetPrompt(a) {
     a.devices.length ? `\nFORTNITE DEVICES THAT EXIST: ${a.devices.join(', ')}` : '',
     '',
     'Reply with ONE JSON object only, no markdown, with exactly these keys:',
-    ...keyLines(a)
+    ...keyLines(a), ...undecided(a)
   ].filter((x) => x !== '').join('\n'));
 }
 
@@ -193,7 +205,8 @@ export function buildCheckPrompt(a, lines) {
     SUBJECTS,
     '', theGame({ ...a, facts: a.facts.split('ONLY GUESSES')[0] }), '',
     'THE DOCUMENT, LINE BY LINE', ...lines.map((l, i) => `${i + 1}. ${l}`), '',
-    'Reply with ONE JSON object only, no markdown: {"wrong": [{"line": its number, "quote": the exact words of theirs, 3 to 15 of them, "fix": the line with only the wrong part put right and everything else kept, or "" when nothing of it can stay}]}. An empty list when nothing is wrong.'
+    ...(openOf(a).length ? [`SECOND JOB. The creator was asked these and has NOT decided: ${openOf(a).map((q) => `"${q}"`).join(' ')} List in "decided" every line that takes an answer to one of them for granted or suggests one, however usual it is, with "fix": the line with only that part taken out, or "" when nothing useful is left. A line that says it is still to decide, or asks it, is fine.`, ''] : []),
+    'Reply with ONE JSON object only, no markdown: {"wrong": [{"line": its number, "quote": the exact words of theirs, 3 to 15 of them, "fix": the line with only the wrong part put right and everything else kept, or "" when nothing of it can stay}]}. An empty list when nothing is wrong.' + (openOf(a).length ? ' Beside "wrong", the same object has "decided": [{"line": its number, "fix": the line put right, or ""}].' : '')
   ].filter((x) => x !== '').join('\n'));
 }
 
@@ -218,6 +231,14 @@ export function checkWrong(obj, lines, facts = null) {
     .filter((w) => Number.isInteger(w.n) && w.n >= 1 && w.n <= lines.length)
     .filter((w) => theirs === null || (real(flat(w.why)) && !(bare(w.why) && ` ${flat(lines[w.n - 1])} `.includes(` ${bare(w.why)} `))))
     .filter((w) => !seen.has(w.n) && seen.add(w.n)).map((w) => ({ line: lines[w.n - 1], fix: w.fix, why: w.why })).filter((w) => w.fix !== w.line).slice(0, 12);
+}
+
+/** Lines that answer what the creator left open. Never the question itself, nor a line that says it is open. */
+export function decidedLines(obj, lines, open) {
+  if (!open.length) return [];
+  return (Array.isArray(obj && obj.decided) ? obj.decided : []).map((w) => ({ n: Number(w && w.line), fix: text(w && w.fix, 900).replace(/^\s*\d{1,3}\.\s+/, '') }))
+    .filter((w, i, all) => Number.isInteger(w.n) && w.n >= 1 && w.n <= lines.length && all.findIndex((x) => x.n === w.n) === i)
+    .map((w) => ({ line: lines[w.n - 1], fix: w.fix, why: 'still to decide' })).filter((w) => w.fix !== w.line && !/still to decide/i.test(w.line) && !open.some((q) => flat(w.line).includes(flat(q)))).slice(0, 12);
 }
 
 /* ------------------------------------------------ the document against itself ------------------------------------------------ */
@@ -259,7 +280,7 @@ export function checkAgree(obj, lines, facts, words) {
   return { wrong, missing };
 }
 /** All that they typed, for looking a quote up. */
-const wordsOf = (a) => [a.desc, a.playsLike, a.world, a.hero, a.cast, ...(a.changes || []), ...(a.idea || []).map((x) => x.answer), ...a.facts.split('\n').filter((l) => /^- (?:Typed about|Answered when asked)/.test(l))].join(' . ');
+const wordsOf = (a) => [a.desc, a.playsLike, typed(a.world, a), typed(a.hero, a), a.cast, ...(a.changes || []), ...(a.idea || []).map((x) => x.answer), ...a.facts.split('\n').filter((l) => /^- (?:Typed about|Answered when asked)/.test(l))].join(' . ');
 
 export function createGddCheck({ env = process.env, fetchImpl = fetch, cacheFile = null, pollMs = 700 } = {}) {
   const cache = createCache(cacheFile);
@@ -304,6 +325,7 @@ export function createGddCheck({ env = process.env, fetchImpl = fetch, cacheFile
           const obj = parseJsonReply(await callGenMedia({ model: attempt ? cfg.model : careful, prompt, env, fetchImpl, pollMs, maxTokens: 3000, temperature: 0.1, timeoutMs: attempt ? 20000 : 45000, reasoning: 'off', application: 'ForgeMVP document check' }));
           if (!Array.isArray(obj.wrong)) throw new Error('no list in the reply');
           const wrong = checkWrong(obj, lines, facts);
+          for (const w of decidedLines(obj, lines, openOf(a))) if (!wrong.some((x) => x.line === w.line)) wrong.push(w);
           cache.set(key, wrong);
           return { wrong };
         } catch (e) {

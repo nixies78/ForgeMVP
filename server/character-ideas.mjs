@@ -106,6 +106,7 @@ export function createCharacterIdeas({ env = process.env, fetchImpl = fetch, pol
     const ask = {
       ...cleanAsk(b, l), who: ['mobs', 'people', 'crowd'].includes(b.who) || Object.hasOwn(WHO, String(b.who)) ? b.who : 'hero', hero: words(b.hero, 400), player: words(b.player, 400), cast: words(b.cast, 400), foes: words(b.foes, 400),
       style: typeof b.style === 'string' && Object.hasOwn(l.styles, b.style) ? l.styles[b.style] : null,
+      battles: b.battles === true,
       more: (Array.isArray(b.more) ? b.more : []).slice(0, 12).map((x) => words(x, 48)).filter(Boolean)
     };
     ask.desc = words(ask.desc, 600);

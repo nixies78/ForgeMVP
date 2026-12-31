@@ -87,7 +87,7 @@ export function feelingsFor(game, choices) {
   const add = (n, ...ids) => { for (const id of ids) points.set(id, (points.get(id) || 0) + n); };
   (KIND_FEELINGS[kind] || []).forEach((id, i) => add([4, 3, 2][i], id));
 
-  const fights = has('activity', 'fight', 'shoot') || has('enemies', 'chase', 'director', 'senses');
+  const fights = has('activity', 'fight', 'shoot') || has('enemies', 'chase', 'battles', 'director', 'senses');
   const romance = playsRomance(desc);
   if (romance) { add(6, COSY); add(4, GENTLE); }
   if (!fights && has('failure', 'none') && !has('sides', ...PVP)) add(1, COSY, GENTLE);

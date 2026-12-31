@@ -188,7 +188,7 @@ test('every answer of every core design question v2 has its picture and its thre
       count += 1;
     }
   }
-  assert.equal(count, 319);
+  assert.equal(count, 320);
   const route = await readFile(path.join(PUBLIC, 'js/guide/screens/route.js'), 'utf8');
   assert.match(route, /icon: v2AnswerIcon\(key, o\.id\)/, 'the v2 answer cards show their picture');
 });

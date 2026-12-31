@@ -64,6 +64,7 @@ const SAYS = {
   story: { none: /$\bno (?:set |real )?(?:story|plot|narrative)\b/, set: /\b(?:one|a|set|linear|proper) (?:\w+ )?story\b|\bstory (?:driven|with a)\b|\bproper ending\b/, main: /\bmain story\b|\bchoices matter\b/, some: /\blittle stories\b|\bstories\b|\blore\b|\bback ?stor(?:y|ies)\b/ },
   enemies: {
     none: /$\bno (?:enem\w+|fight\w*|combat|monsters?|baddies|violence)\b|\bnothing (?:to fight|scary)\b|\bwithout (?:any )?(?:enem\w+|fighting|combat)\b/, chase: /\benem\w+|\bmonsters?\b|\bzombies?\b|\bghosts?\b|\bdemons?\b|\baliens?\b|\bbandits?\b|\bbugs\b|\bsharks?\b|\bvillains?\b|\b(?:hunt|chas|attack)\w*|\bagainst waves\b/,
+    battles: /\bturn[- ]?based\b|\b(?:fights?|battles?|combat) (?:is |are )?in turns\b|\btakes? turns\b|\b(?:one|each|every|next) (?:battle|fight)\b|\b(?:battle|fight) (?:after|by) (?:battle|fight)\b|\b(?:card|random) (?:battles?|battlers?|fights?|encounters?)\b|\brun of (?:battles|fights)\b/,
     paths: /\bwaves? of\b|\btower defen[cs]e\b/, senses: /\bwithout (?:\w+ ){0,3}(?:seeing|noticing|hearing|being seen)\b|\b(?:see|hear|spot|notice|catch) you\b|\bguards?\b|\bhunting you\b/, townsfolk: /\bvillagers?\b|\btowns ?(?:folk|people)\b|\bneighbou?rs?\b|\bplot holders\b|\blocals\b/, rivals: /\bbots\b|\brivals?\b|\bcomputer (?:players|racers|opponents)\b/
   },
   arrivals: { waves: /\bwaves of\b|\b\d+ waves\b|\bin waves\b|\b(?:each|every|next) wave\b/, bosses: /\bboss(?:es)?\b/, endless: /\bendless\w*/ },
