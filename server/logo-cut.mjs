@@ -2,7 +2,7 @@
  * logo-cut.mjs - six logos out of one picture, and a logo in one ink for a dark or a pale ground (2026-12-31).
  *
  * The artist draws six logos on one see-through sheet, three across and two down (logo-draw.mjs). They are cut apart by their shapes and not along
- * straight lines, so a brush stroke may lean over into the next space without losing its end. A logo in one ink becomes pure white on nothing: the page
+ * straight lines: near shapes are joined into logos first and only then given a space, so a wide word keeps its last letters and a brush stroke may lean over. A logo in one ink becomes pure white on nothing: the page
  * turns it black by itself where the ground is pale. No dependencies: small PNG reading and writing. No network.
  */
 import zlib from 'node:zlib';
@@ -50,9 +50,81 @@ export function onGrey(buf, step = 2, grey = 110) {
 }
 
 const SEEN = 40;
+/* How much nearer a loose piece must be to its own logo than to the next one. Anything closer to even is not guessed at: both are drawn again. */
+const SURE = 1.35;
+/**
+ * Which logo each shape belongs to. A logo is often wider than its space, and then its last letters stand in the space next to it: so shapes are first
+ * joined to what is nearest to them, letters on one line before anything else, and only then does a group get a space. shapes: { size, sx, sy, x0, x1, y0,
+ * y1, hue, vivid }; of: the shape at each point. Gives { at: [space of each shape], torn: [spaces where it is not clear] }.
+ */
+function groupShapes(shapes, of, W, H, cw, ch, n, cols) {
+  const m = shapes.length, size = W * H, from = new Int32Array(size).fill(-1), line = new Int32Array(size);
+  const at = shapes.map((c) => (c ? Math.min(Math.round(n / cols) - 1, (c.sy / c.size / ch) | 0) * cols + Math.min(cols - 1, (c.sx / c.size / cw) | 0) : -1)), torn = new Set();
+  if (n === 1) return { at, torn };
+  /* From every shape outwards, all at once: where two meet is the shortest way between them. */
+  let head = 0, tail = 0;
+  for (let i = 0; i < size; i += 1) if (of[i] && shapes[of[i]].size >= 6) { from[i] = i; line[tail++] = i; }
+  while (head < tail) {
+    const i = line[head++], x = i % W, y = (i / W) | 0;
+    for (const k of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y ? i - W : -1, y < H - 1 ? i + W : -1]) if (k >= 0 && from[k] < 0) { from[k] = from[i]; line[tail++] = k; }
+  }
+  const gap = new Map(), meet = (i, k) => {
+    const a = from[i], b = from[k]; if (a < 0 || b < 0) return;
+    const p = of[a], r = of[b]; if (p === r) return;
+    const d = Math.hypot(a % W - b % W, ((a / W) | 0) - ((b / W) | 0)), key = p < r ? p * m + r : r * m + p;
+    if (!(gap.get(key) <= d)) gap.set(key, d);
+  };
+  for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) { const i = y * W + x; if (x < W - 1) meet(i, i + 1); if (y < H - 1) meet(i, i + W); }
+  /* Letters of about one height on one line belong together even when they stand far apart; black does not belong with a colour. */
+  const cost = (a, b, d) => {
+    const ha = a.y1 - a.y0 + 1, hb = b.y1 - b.y0 + 1, over = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0), tall = Math.max(ha, hb), small = Math.min(ha, hb);
+    let v = d;
+    if (tall < small * 1.7 && over > small * 0.6 && tall < ch * 0.6) v *= 0.6;
+    if (a.vivid !== b.vivid) v *= 2;
+    else if (a.vivid) { const t = Math.abs(a.hue - b.hue); if (Math.min(t, 360 - t) > 60) v *= 1.3; }
+    return v;
+  };
+  const edges = [...gap].map(([key, d]) => { const a = Math.floor(key / m), b = key % m; return { a, b, v: cost(shapes[a], shapes[b], d) }; }).sort((p, q) => p.v - q.v);
+  /* The heart of each space: what has its middle well inside it, or else the biggest thing there. */
+  const root = shapes.map((_, i) => i), find = (i) => { while (root[i] !== i) { root[i] = root[root[i]]; i = root[i]; } return i; }, heart = new Map();
+  for (let k = 0; k < n; k += 1) {
+    const mine = []; let most = 0;
+    shapes.forEach((c, i) => { if (c && at[i] === k && c.size >= 6) { mine.push(i); if (!most || c.size > shapes[most].size) most = i; } });
+    if (!most) continue;
+    const mid = mine.filter((i) => { const c = shapes[i], x = (c.sx / c.size / cw) % 1, y = (c.sy / c.size / ch) % 1; return x > 0.27 && x < 0.73 && y > 0.2 && y < 0.8; });
+    const all = mid.length ? mid : [most];
+    for (const i of all) root[find(i)] = find(all[0]);
+    heart.set(find(all[0]), k);
+  }
+  /* Nearest first. Two groups that each have a heart are two logos, and stay two. */
+  const kept = [];
+  for (const e of edges) {
+    const a = find(e.a), b = find(e.b); if (a === b) continue;
+    const ka = heart.get(a), kb = heart.get(b);
+    if (ka !== undefined && kb !== undefined) { if (ka !== kb) kept.push(e); continue; }
+    if (ka === undefined && kb === undefined) { root[a] = b; continue; }
+    /* A loose group finds its logo: remember what is in it, to ask below how near the next logo was. */
+    const [loose, own, k] = ka === undefined ? [a, b, ka ?? kb] : [b, a, ka], part = [];
+    shapes.forEach((c, i) => { if (c && c.size >= 6 && find(i) === loose) part.push(i); });
+    kept.push({ join: part, v: e.v, k });
+    root[loose] = own;
+  }
+  const last = shapes.map((c, i) => { const k = c && heart.get(find(i)); return k === undefined ? at[i] : k; });
+  for (const j of kept) {
+    if (!j.join) continue;
+    const part = new Set(j.join), mass = j.join.reduce((s, i) => s + shapes[i].size, 0); let near = null;
+    for (const e of edges) { const p = part.has(e.a), r = part.has(e.b); if (p === r) continue; const o = p ? e.b : e.a; if (last[o] !== j.k && (!near || e.v < near.v)) near = { v: e.v, k: last[o] }; }
+    if (!near || near.v >= Math.max(j.v, 2) * SURE) continue;
+    /* A speck of worn ink that could be either's stays where it stands: it is no letter. */
+    if (mass < cw * ch * 0.0008) { j.join.forEach((i) => { last[i] = at[i]; }); continue; }
+    torn.add(j.k); torn.add(near.k);
+  }
+  return { at: last, torn };
+}
+
 /**
  * The logos on a see-through sheet, left to right and top to bottom: [{ png } or { why }] for each space.
- * why: 'empty' (nothing there), 'joined' (it touches the one next to it), 'cut' (it runs off the picture). null when the picture is not see-through.
+ * why: 'empty' (nothing there), 'joined' (it touches the one next to it, or a piece could belong to either), 'cut' (it runs off the picture). null when the picture is not see-through.
  */
 export function cutSheet(buf, cols = 3, rows = 2) {
   const im = readRgb(buf);
@@ -61,27 +133,30 @@ export function cutSheet(buf, cols = 3, rows = 2) {
   let full = 0;
   for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (px[(y * w + x) * 4 + 3] > SEEN) { on[(y >> 1) * W + (x >> 1)] = 1; full += 1; }
   if (full > w * h * 0.8) return null;
-  /* Every separate shape, with the space its middle is in. */
+  /* Every separate shape, with its colour and how much of it is in the middle of each space. */
   const of = new Int32Array(W * H), shapes = [null], stack = new Int32Array(W * H), cw = W / cols, ch = H / rows, n = cols * rows;
   for (let s = 0; s < W * H; s += 1) {
     if (!on[s] || of[s]) continue;
-    const id = shapes.length, c = { size: 0, sx: 0, sy: 0, x0: W, x1: 0, y0: H, y1: 0, by: new Uint32Array(n) };
+    const id = shapes.length, c = { size: 0, sx: 0, sy: 0, x0: W, x1: 0, y0: H, y1: 0, by: new Uint32Array(n), heart: new Uint32Array(n) }, sum = [0, 0, 0, 0];
     let top = 0; stack[top++] = s; of[s] = id;
     while (top) {
-      const i = stack[--top], x = i % W, y = (i / W) | 0;
-      c.size += 1; c.sx += x; c.sy += y; c.by[Math.min(rows - 1, (y / ch) | 0) * cols + Math.min(cols - 1, (x / cw) | 0)] += 1;
+      const i = stack[--top], x = i % W, y = (i / W) | 0, k = Math.min(rows - 1, (y / ch) | 0) * cols + Math.min(cols - 1, (x / cw) | 0), fx = (x / cw) % 1, fy = (y / ch) % 1, o = (Math.min(h - 1, y * q) * w + Math.min(w - 1, x * q)) * 4;
+      c.size += 1; c.sx += x; c.sy += y; c.by[k] += 1; if (fx > 0.25 && fx < 0.75 && fy > 0.2 && fy < 0.8) c.heart[k] += 1;
+      for (let j = 0; j < 3; j += 1) sum[j] += px[o + j] * px[o + 3]; sum[3] += px[o + 3];
       if (x < c.x0) c.x0 = x; if (x > c.x1) c.x1 = x; if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
-      for (let dy = -1; dy < 2; dy += 1) for (let dx = -1; dx < 2; dx += 1) { const X = x + dx, Y = y + dy, k = Y * W + X; if (X >= 0 && Y >= 0 && X < W && Y < H && on[k] && !of[k]) { of[k] = id; stack[top++] = k; } }
+      for (let dy = -1; dy < 2; dy += 1) for (let dx = -1; dx < 2; dx += 1) { const X = x + dx, Y = y + dy, t = Y * W + X; if (X >= 0 && Y >= 0 && X < W && Y < H && on[t] && !of[t]) { of[t] = id; stack[top++] = t; } }
     }
-    c.at = Math.min(rows - 1, (c.sy / c.size / ch) | 0) * cols + Math.min(cols - 1, (c.sx / c.size / cw) | 0);
+    const [r, g, b] = sum.map((v) => v / (sum[3] || 1)), hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo;
+    c.vivid = d > 45; c.hue = !d ? 0 : (60 * (hi === r ? (g - b) / d : hi === g ? 2 + (b - r) / d : 4 + (r - g) / d) + 360) % 360;
     shapes.push(c);
   }
-  const box = Array.from({ length: n }, () => null), why = Array(n).fill('');
-  for (const c of shapes.slice(1)) {
+  const { at, torn } = groupShapes(shapes, of, W, H, cw, ch, n, cols), box = Array.from({ length: n }, () => null), why = Array(n).fill('');
+  for (const k of torn) why[k] = 'joined';
+  for (let s = 1; s < shapes.length; s += 1) {
+    const c = shapes[s]; c.at = at[s];
     if (c.size < 6) continue;
-    /* One shape with a good part of itself in two spaces, or wider than a space can hold, is two logos that touch. */
-    const wide = c.x1 - c.x0 > cw * 1.3 || c.y1 - c.y0 > ch * 1.3;
-    if (n > 1) c.by.forEach((v, k) => { if (k !== c.at && v > c.size * (wide ? 0.08 : 0.3) && v > cw * ch * 0.01) { why[k] = 'joined'; why[c.at] = 'joined'; } });
+    /* One shape that fills the middle of two spaces is two logos that touch. One that only leans over is not, unless it takes much of the next space. */
+    if (n > 1) for (let k = 0; k < n; k += 1) if (k !== c.at && (c.heart[k] > cw * ch * 0.012 || c.by[k] > cw * ch * 0.12)) { why[k] = 'joined'; why[c.at] = 'joined'; }
     if (c.size > 40 && (!c.x0 || !c.y0 || c.x1 >= W - 1 || c.y1 >= H - 1)) why[c.at] = why[c.at] || 'cut';
     const b = box[c.at] || (box[c.at] = { x0: W, x1: 0, y0: H, y1: 0 });
     b.x0 = Math.min(b.x0, c.x0); b.x1 = Math.max(b.x1, c.x1); b.y0 = Math.min(b.y0, c.y0); b.y1 = Math.max(b.y1, c.y1);

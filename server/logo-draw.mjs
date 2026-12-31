@@ -6,7 +6,7 @@
  * from the picked logo, and the finished one is that logo again, large.
  *
  * Every name is read twice, on a dark ground and on a white one: each lets through what the other shows, and together they found every mistake of a test
- * with none of 42 good logos refused (a stronger reader on one ground missed some, and took up to 28 seconds). A flat one is also asked about letter by letter. A logo that is misspelt, touches its neighbour or cannot be cut out is
+ * with none of 42 good logos refused (a stronger reader on one ground missed some, and took up to 28 seconds). A flat one is also asked about letter by letter. A logo that is misspelt, has a letter of its neighbour beside it, touches its neighbour or cannot be cut out is
  * never shown: it is drawn again by itself, once, for two of a set at most, and if that is wrong too the set shows without it.
  *
  * It costs real money, so:
@@ -34,7 +34,7 @@ import crypto from 'node:crypto';
 import { clientAddress, createLimiter, genmediaBase, genmediaConfig, parseJsonReply, readJsonBody, sendJson } from './genmedia.mjs';
 import { bucketStore } from './feedback.mjs';
 import { cutSheet, oneInk, onBlack, onGrey, onPaper, solid } from './logo-cut.mjs';
-import { KINDS, READ_PROMPT, clean, finishPrompt, inkOf, letterColour, lostLetter, moreOnePrompt, moreSheetPrompt, onePrompt, outlinePrompt, planPrompt, same, sheetPrompt, stepsFor, versionsPrompt, waysFor } from './logo-words.mjs';
+import { KINDS, READ_PROMPT, clean, finishPrompt, inkOf, letterColour, lostLetter, moreOnePrompt, moreSheetPrompt, onePrompt, outlinePrompt, planPrompt, same, sheetPrompt, stepsFor, strayLetter, versionsPrompt, waysFor } from './logo-words.mjs';
 
 export const LOGO_PATH = '/api/logo';
 export const LOGO_MODEL = 'gpt-image-2.6-flare', LOGOS = 6;
@@ -219,7 +219,7 @@ export function createLogoDraw({ env = process.env, local = false, fetchImpl = f
 
   /** Is the name wrong? Read on dark and on white at once, and a flat one asked about letter by letter; a reading that does not come has no say. One in one ink is white on nothing, so black on the white ground. */
   async function misspelt(b, style, name, p, step = 1) {
-    const ink = style === 'ink', dark = () => onGrey(b, step, 22), white = () => (ink ? onGrey(onBlack(b), step, 255) : onGrey(b, step, 243)), blind = (r) => Boolean(r && r.read) && !same(r.read, name);
+    const ink = style === 'ink', dark = () => onGrey(b, step, 22), white = () => (ink ? onGrey(onBlack(b), step, 255) : onGrey(b, step, 243)), blind = (r) => Boolean(r && r.read) && (!same(r.read, name) || strayLetter(r));
     const ask = async (on, prompt, wrong) => { try { const seen = await studio.upload(on()); return wrong(await p.pay(COST.read, (paid) => studio.text(READ_MODEL, prompt, [seen], 2000, paid))); } catch { return false; } };
     return (await Promise.all([ask(dark, READ_PROMPT, blind), ask(white, READ_PROMPT, blind), ...(style === 'flat' ? [ask(white, outlinePrompt(name), lostLetter)] : [])])).some(Boolean);
   }
