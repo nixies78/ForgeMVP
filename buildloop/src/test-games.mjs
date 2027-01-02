@@ -88,15 +88,20 @@ export function createTestGames(store, { now = () => new Date(), specs = loadSpe
     return { recorded: true, marked: Object.keys(keep).length, ...(ignored.length ? { ignored } : {}) };
   }
 
-  /** The page: every game with its versions, and under it every build of it with its scores. `runs` comes from the dashboard (rows as it shows them). */
-  async function page(runs) {
+  /** What a page shows of one build, with its marks from the answer sheet: a function to use on each run the dashboard gives. */
+  async function reader() {
     const sheets = new Map(); for (const r of await store.list('reviews', { kind: SHEET }, { orderBy: 'created_at', desc: true, limit: 5000 })) sheets.set(r.build_code, [...(sheets.get(r.build_code) || []), r]);
-    const buildOf = ({ row, versions: v, changes }) => {
+    return ({ row, versions: v, changes }) => {
       const spec = specFor(v), marks = spec ? marksOf(sheets.get(row.code) || []) : {}, set = v.settings || {};
       return { code: row.code, title: row.title, place: own(PLACES, v.place), made_from: own(MADE_FROM, v.made_from), forge_version: forgeVersionOf(v.forge_version), forge_date: forgeDateOf(v.forge_date), model: row.model_label, effort: text(set.effort ?? set.Effort ?? v.effort, 40), spec_version: versionOf(v.spec_version), can_score: Boolean(spec),
         started_at: row.started_at, status: row.status, outcome: row.outcome, minutes: row.status === 'finished' ? row.working ?? row.minutes : null, usd: row.spend.usd == null ? null : Math.round((row.spend.usd + row.assets_usd) * 100) / 100, usd_unknown: row.spend.unknown || null, usd_so_far: Boolean(row.spend.so_far), usd_at_least: Boolean(row.spend.at_least), usd_reported: row.spend.basis === 'reported', usd_note: row.spend.note, system: row.system_label, changes, score: spec ? scoreOf(spec, marks) : null, marks };
     };
+  }
+  /** The page: every game with its versions, and under it every build of it with its scores. `runs` comes from the dashboard (rows as it shows them). */
+  async function page(runs) {
+    const buildOf = await reader();
     return { parts: PARTS, games: [...specs].map(([id, versions]) => ({ id, name: versions[0].name, versions, builds: runs.filter((r) => r.versions.test_game === id).map(buildOf) })) };
   }
-  return { addMarks, page };
+  const nameOf = (id) => (own(Object.fromEntries(specs), id) || [{}])[0].name || null;
+  return { addMarks, page, reader, nameOf };
 }

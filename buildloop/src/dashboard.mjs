@@ -15,6 +15,7 @@ import { fixList } from './problem-report.mjs';
 import { SYSTEMS, SYSTEM_NAME, systemOf } from './systems.mjs';
 import { FACTS, factsOf } from './run-facts.mjs';
 import { SHEET } from './test-games.mjs';
+import { OWNER_REVIEW } from './owner-review.mjs';
 
 const NOT_SORTED = 'Not sorted yet';
 const TEST_NAME = /^zz test|smoke test/i;
@@ -203,7 +204,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     ]);
     const group = (rows, key) => { const m = new Map(); for (const r of rows) { const k = r[key]; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
     const st = new Map(settings.map((x) => [x.key, x.value]));
-    const v = { defaultGroup: ['control', 'test'].includes(st.get('default_group')) ? st.get('default_group') : 'control', stopped: new Set(settings.filter((x) => x.key.startsWith(STOPPED_KEY) && x.value === 'stopped').map((x) => x.key.slice(STOPPED_KEY.length))), builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews.filter((r) => r.kind !== SHEET), 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), byCode: new Map(builds.map((b) => [b.build_code, b])), requests: group(requests, 'build_code'), upgrades, links, causes, marks, sorts: group([...byPerson, ...byBuilder, ...byAi], 'problem_id'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
+    const v = { defaultGroup: ['control', 'test'].includes(st.get('default_group')) ? st.get('default_group') : 'control', stopped: new Set(settings.filter((x) => x.key.startsWith(STOPPED_KEY) && x.value === 'stopped').map((x) => x.key.slice(STOPPED_KEY.length))), builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews.filter((r) => ![SHEET, OWNER_REVIEW].includes(r.kind)), 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), byCode: new Map(builds.map((b) => [b.build_code, b])), requests: group(requests, 'build_code'), upgrades, links, causes, marks, sorts: group([...byPerson, ...byBuilder, ...byAi], 'problem_id'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
     cache = { t: Date.now(), v };
     return v;
   }
@@ -635,6 +636,17 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     return d.builds.filter((b) => b.versions && b.versions.test_game && !b.versions.change_of).map((b) => ({ row: rowOf(b, d), versions: b.versions, changes: d.builds.filter((x) => x.versions && x.versions.change_of === b.build_code).length })).filter((x) => !x.row.test);
   }
 
+  /** First builds for the review pages, newest first: each with what it has taken in all, its later changes included. `pick` chooses them by row and versions. */
+  async function firstBuilds(pick) {
+    const d = await load(), later = new Map(), minutes = (r) => (r.status === 'running' ? r.minutes_so_far : r.working ?? r.minutes);
+    for (const b of d.builds) if (b.versions && b.versions.change_of) later.set(b.versions.change_of, [...(later.get(b.versions.change_of) || []), b]);
+    return d.builds.filter((b) => !(b.versions && b.versions.change_of)).map((b) => ({ b, row: rowOf(b, d), versions: b.versions || {} })).filter(pick).map(({ b, row, versions }) => {
+      const line = [row, ...(later.get(b.build_code) || []).map((x) => rowOf(x, d)).sort((x, y) => (x.started_at < y.started_at ? -1 : 1))], took = (xs) => ({ cost: addCosts(xs), minutes: xs.some((x) => minutes(x) != null) ? tenth(xs.reduce((n, x) => n + (minutes(x) || 0), 0)) : null });
+      return { row, versions, changes: line.length - 1, first: took([row]), total: took(line), running: line.some((x) => x.status === 'running'), runs: line.map((x) => ({ code: x.code, change: x.change_of ? x.request : null })), last_started: line[line.length - 1].started_at };
+    }).sort((x, y) => (x.row.started_at < y.row.started_at ? 1 : -1));
+  }
+  const firstCode = async (code) => { const b = (await load()).builds.find((x) => x.build_code === code); return b ? (b.versions && b.versions.change_of) || code : null; };
+
   async function run(code) {
     const d = await load();
     const b = d.builds.find((x) => x.build_code === code);
@@ -657,5 +669,5 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     };
   }
 
-  return { overview, run, game, testRuns, problems: problemsReport, setModel, setGameModel, setGroup, setGameGroup, setDefaultGroup, setStopped, clear() { cache = null; } };
+  return { overview, run, game, testRuns, firstBuilds, firstCode, problems: problemsReport, setModel, setGameModel, setGroup, setGameGroup, setDefaultGroup, setStopped, clear() { cache = null; } };
 }

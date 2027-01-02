@@ -12,6 +12,8 @@ import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
 import { systemOf } from './systems.mjs';
 import { SHEET, createTestGames } from './test-games.mjs';
+import { createRecordings } from './recordings.mjs';
+import { OWNER_REVIEW, createOwnerReviews } from './owner-review.mjs';
 import { scrub, scrubAll } from './scrub.mjs';
 import { RUN_OUTCOMES, cleanFacts, cleanTime } from './run-facts.mjs';
 
@@ -54,7 +56,7 @@ export function createService(store, { now = () => new Date() } = {}) {
   const isBench = (ctx, b) => Boolean(ctx.identity && ctx.identity.bench && (!b || (b.versions && b.versions.unattended)));
   /* Two copies of one report can arrive at the same moment: the id is worked out from the report, so the database keeps only the first. */
   const insertOnce = async (table, id, row) => { try { await store.insert(table, row); } catch (e) { if (!await store.get(table, id)) throw e; } };
-  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run', 'log_change', 'label_run', 'mark_finished', 'report_problem', 'add_library_asset'], SAME_START = 10 * 60000;
+  const BENCH_TOOLS = ['start_run', 'log_stage', 'record_review', 'finish_run', 'log_change', 'label_run', 'mark_finished', 'report_problem', 'add_library_asset', 'add_recording', 'remove_recording'], SAME_START = 10 * 60000;
   /** The most problems, and the most library entries, one run may add with a ForgeBench key. */
   const MOST_ADDED = 200;
   /** The settings a run was built with, so two Controls can be told apart by what was different. Plain values only. */
@@ -66,6 +68,8 @@ export function createService(store, { now = () => new Date() } = {}) {
   const library = createLibrary(store, { stamp });
   const upgrades = createUpgrades(store, { stamp });
   const testGames = createTestGames(store, { now });
+  const recordings = createRecordings(store, { now });
+  const ownerReviews = createOwnerReviews(store, { now });
   /** The library answers bad input with { error }: turn it into an error the agent can read. */
   const libOut = (r) => { if (r && r.error) throw new ToolError(r.error); return r; };
 
@@ -276,6 +280,11 @@ export function createService(store, { now = () => new Date() } = {}) {
       return { finished: a.finished !== false };
     },
 
+    /** A link to a video of this build, in Google Drive: { build_code, url, title, recorded_at }. The same link again changes nothing. */
+    async add_recording(a) { const b = await ensureBuild(a.build_code); try { return await recordings.add(b, a, 'ForgeBench'); } catch (e) { throw new ToolError(e.message); } },
+    /** Take a wrong link off: { build_code, url }. The video stays where it is. */
+    async remove_recording(a) { const b = await ensureBuild(a.build_code); try { return await recordings.remove(b, a); } catch (e) { throw new ToolError(e.message); } },
+
     async request_asset(a) {
       const b = await ensureBuild(a.build_code);
       const kind = need(a.kind, 'kind', 40).toLowerCase();
@@ -400,7 +409,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       if (!BENCH_TOOLS.includes(name)) throw new ToolError(`A ForgeBench key can't use ${name}.`);
       if (name !== 'start_run' && !isBench(ctx, await ensureBuild(a.build_code))) throw new ToolError('That run was not started with a ForgeBench key, so this key can\'t change it.');
     }
-    else if (['log_change', 'label_run', 'mark_finished'].includes(name)) throw new ToolError(`Only a ForgeBench key can use ${name}.`);
+    else if (['log_change', 'label_run', 'mark_finished', 'add_recording', 'remove_recording'].includes(name)) throw new ToolError(`Only a ForgeBench key can use ${name}.`);
     return fn(a, ctx);
   };
 
@@ -438,7 +447,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       const stages = (await store.list('stages', { build_code: b.build_code })).sort((x, y) => new Date(x.started_at) - new Date(y.started_at));
       const problems = await store.list('problems', { build_code: b.build_code }, { orderBy: 'created_at' });
       const fb = await store.get('feedback', b.build_code);
-      const reviews = (await store.list('reviews', { build_code: b.build_code }, { orderBy: 'created_at' })).filter((r) => r.kind !== SHEET).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate_passed: r.gate_passed, gate_total: r.gate_total, gate_skipped: r.gate_skipped, scores: r.scores || {}, overall: r.overall === null ? null : Number(r.overall), note: r.note, created_at: iso(r.created_at) }));
+      const reviews = (await store.list('reviews', { build_code: b.build_code }, { orderBy: 'created_at' })).filter((r) => ![SHEET, OWNER_REVIEW].includes(r.kind)).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate_passed: r.gate_passed, gate_total: r.gate_total, gate_skipped: r.gate_skipped, scores: r.scores || {}, overall: r.overall === null ? null : Number(r.overall), note: r.note, created_at: iso(r.created_at) }));
       const libEvents = await store.list('library_events', { build_code: b.build_code }, { limit: 5000 });
       out.push({
         build_code: b.build_code, game_id: b.game_id, game: (g && g.name) || null, revision_no: b.revision_no, revision_of: b.revision_of, change_reason: b.change_reason,
@@ -478,5 +487,5 @@ export function createService(store, { now = () => new Date() } = {}) {
     return { recorded: true };
   }
 
-  return { merger, tools, library, upgrades, testGames, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
+  return { merger, tools, library, upgrades, testGames, recordings, ownerReviews, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
 }

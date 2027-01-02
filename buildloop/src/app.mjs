@@ -27,6 +27,7 @@ import { createDashboard } from './dashboard.mjs';
 import { createEarlierRuns } from './earlier-runs.mjs';
 import { createDashAuth } from './dash-auth.mjs';
 import { createProblemDesk } from './problem-desk.mjs';
+import { PARTS, ReviewConflict, viewOf } from './owner-review.mjs';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
@@ -56,6 +57,17 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
   const earlierRuns = createEarlierRuns(store, { now, service });
   const shots = createScreenshots(store, { now, changed: () => dashboard.clear() });
   const auth = createDashAuth({ pin: dashboardPin, secretParts: teamCodes.slice(0, 1), store, ...(authDelayMs === undefined ? {} : { delayMs: authDelayMs }) });
+
+  /** Everything the review pages show about some builds: what each took, its answer sheet marks, pictures, recordings, and the owner's own review. */
+  async function forReview(pick) {
+    const [found, show, recs, reviews] = await Promise.all([dashboard.firstBuilds(pick), service.testGames.reader(), service.recordings.all(), service.ownerReviews.all()]);
+    return Promise.all(found.map(async (x) => {
+      const b = show(x), review = reviews.get(b.code) || viewOf(null);
+      const pictures = (await Promise.all(x.runs.map(async (r) => (await shots.list('run', r.code)).map((s) => ({ id: s.id, caption: s.caption, created_at: s.created_at, change: r.change }))))).flat();
+      return { code: b.code, game: service.testGames.nameOf(x.versions.test_game) || x.row.game, compare: service.testGames.nameOf(x.versions.test_game) ? x.versions.test_game : x.row.game_id, title: b.title, place: b.place, system: b.system, made_from: b.made_from, forge_version: b.forge_version, forge_date: b.forge_date, model: b.model, effort: b.effort, started_at: b.started_at, status: x.running ? 'running' : b.status, outcome: b.outcome,
+        changes: x.changes, first: x.first, total: x.total, sheet: b.score, spec_version: b.spec_version, pictures, recordings: service.recordings.of(recs, b.code), review, changed_since: Boolean(review.signed_off_at && x.last_started > review.signed_off_at) };
+    }));
+  }
 
   const givenCode = (req) => { const h = String(req.headers.authorization || ''); return Buffer.from(h.startsWith('Bearer ') ? h.slice(7).trim() : String(req.headers['x-team-code'] || '')); };
   const matches = (list, given) => list.some((c) => c.length === given.length && crypto.timingSafeEqual(c, given));
@@ -125,7 +137,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (req.method !== 'GET') return json(res, 405, { error: 'GET only' }, { Allow: 'GET' });
         const who = keys.verify(givenCode(req).toString()); if (!who) return void gate(req, res);
         let storeOk = true; try { await store.list('builds', {}, { limit: 1 }); } catch { storeOk = false; }
-        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings', 'problems', 'assets', 'test_sheet', 'cost_so_far'] : [] });
+        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings', 'problems', 'assets', 'test_sheet', 'cost_so_far', 'recordings'] : [] });
       }
 
       if (p === '/api/run-pictures') {
@@ -200,6 +212,34 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
           dashboard.clear(); return json(res, 200, out);
         } catch (e) { return json(res, 400, { error: e.message }); }
       }
+      if (/^\/api\/dash\/reviews?(\/|-sign$|$)/.test(p)) {
+        /* The owner's own review: the PIN sign-in only, to read it too (not a view code, not the team code, never a reporting key). */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        if (req.method === 'GET' && (m = p.match(/^\/api\/dash\/review\/(FB-[A-Z0-9]{4,24})$/))) {
+          const code = await dashboard.firstCode(m[1]), [build] = code ? await forReview((x) => x.row.code === code) : []; return build ? json(res, 200, { parts: PARTS, build }) : json(res, 404, { error: 'Unknown run.' });
+        }
+        if (req.method === 'GET' && p === '/api/dash/reviews') {
+          const key = url.searchParams.get('game') || '', builds = await forReview((x) => !x.row.test && (x.versions.test_game === key || x.row.game_id === key)); return builds.length ? json(res, 200, { parts: PARTS, game: builds[0].game, builds }) : json(res, 404, { error: 'There are no builds of that game.' });
+        }
+        if (req.method !== 'POST' || !['/api/dash/review', '/api/dash/review-sign'].includes(p)) return json(res, 404, { error: 'Not found' });
+        try {
+          const body = await readBody(req), b = await store.get('builds', String(body.build_code || '')); if (!b) throw new Error('Unknown run.'); if (b.versions && b.versions.change_of) throw new Error('That is a change. Review the first build of the game.');
+          return json(res, 200, { review: p === '/api/dash/review' ? await service.ownerReviews.save(b, body) : await service.ownerReviews.sign(b, body.signed_off === true) });
+        } catch (e) { if (!(e instanceof ReviewConflict)) { if (e.code || e.severity) throw e; return json(res, 400, { error: e.message }); } return json(res, 409, { error: e.message, review: e.review, notes: e.notes }); }
+      }
+      if (p === '/api/dash/recordings' || p.startsWith('/api/dash/recordings/')) {
+        /* Links to private videos: the PIN sign-in only, to see them too (not a view code, not the team code). */
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          if (p === '/api/dash/recordings' && req.method === 'GET') return json(res, 200, { recordings: await service.recordings.all() });
+          if (p === '/api/dash/recordings' && req.method === 'POST') {
+            const body = await readBody(req, 16 * 1024), b = await store.get('builds', String(body.build_code || '')); if (!b) throw new Error('Unknown run.');
+            return json(res, 200, await service.recordings.add(b, body, 'owner'));
+          }
+          if ((m = p.match(/^\/api\/dash\/recordings\/(RC-[A-F0-9]{12})$/)) && req.method === 'DELETE') return json(res, 200, await service.recordings.removeId(m[1]));
+        } catch (e) { return json(res, 400, { error: e.message }); }
+        return json(res, 404, { error: 'Not found' });
+      }
       if (p === '/api/dash/screenshots' || p.startsWith('/api/dash/screenshots/') || p.startsWith('/api/dash/screenshot/')) {
         /* Screenshots are private: the PIN sign-in only (not a view code, not the team code). */
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
@@ -218,9 +258,13 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       if (p.startsWith('/api/dash/') && req.method === 'GET') {
         if (!viewOk(req)) return json(res, 401, { error: 'Sign in first.' });
         if (p === '/api/dash/overview') return json(res, 200, await dashboard.overview(Object.fromEntries(url.searchParams)));
-        if (p === '/api/dash/test-games') return json(res, 200, await service.testGames.page(await dashboard.testRuns()));
+        if (p === '/api/dash/test-games') {
+          const page = await service.testGames.page(await dashboard.testRuns());
+          if (auth.valid(req)) { const all = await service.recordings.all(), reviews = await service.ownerReviews.all(); for (const g of page.games) for (const b of g.builds) { b.recordings = service.recordings.of(all, b.code); b.review = reviews.get(b.code) || viewOf(null); } }
+          return json(res, 200, page);
+        }
         if (p === '/api/dash/problems') return json(res, 200, await dashboard.problems(Object.fromEntries(url.searchParams)));
-        if ((m = p.match(/^\/api\/dash\/run\/(FB-[A-Z0-9]{4,24})$/))) { const r = await dashboard.run(m[1]); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown run.' }); }
+        if ((m = p.match(/^\/api\/dash\/run\/(FB-[A-Z0-9]{4,24})$/))) { const r = await dashboard.run(m[1]); if (r && auth.valid(req)) r.review = await service.ownerReviews.get(await dashboard.firstCode(m[1])); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown run.' }); }
         if ((m = p.match(/^\/api\/dash\/game\/(G-[A-Z0-9]{4,24}|[A-Za-z0-9_-]{3,40})$/))) { const r = await dashboard.game(m[1], Object.fromEntries(url.searchParams)); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown game.' }); }
         return json(res, 404, { error: 'Not found' });
       }
@@ -302,7 +346,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       }
       /* The names for what broke, why it took so long and where the fix goes, for any reporter to use. */
       if (req.method === 'GET' && p === '/problem-lists.json') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' }); return res.end(fs.readFileSync(path.join(PUBLIC_DIR, 'problem-lists.json'))); }
-      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems|test-games)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
+      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems|test-games|review)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
       return json(res, 404, { error: 'Not found' });
     } catch (e) {
       if (e instanceof ToolError) return json(res, 400, { error: e.message });
