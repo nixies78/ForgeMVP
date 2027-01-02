@@ -15,7 +15,7 @@ import { createMemoryStore } from '../src/memory-store.mjs';
 import { createPgStore } from '../src/pg-store.mjs';
 import { migrate } from '../src/migrate.mjs';
 import { createReportKeys } from '../src/report-key.mjs';
-import { SPEC_DIR, loadSpecs, marksOf, promptFor, readSpec, scoreOf } from '../src/test-games.mjs';
+import { SPEC_DIR, forgeDateOf, forgeVersionOf, loadSpecs, marksOf, promptFor, readSpec, scoreOf } from '../src/test-games.mjs';
 
 let PGlite = null; try { ({ PGlite } = await import('@electric-sql/pglite')); } catch { /* not installed */ }
 const pgStore = async () => { const db = new PGlite(), store = await createPgStore({ pool: { async query(q, p) { if (!p || !p.length) { const r = await db.exec(q); return r[r.length - 1] || { rows: [] }; } return db.query(q, p); }, async end() { await db.close(); } } }); await migrate(store); return store; };
@@ -23,8 +23,16 @@ const KINDS = [['the memory store', async () => createMemoryStore()], ...(PGlite
 const TEAM = 'team-code-for-tests-1', PIN = '4826', keys = createReportKeys({ secretParts: [TEAM] }), BENCH = keys.mint({ name: 'ForgeBench', bench: true }), OPEN = keys.mint({ name: 'Sam', group: 'control' });
 const raw = (f) => JSON.parse(fs.readFileSync(path.join(SPEC_DIR, f), 'utf8')), spec = loadSpecs().get('gravebolt').find((s) => s.version === '1');
 
-test('the spec: only Gravebolt, every choice named once, and the agreed prompt', () => {
-  assert.deepEqual([...loadSpecs().keys()], ['gravebolt']);
+test('the 11 games: Gravebolt first, each with its genre, its rules and a whole prompt for each place', () => {
+  assert.deepEqual([...loadSpecs().keys()], ['gravebolt', 'bite-back', 'brass-bounce', 'carrion-road', 'hold-it-together', 'many-hands', 'mirny-core-74', 'potting-shed', 'terracotta-uprising', 'topple', 'underhallow']);
+  for (const [id, [s, ...older]] of loadSpecs()) {
+    const f = raw(`${id}.v${s.version}.json`); assert.equal(older.length, 0); assert.ok(s.genre && s.rules.length && s.rows.some((r) => r.scored), id);
+    for (const p of ['web', 'unreal', 'fortnite']) assert.equal(s.prompts[p], `${f.places[p]}\n\n${f.prompt}\n\n${f.piece}`, id + ' ' + p);
+    assert.equal(new Set(Object.values(s.prompts)).size, 3, id);
+  }
+});
+
+test('the Gravebolt spec: every choice named once, and the agreed prompt', () => {
   assert.equal(spec.rules.length, 5); assert.equal(new Set(spec.rows.map((r) => r.id)).size, spec.rows.length); assert.equal(spec.rows.length, raw('gravebolt.v1.json').rows.length);
   assert.equal(spec.rows.find((r) => r.id === 'enemies').choice, 'Enemies'); assert.equal(spec.rows.find((r) => r.id === 'enemies.2').choice, 'Everyday enemies');
   assert.ok(spec.prompts.unreal.startsWith('Make this game in Unreal Engine.\n\nGravebolt is')); assert.ok(spec.prompts.web.endsWith('wins the game'));
@@ -43,10 +51,16 @@ test('scores: out of what was marked, business left out, and nothing marked is n
   const m = (o) => Object.fromEntries(Object.entries(o).map(([k, mark]) => [k, { mark }])), empty = scoreOf(spec, {});
   assert.equal(empty.scored, false); assert.deepEqual(Object.values(empty.parts).map((p) => p.pct), [null, null, null, null]); assert.deepEqual(Object.values(empty.parts).map((p) => p.of), [16, 9, 42, 5]);
   const s = scoreOf(spec, m({ view: 1, win: 0.5, rule1: 0, goal: 1, quality1: 0 })); assert.deepEqual(s.parts.told, { of: 16, marked: 3, pct: 50 }); assert.deepEqual(s.parts.qual, { of: 5, marked: 1, pct: 0 }); assert.equal(s.parts.work.pct, null); assert.equal(s.scored, true);
+  assert.deepEqual([empty.all, s.all], [{ of: 72, marked: 0, pct: null }, { of: 72, marked: 4, pct: 38 }], 'all rows together, each counting the same');
   const at = (n) => `2027-01-02T10:0${n}:00Z`, r = (n, by, marks) => ({ created_at: at(n), reviewer: by, scores: { by, marks } });
   const all = [r(3, 'machine', { view: 0.5 }), r(1, 'machine', { view: 0, win: 1 }), r(2, 'owner', { view: 1 })];
   assert.deepEqual([marksOf(all).view.mark, marksOf(all).view.by, marksOf(all).view.machine, marksOf(all).win.by], [1, 'owner', 0.5, 'machine'], 'the owner beats a later machine mark');
   assert.deepEqual([marksOf([...all, r(4, 'owner', { view: null })]).view.mark, marksOf([r(1, 'owner', { view: 1 }), r(2, 'owner', { view: null })]).view], [0.5, undefined]);
+});
+
+test('which Forge wrote the document: a commit and a day, or not said', () => {
+  assert.deepEqual(['c6b6958', 'C6B6958A1', 'v12', 'c6b69', '', null, {}].map(forgeVersionOf), ['c6b6958', 'c6b6958', null, null, null, null, null]);
+  assert.deepEqual(['2027-01-02', '2027-01-02T09:30:00Z', '2027-02-31', '2 Jan 2027', 'today', null].map(forgeDateOf), ['2027-01-02', '2027-01-02', null, null, null, null]);
 });
 
 for (const [kind, make] of KINDS) test(`builds of a test game on ${kind}: found, scored by machine and owner, and nobody else`, async (ctx) => {
@@ -65,6 +79,12 @@ for (const [kind, make] of KINDS) test(`builds of a test game on ${kind}: found,
   let g = await page(), b = g.builds.find((x) => x.code === one); assert.equal(g.builds.length, 2, 'a change is not another build, and other games stay out');
   assert.deepEqual([b.place, b.made_from, b.effort, b.spec_version, b.status, b.minutes, b.changes, b.score.scored, b.can_score], ['Web', 'Plain prompt', 'high', '1', 'running', null, 1, false, true]);
   const c = g.builds.find((x) => x.code === two); assert.deepEqual([c.place, c.made_from, c.effort, c.spec_version, c.can_score, c.score], [null, null, null, null, false, null], 'what a run did not say is never guessed');
+  assert.deepEqual([b.forge_version, b.forge_date], [null, null], 'a run without them works as before');
+  /* Made from a Forge document: which Forge is kept, even after many other versions, and is never made up. */
+  const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => ['x' + i, i])), forge = { test_game: 'gravebolt', spec_version: '1', made_from: 'forge', place: 'unreal' };
+  const f1 = (await start('f1', { ...forge, ...many, forge_version: 'c6b6958', forge_date: '2027-01-02' })).build_code, f2 = (await start('f2', forge)).build_code, f3 = (await start('f3', { ...forge, forge_version: 'latest', forge_date: 'today' })).build_code;
+  const fs3 = (await page()).builds; assert.deepEqual([f1, f2, f3].map((k) => { const x = fs3.find((y) => y.code === k); return [x.made_from, x.place, x.forge_version, x.forge_date]; }), [['Forge document', 'Unreal', 'c6b6958', '2027-01-02'], ['Forge document', 'Unreal', null, null], ['Forge document', 'Unreal', null, null]]);
+  assert.match(JSON.stringify((await call('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { Authorization: `Bearer ${BENCH}` })).json), /forge_version.*forge_date/);
   await tool(BENCH, 'finish_run', { build_code: one, outcome: 'shipped', at: '2027-01-02T11:00:00Z', cost_usd: 12.5, asset_usd: 1 }); b = (await page()).builds.find((x) => x.code === one); assert.deepEqual([b.minutes, b.usd, b.usd_reported, b.outcome], [60, 13.5, true, 'shipped']);
 
   /* A machine's marks, through ForgeBench's own key. */
@@ -91,7 +111,8 @@ test('the page opens, is linked from the dashboard, and names nobody', async () 
   const pub = path.resolve(SPEC_DIR, '..', 'public'), html = fs.readFileSync(path.join(pub, 'test-games.html'), 'utf8');
   for (const [, js] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(js);
   for (const f of ['dashboard', 'problems']) assert.match(fs.readFileSync(path.join(pub, f + '.html'), 'utf8'), /href="test-games\.html"/);
-  for (const t of [html, JSON.stringify(raw('gravebolt.v1.json')), fs.readFileSync(path.resolve(SPEC_DIR, '..', 'src', 'test-games.mjs'), 'utf8')]) assert.doesNotMatch(t, /\bEd(ward)?\b|\w@\w|https?:\/\/|\.internal\b/);
+  assert.match(html, /This prompt is locked\. Any change to it makes a new version\./);
+  for (const t of [html, ...fs.readdirSync(SPEC_DIR).map((f) => JSON.stringify(raw(f))), fs.readFileSync(path.resolve(SPEC_DIR, '..', 'src', 'test-games.mjs'), 'utf8')]) assert.doesNotMatch(t, /\bEd(ward)?\b|\w@\w|https?:\/\/|\.internal\b/);
   const app = createApp({ store: createMemoryStore(), teamCodes: [TEAM], dashboardPin: PIN }), server = http.createServer((q, r) => app.handle(q, r)); await new Promise((r) => server.listen(0, '127.0.0.1', r));
   assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/test-games.html`)).status, 200); server.closeAllConnections(); await new Promise((r) => server.close(r));
 });

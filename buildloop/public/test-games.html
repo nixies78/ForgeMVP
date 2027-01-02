@@ -37,8 +37,15 @@
   .s { display:grid; grid-template-columns:2fr 2fr 250px; gap:4px 16px; align-items:center; padding:8px 2px; border-top:1px solid var(--line); } .s > * { min-width:0; overflow-wrap:anywhere; } .s .who { font-size:12px; color:var(--mut); text-align:right; margin-top:2px; }
   .marks { display:flex; gap:4px; justify-content:flex-end; } .run { white-space:nowrap; } .marks button { border:1px solid #cfc5dc; background:#fff; border-radius:6px; padding:5px 11px; min-height:32px; } .marks button[aria-pressed=true] { background:var(--pur); border-color:var(--pur); color:#fff; font-weight:600; }
   .inside h3 { font-size:14px; margin:14px 0 4px; } .save { position:sticky; bottom:0; background:#f6f1fc; padding:10px 0; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; border-top:1px solid var(--line); }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; } .cell { position:relative; }
   #msg { position:fixed; left:50%; bottom:60px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 16px; border-radius:8px; max-width:90vw; z-index:9; } #msg.bad { background:var(--acc); } [hidden] { display:none !important; }
+  .grid th { vertical-align:bottom; } .grid th.pl, .grid td.a { border-left:1px solid var(--line); } .grid thead tr + tr th { border-top:0; padding-top:0; } .grid tbody th { font-size:14px; color:var(--ink); min-width:150px; vertical-align:top; } .grid tbody th .mut { font-weight:400; display:block; }
+  .grid td { padding:4px; } .grid tr.now > * { background:#f6f1fc; } .cell { display:flex; flex-direction:column; align-items:flex-start; width:100%; min-height:44px; border:1px solid transparent; background:none; border-radius:8px; padding:5px 7px; text-align:left; color:var(--ink); } .cell:hover { border-color:var(--pur); background:#fff; } .cell > span { display:block; } .cell b { font-size:16px; }
+  .name { border:0; background:none; padding:0; font-weight:650; color:var(--pur); text-align:left; text-decoration:underline; font-size:15px; }
+  .tag.v0 { background:#dcebff; color:#123f77; } .tag.v1 { background:#ffeab3; color:#5e4300; } .tag.v2 { background:#d8f0e2; color:#155238; } .tag.v3 { background:#ffdadd; color:#8d0a20; } .tag.v4 { background:#e6dcf7; color:#3b1f5c; } .tag.v5 { background:#d5eef0; color:#0d4a50; } .tag.run { background:var(--pur); color:#fff; }
+  #game { scroll-margin-top:12px; outline:none; }
   @media (max-width:820px) {
+    .grid, .grid tbody { display:block; } .grid thead { display:none; } .grid tbody tr { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:10px 4px; border-top:1px solid var(--line); } .grid tbody th { grid-column:1 / -1; border:0; padding:0 4px 2px; } .grid td, .grid td.a { border:0; padding:0; min-width:0; } .cell { border-color:var(--line); background:#fff; height:100%; } .cell::before { content:attr(data-l); display:block; font-size:12px; color:var(--mut); }
     main { padding:10px 10px 60px; } .card { padding:12px; } .spec { grid-template-columns:minmax(0,1fr); } .c { grid-template-columns:minmax(0,1fr); gap:1px; } .s { grid-template-columns:minmax(0,1fr); } .s .who { text-align:left; } .marks button { flex:1; min-height:40px; }
     table.fold thead { display:none; } table.fold, table.fold tbody { display:block; } table.fold tr { display:block; border-top:1px solid var(--line); padding:8px 0; } table.fold td { display:block; border:0; padding:2px 4px; } table.fold td.n { text-align:left; } table.fold td[data-l]::before { content:attr(data-l) ": "; color:var(--mut); font-size:12px; } .score .mut { display:inline; margin-left:6px; } td.inside { padding:0 4px 8px; }
   }
@@ -56,6 +63,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const PLACE = [['web', 'Web'], ['unreal', 'Unreal'], ['fortnite', 'Fortnite']], MARK = [[1, 'Right'], [0.5, 'Close'], [0, 'Wrong']], PART = { told: 'Told', work: 'Worked out', small: 'Smaller choice', qual: 'Quality' };
 const OUTCOME = { shipped: 'Finished', partial: 'Partly done', abandoned: 'Did not work out', stopped: 'Stopped on purpose' };
+const FROM = [['prompt', 'Plain prompt'], ['forge', 'Forge document']];
 const none = '<span class="mut">Not recorded</span>', word = (m) => MARK.find((x) => x[0] === m)[1];
 let data = null, game = '', version = '', place = 'web', open = '', draft = {}, busy = false;
 const when = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -74,13 +82,37 @@ async function copy(b) {
   b.textContent = ok ? 'Copied' : 'Select it and copy'; setTimeout(() => { b.textContent = 'Copy'; }, 1600);
 }
 
+/* ---------- which Forge wrote the document ---------- */
+const dayOf = (d) => new Date(d + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+/** Each Forge version has its own colour, oldest first, the same everywhere on the page. Its code is always written too. */
+function forgeTag(v) {
+  const first = new Map(); for (const b of data.games.flatMap((g) => g.builds)) if (b.forge_version) { const d = b.forge_date || b.started_at; if (!first.has(b.forge_version) || d < first.get(b.forge_version)) first.set(b.forge_version, d); }
+  return '<span class="tag v' + [...first].sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0)).findIndex(([k]) => k === v) % 6 + '">Forge ' + esc(v) + '</span>';
+}
+function madeFrom(b) {
+  if (b.made_from !== FROM[1][1] && !b.forge_version) return esc(b.made_from) || none;
+  return (esc(b.made_from) || none) + '<div class="small" style="margin-top:3px">' + (b.forge_version ? forgeTag(b.forge_version) : '<span class="mut">Forge version: Not recorded</span>') + '<div class="mut">' + (b.forge_date ? esc(dayOf(b.forge_date)) : b.forge_version ? 'Date: Not recorded' : '') + '</div></div>';
+}
+
+/* ---------- the grid of every game ---------- */
+function cell(g, [p, pt], [f, ft]) {
+  const bs = g.builds.filter((b) => b.place === pt && b.made_from === ft), run = bs.filter((b) => b.status === 'running').length, n = bs.length - run, last = bs.find((b) => b.score && b.score.scored), a = last && last.score.all;
+  const inside = !bs.length ? '<span class="mut">Not started</span>' : (run ? '<span><i class="tag run" style="font-style:normal">' + (run > 1 ? run + ' running' : 'Running') + '</i></span>' : '') + (n ? '<span>' + n + (run ? ' other' : '') + (n === 1 ? ' build' : ' builds') + '</span>' : '') +
+    (a ? '<span><b>' + a.pct + '%</b>' + (a.marked < a.of ? ' <span class="small mut">' + a.marked + ' of ' + a.of + ' marked</span>' : '') + '</span>' + (f === 'forge' ? '<span class="small">' + (last.forge_version ? forgeTag(last.forge_version) : '<span class="mut">Forge version: Not recorded</span>') + '</span>' : '') : n ? '<span class="small mut">Not scored yet</span>' : '');
+  return '<td' + (f === 'prompt' ? ' class="a"' : '') + '><button class="cell" data-goto="' + esc(g.id) + '" data-at="' + p + '" data-l="' + pt + ', ' + (f === 'forge' ? ft : ft.toLowerCase()) + '"><span class="sr">' + esc(g.name) + ', ' + pt + ', ' + ft + ': </span>' + inside + '</button></td>';
+}
+function grid(now) {
+  return '<section class="card" id="all"><h2>All ' + data.games.length + ' test games</h2><p class="mut">Press a game or a box to open it below. The score is from the newest scored build: the average of every row marked so far.</p><table class="grid"><thead><tr><th rowspan="2">Game</th>' + PLACE.map(([, t]) => '<th class="pl" colspan="2">' + t + '</th>').join('') + '</tr><tr>' + PLACE.map(() => FROM.map(([k, t]) => '<th' + (k === 'prompt' ? ' class="pl"' : '') + '>' + t + '</th>').join('')).join('') + '</tr></thead><tbody>' +
+    data.games.map((g) => { const lost = g.builds.filter((b) => !b.place || !b.made_from).length; return '<tr' + (g === now ? ' class="now"' : '') + '><th scope="row"><button class="name" data-goto="' + esc(g.id) + '"' + (g === now ? ' aria-current="true"' : '') + '>' + esc(g.name) + '</button><span class="small mut">' + esc(g.versions[0].genre || '') + '</span>' + (lost ? '<span class="small mut">' + lost + (lost === 1 ? ' more build doesn\'t' : ' more builds don\'t') + ' say where or from what</span>' : '') + '</th>' + PLACE.map((p) => FROM.map((f) => cell(g, p, f)).join('')).join('') + '</tr>'; }).join('') + '</tbody></table></section>';
+}
+
 /* ---------- the spec ---------- */
 function choice(r) { return '<div class="c"><b>' + esc(r.choice) + '</b><div>' + esc(r.answer) + (r.also ? '<br><span class="small mut">' + (/^In Forge/.test(r.also) ? '' : 'Also right: ') + esc(r.also) + '</span>' : '') + '</div><span class="small mut">' + (r.scored ? PART[r.part] : 'Business, not scored') + '</span></div>'; }
 function spec(s) {
   const rest = s.rows.filter((r) => !/^rule\d+$/.test(r.id));
   return '<div class="spec"><section class="card"><div class="top2"><h3>Short words</h3>' + copyBtn('words', 'the short words') + '</div><div class="txt">' + esc(s.words) + '</div></section>' +
     '<section class="card"><div class="top2"><h3>The ' + s.rules.length + ' rules that must work</h3>' + copyBtn('rules', 'the rules') + '</div><ol class="rules">' + s.rules.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ol></section>' +
-    '<section class="card wide"><div class="top2"><h3>Plain prompt</h3>' + copyBtn('prompt', 'the plain prompt') + '</div><div class="seg" role="group" aria-label="Where it is built">' + PLACE.map(([k, t]) => '<button data-place="' + k + '" aria-pressed="' + (k === place) + '">' + t + '</button>').join('') + '</div><div class="txt tall" tabindex="0">' + esc(s.prompts[place]) + '</div></section>' +
+    '<section class="card wide"><div class="top2"><h3>Plain prompt</h3>' + copyBtn('prompt', 'the plain prompt') + '</div><div class="seg" role="group" aria-label="Where it is built">' + PLACE.map(([k, t]) => '<button data-place="' + k + '" aria-pressed="' + (k === place) + '">' + t + '</button>').join('') + '</div><p class="small mut" style="margin:0">This prompt is locked. Any change to it makes a new version.</p><div class="txt tall" tabindex="0">' + esc(s.prompts[place]) + '</div></section>' +
     '<section class="card wide"><div class="top2"><h3>Quality level</h3>' + copyBtn('quality', 'the quality level') + '</div><div class="txt">' + esc(s.quality) + '</div></section>' +
     '<section class="card wide"><div class="top2"><h3>The choices</h3>' + copyBtn('choices', 'the choices') + '</div>' + sections(rest).map(([t, rows]) => '<details' + (openSec.has(t) ? ' open' : '') + ' data-sec="' + esc(t) + '"><summary>' + esc(t) + ' (' + rows.length + ')</summary>' + rows.map(choice).join('') + '</details>').join('') + (s.not_scored.length ? '<p class="small mut">Any sensible answer is fine, so not scored: ' + esc(s.not_scored.join(', ').toLowerCase()) + '.</p>' : '') + '</section></div>';
 }
@@ -91,7 +123,7 @@ function part(b, id) { const p = b.score && b.score.parts[id]; return p && p.pct
 function row(b) {
   const state = b.status === 'running' ? 'Running' : OUTCOME[b.outcome] || b.outcome || 'Not recorded', on = open === b.code;
   const scores = b.score && b.score.scored ? data.parts.map(([id, t]) => '<td class="n score" data-l="' + t + '">' + part(b, id) + '</td>').join('') : '<td class="n" colspan="' + data.parts.length + '" data-l="Score"><span class="mut">' + (b.can_score ? 'Not scored yet' : 'Can\'t be scored: it doesn\'t say which spec') + '</span></td>';
-  return '<tr class="' + (on ? 'open' : '') + '"><td><button class="exp" data-open="' + esc(b.code) + '" aria-expanded="' + on + '">' + esc(b.place || 'Place not recorded') + '</button><div class="small mut">' + esc(when(b.started_at)) + (b.changes ? '<br>' + b.changes + (b.changes === 1 ? ' change' : ' changes') + ' since' : '') + '</div></td><td data-l="Made from">' + (esc(b.made_from) || none) + '</td><td data-l="Model">' + esc(b.model) + '</td><td data-l="Effort">' + (esc(b.effort) || none) + '</td><td data-l="Spec">' + (b.spec_version ? 'Version ' + esc(b.spec_version) : none) + '</td><td class="n" data-l="Time">' + (b.minutes == null ? '<span class="mut">' + (b.status === 'running' ? 'Running' : 'Not recorded') + '</span>' : Math.round(b.minutes * 10) / 10 + ' min') + '</td><td class="n" data-l="Cost"' + (b.usd_note ? ' title="' + esc(b.usd_note) + '"' : '') + '>' + (b.usd == null ? none : '$' + b.usd.toFixed(2) + (b.usd_reported ? '' : ' <span class="small mut">estimate</span>')) + '</td><td data-l="Outcome">' + esc(state) + '</td>' + scores + '<td class="run"><a href="dashboard.html#run=' + encodeURIComponent(b.code) + '">Open run</a></td></tr>' + (on ? '<tr class="open"><td class="inside" colspan="13">' + sheet(b) + '</td></tr>' : '');
+  return '<tr class="' + (on ? 'open' : '') + '"><td><button class="exp" data-open="' + esc(b.code) + '" aria-expanded="' + on + '">' + esc(b.place || 'Place not recorded') + '</button><div class="small mut">' + esc(when(b.started_at)) + (b.changes ? '<br>' + b.changes + (b.changes === 1 ? ' change' : ' changes') + ' since' : '') + '</div></td><td data-l="Made from">' + madeFrom(b) + '</td><td data-l="Model">' + esc(b.model) + '</td><td data-l="Effort">' + (esc(b.effort) || none) + '</td><td data-l="Spec">' + (b.spec_version ? 'Version ' + esc(b.spec_version) : none) + '</td><td class="n" data-l="Time">' + (b.minutes == null ? '<span class="mut">' + (b.status === 'running' ? 'Running' : 'Not recorded') + '</span>' : Math.round(b.minutes * 10) / 10 + ' min') + '</td><td class="n" data-l="Cost"' + (b.usd_note ? ' title="' + esc(b.usd_note) + '"' : '') + '>' + (b.usd == null ? none : '$' + b.usd.toFixed(2) + (b.usd_reported ? '' : ' <span class="small mut">estimate</span>')) + '</td><td data-l="Outcome">' + esc(state) + '</td>' + scores + '<td class="run"><a href="dashboard.html#run=' + encodeURIComponent(b.code) + '">Open run</a></td></tr>' + (on ? '<tr class="open"><td class="inside" colspan="13">' + sheet(b) + '</td></tr>' : '');
 }
 function sheetRow(b, r) {
   const m = b.marks[r.id], has = Object.hasOwn(draft, r.id), cur = has ? draft[r.id] : m ? m.mark : null;
@@ -110,8 +142,8 @@ function builds(g) {
 function render() {
   if (!data.games.length) { $('out').innerHTML = '<p>There are no test games yet.</p>'; return; }
   const g = G(), s = S(), at = document.querySelector('.txt.tall'), y = at ? at.scrollTop : 0;
-  $('out').innerHTML = (data.games.length > 1 ? '<div class="seg" role="group" aria-label="Game">' + data.games.map((x) => '<button data-game="' + esc(x.id) + '" aria-pressed="' + (x === g) + '">' + esc(x.name) + '</button>').join('') + '</div>' : '') +
-    '<div class="top2" style="margin:4px 0 12px"><div><h2 style="font-size:24px">' + esc(g.name) + '</h2><span class="mut">' + esc([s.genre, s.size, 'spec version ' + s.version, s.date && 'agreed ' + new Date(s.date + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })].filter(Boolean).join(', ')) + '</span></div>' + (g.versions.length > 1 ? '<label class="small mut">Spec version <select id="ver">' + g.versions.map((v) => '<option' + (v === s ? ' selected' : '') + '>' + esc(v.version) + '</option>').join('') + '</select></label>' : '') + '</div>' + spec(s) + builds(g);
+  $('out').innerHTML = grid(g) +
+    '<div class="top2" id="game" tabindex="-1" style="margin:4px 0 12px"><div><h2 style="font-size:24px">' + esc(g.name) + '</h2><span class="mut">' + esc([s.genre, s.size, 'spec version ' + s.version, s.date && 'agreed ' + new Date(s.date + 'T12:00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })].filter(Boolean).join(', ')) + '</span></div>' + (g.versions.length > 1 ? '<label class="small mut">Spec version <select id="ver">' + g.versions.map((v) => '<option' + (v === s ? ' selected' : '') + '>' + esc(v.version) + '</option>').join('') + '</select></label>' : '') + '<button class="btn" id="up">Back to all games</button></div>' + spec(s) + builds(g);
   const now = document.querySelector('.txt.tall'); if (now) now.scrollTop = y;
 }
 const unsaved = () => Object.keys(draft).length > 0, leave = () => !unsaved() || confirm('Your marks are not saved. Leave them?');
@@ -121,7 +153,12 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b || busy) return; const d = b.dataset;
   if (d.copy) return copy(b);
   if (d.place) { place = d.place; render(); document.querySelector('[data-place="' + place + '"]').focus(); return; }
-  if (d.game) { if (leave()) { game = d.game; version = ''; open = ''; draft = {}; render(); } return; }
+  if (d.goto) {
+    if (d.goto !== G().id) { if (!leave()) return; game = d.goto; version = ''; open = ''; draft = {}; }
+    if (d.at) place = d.at;
+    render(); $('game').focus({ preventScroll: true }); $('game').scrollIntoView(); return;
+  }
+  if (b.id === 'up') { $('all').scrollIntoView(); document.querySelector('.name[aria-current]').focus({ preventScroll: true }); return; }
   if (d.open) { if (leave()) { open = open === d.open ? '' : d.open; draft = {}; render(); document.querySelector('[data-open="' + d.open + '"]').focus(); } return; }
   if (b.id === 'undo') { draft = {}; render(); return; }
   const cur = G().builds.find((x) => x.code === open);

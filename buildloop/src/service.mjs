@@ -120,6 +120,8 @@ export function createService(store, { now = () => new Date() } = {}) {
         if (earlier.length) { parent = earlier.sort((x, y) => new Date(x.started_at) - new Date(y.started_at)).pop(); revisionNo = Number(parent.revision_no || 0) + 1; }
       }
       const versions = { ...(a.versions && typeof a.versions === 'object' ? Object.fromEntries(Object.entries(a.versions).slice(0, 12).map(([k, v]) => [String(k).slice(0, 40), String(v).slice(0, 80)])) : {}), tools: TOOLS_VERSION };
+      /* Which Forge wrote the document is kept however many other versions were sent. */
+      for (const k of ['forge_version', 'forge_date']) if (a.versions && text(a.versions[k], 80)) versions[k] = text(a.versions[k], 80);
       /* Which reporting key started this run (a fingerprint, not the key), so only that key can add pictures to it. Never taken from the caller. */
       delete versions.reported_with; if (ctx.identity && ctx.identity.print) versions.reported_with = ctx.identity.print;
       for (const k of ['facts', 'unattended', 'title', 'settings', 'change_of', 'request', 'attempt', 'asset_usd', 'asleep_minutes', 'finished_at']) delete versions[k];

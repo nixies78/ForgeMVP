@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { createApp } from '../src/app.mjs';
 import { createMemoryStore } from '../src/memory-store.mjs';
 import { seedSample } from '../src/sample-data.mjs';
@@ -848,4 +849,14 @@ test('a ForgeBench key: made only by the signed-in dashboard; each run names its
   assert.equal(got.already_added, true); assert.equal((await s.store.list('builds')).length, n0); assert.match((await tool(key, 'finish_run', { build_code: got.build_code, outcome: 'abandoned' })).error, /not started with/); assert.equal((await pic(key)).status, 200);
   assert.equal((await tool(key, 'start_run', { ...two, run_id: 'laptop-2/Demo_R02', reporter: 'laptop-2', versions: { run: 'Demo_R02', computer: 'laptop-2' } })).already_added, undefined); assert.equal((await s.store.list('builds')).length, n0 + 1);
   await s.close();
+});
+
+test('a group label never takes the style of the side panel\'s close button', () => {
+  const html = fs.readFileSync(new URL('../public/dashboard.html', import.meta.url), 'utf8'), css = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, s, body]) => s.split(',').map((x) => [x.trim(), body]));
+  const names = [...html.match(/const grpClass = .*/)[0].matchAll(/[?:] '(\w+)'/g)].map((m) => m[1]); assert.ok(names.includes('x') && names.length >= 5);
+  for (const k of ['tag', ...names]) for (const [s, body] of rules) if (new RegExp('\\.' + k + '(?![\\w-])[^ >+~]*$').test(s)) assert.doesNotMatch(body, /position\s*:|float\s*:/, s + ' would move the label');
+  assert.doesNotMatch(html.match(/<button[^>]*id="dx"[^>]*>/)[0], /class=/);
+  assert.match(rules.find(([s]) => s === '#dx')[1], /position:sticky;.*z-index:\d/);
+  assert.match(rules.find(([s]) => s === '#cmpCard')[1], /overflow-x:auto/, 'a wide table would push the panel off a phone screen');
 });

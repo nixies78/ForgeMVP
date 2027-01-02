@@ -46,7 +46,7 @@ export const TOOL_DEFS = [
         engine_version: str('Engine version, for example 44.00. With engine other: what the game is built with, for example "Web: three.js".'),
         agent: str('The AI agent, for example Claude Code.'),
         model: str('The AI model in use.'),
-        versions: { type: 'object', description: 'For a test game: test_game, spec_version, made_from (prompt or forge) and place (web, unreal or fortnite), as given to you. Also versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },
+        versions: { type: 'object', description: 'For a test game: test_game, spec_version, made_from (prompt or forge) and place (web, unreal or fortnite), as given to you. If it is made from a Forge document, also say which Forge wrote that document: forge_version (Forge\'s published commit, short: the first 7 characters, for example "1a2b3c4") and forge_date (the day that version was published, as YYYY-MM-DD). Leave them out if you were not given them; never guess. Also versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },
         revision_of: str('Build code of the earlier build this one carries on from. Optional: the last build of the same game is used.'),
         change_reason: str('For a revision: what is being changed and why.'),
         facts: FACTS_IN
