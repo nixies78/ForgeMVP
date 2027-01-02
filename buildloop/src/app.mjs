@@ -125,7 +125,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (req.method !== 'GET') return json(res, 405, { error: 'GET only' }, { Allow: 'GET' });
         const who = keys.verify(givenCode(req).toString()); if (!who) return void gate(req, res);
         let storeOk = true; try { await store.list('builds', {}, { limit: 1 }); } catch { storeOk = false; }
-        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings', 'problems', 'assets'] : [] });
+        return json(res, 200, { ok: storeOk, store_ok: storeOk, name: who.name, groups: who.bench ? GROUPS : who.group ? [who.group] : [], features: who.bench ? ['cohort', 'run_id', 'event_id', 'at', 'gate_not_applicable', 'changes', 'label', 'settings', 'problems', 'assets', 'test_sheet'] : [] });
       }
 
       if (p === '/api/run-pictures') {
@@ -177,6 +177,15 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
         try { return json(res, 200, await desk[act](await readBody(req, act === 'addAi' ? 1100 * 1024 : 64 * 1024))); } catch (e) { return json(res, 400, { error: e.message }); } finally { dashboard.clear(); }
       }
+      if (p === '/api/dash/test-marks') {
+        /* Scoring a build changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST only' }, { Allow: 'POST' });
+        if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
+        try {
+          const body = await readBody(req, 64 * 1024), b = await store.get('builds', String(body.build_code || '')); if (!b) throw new Error('Unknown run.');
+          return json(res, 200, await service.testGames.addMarks(b, { marks: body.marks, spec_version: body.spec_version }, { by: 'owner' }));
+        } catch (e) { return json(res, 400, { error: e.message }); } finally { dashboard.clear(); }
+      }
       if (p === '/api/dash/earlier-runs' && req.method === 'POST') {
         /* Adding runs changes the dashboard's data: the PIN sign-in only (not the team code, not a reporting key). */
         if (!auth.valid(req)) return json(res, 401, { error: 'Sign in first.' });
@@ -209,6 +218,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       if (p.startsWith('/api/dash/') && req.method === 'GET') {
         if (!viewOk(req)) return json(res, 401, { error: 'Sign in first.' });
         if (p === '/api/dash/overview') return json(res, 200, await dashboard.overview(Object.fromEntries(url.searchParams)));
+        if (p === '/api/dash/test-games') return json(res, 200, await service.testGames.page(await dashboard.testRuns()));
         if (p === '/api/dash/problems') return json(res, 200, await dashboard.problems(Object.fromEntries(url.searchParams)));
         if ((m = p.match(/^\/api\/dash\/run\/(FB-[A-Z0-9]{4,24})$/))) { const r = await dashboard.run(m[1]); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown run.' }); }
         if ((m = p.match(/^\/api\/dash\/game\/(G-[A-Z0-9]{4,24}|[A-Za-z0-9_-]{3,40})$/))) { const r = await dashboard.game(m[1], Object.fromEntries(url.searchParams)); return r ? json(res, 200, r) : json(res, 404, { error: 'Unknown game.' }); }
@@ -292,7 +302,7 @@ export function createApp({ store, teamCodes = [], viewCodes = [], publicUrl = '
       }
       /* The names for what broke, why it took so long and where the fix goes, for any reporter to use. */
       if (req.method === 'GET' && p === '/problem-lists.json') { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' }); return res.end(fs.readFileSync(path.join(PUBLIC_DIR, 'problem-lists.json'))); }
-      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
+      if (req.method === 'GET' && (p === '/' || /^\/(dashboard|builds|feedback|library|runs|upgrades|setup|problems|test-games)\.html$/.test(p))) return sendFile(res, path.join(PUBLIC_DIR, p === '/' ? 'dashboard.html' : p.slice(1)));
       return json(res, 404, { error: 'Not found' });
     } catch (e) {
       if (e instanceof ToolError) return json(res, 400, { error: e.message });

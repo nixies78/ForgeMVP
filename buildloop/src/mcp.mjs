@@ -46,7 +46,7 @@ export const TOOL_DEFS = [
         engine_version: str('Engine version, for example 44.00. With engine other: what the game is built with, for example "Web: three.js".'),
         agent: str('The AI agent, for example Claude Code.'),
         model: str('The AI model in use.'),
-        versions: { type: 'object', description: 'Versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },
+        versions: { type: 'object', description: 'For a test game: test_game, spec_version, made_from (prompt or forge) and place (web, unreal or fortnite), as given to you. Also versions of the template, engine pack and architecture model given to you, e.g. {"template":"1.2","pack":"uefn-0.3","core":"1.1"}.' },
         revision_of: str('Build code of the earlier build this one carries on from. Optional: the last build of the same game is used.'),
         change_reason: str('For a revision: what is being changed and why.'),
         facts: FACTS_IN
@@ -155,7 +155,8 @@ export const TOOL_DEFS = [
         build_code: str('From start_run.'), kind: { type: 'string', enum: REVIEW_KINDS, description: 'self (you, default), fresh (a new session or another model), person, gate (quality-gate count only).' },
         reviewer: str('Model or person who reviewed.'), gate_passed: { type: 'number', description: 'Quality-gate lines ticked with proof.' }, gate_total: { type: 'number', description: 'Quality-gate lines in all.' },
         gate_skipped: { type: 'number', description: 'Lines skipped or not reached.' }, scores: { type: 'object', description: 'Benchmark scores 0-10 by name, e.g. {"movement":7,"level":5,"look":6,"ui":7,"audio":4,"fun":5}.' },
-        overall: { type: 'number', description: '0 to 10.' }, note: str('Two or three sentences: the biggest gaps.')
+        overall: { type: 'number', description: '0 to 10.' }, note: str('Two or three sentences: the biggest gaps.'),
+        sheet: { type: 'object', description: 'Only for an automatic check of a test game: marks from its agreed list, {"test_game":"...","spec_version":"1","marks":{"<choice>":1}}. Right 1, close 0.5, wrong 0. Leave out what was not checked. Never used for your own view of your own build.' }
       }
     }
   },

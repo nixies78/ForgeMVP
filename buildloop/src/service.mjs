@@ -11,6 +11,7 @@ import { createGameMerger } from './game-merge.mjs';
 import { createLibrary } from './library.mjs';
 import { createUpgrades } from './upgrades.mjs';
 import { systemOf } from './systems.mjs';
+import { SHEET, createTestGames } from './test-games.mjs';
 import { scrub, scrubAll } from './scrub.mjs';
 import { RUN_OUTCOMES, cleanFacts, cleanTime } from './run-facts.mjs';
 
@@ -64,6 +65,7 @@ export function createService(store, { now = () => new Date() } = {}) {
   const shortHash = (...parts) => crypto.createHash('sha256').update(parts.join('|')).digest('hex');
   const library = createLibrary(store, { stamp });
   const upgrades = createUpgrades(store, { stamp });
+  const testGames = createTestGames(store, { now });
   /** The library answers bad input with { error }: turn it into an error the agent can read. */
   const libOut = (r) => { if (r && r.error) throw new ToolError(r.error); return r; };
 
@@ -215,6 +217,13 @@ export function createService(store, { now = () => new Date() } = {}) {
     /** How the finished run rates: quality-gate lines ticked, benchmark scores, an overall mark. */
     async record_review(a, ctx = {}) {
       const b = await ensureBuild(a.build_code);
+      if (a.sheet) {
+        /* Marks for a test game, from its one list. Anybody can make an open reporting key, so those can't score. Always a machine's: only the signed-in page marks as the owner. */
+        if (ctx.identity && !isBench(ctx, b)) throw new ToolError('This key can\'t score a test game.');
+        const bench = isBench(ctx, b), id = bench ? 'RV-' + shortHash(b.build_code, 'sheet', need(a.event_id, 'event_id', 200)).slice(0, 24) : null;
+        if (id && await store.get('reviews', id)) return { recorded: true, note: 'already recorded' };
+        try { return await testGames.addMarks(b, a.sheet, { by: 'machine', reviewer: scrub(text(a.reviewer, 80) || '') || 'Machine', id, at: bench ? timeOf(a.at) : stamp() }); } catch (e) { throw new ToolError(e.message); }
+      }
       if (!isBench(ctx, b)) return libOut(await upgrades.review(a, b));
       const id = 'RV-' + shortHash(b.build_code, need(a.event_id, 'event_id', 200)).slice(0, 24);
       if (await store.get('reviews', id)) return { recorded: true, note: 'already recorded' };
@@ -402,7 +411,7 @@ export function createService(store, { now = () => new Date() } = {}) {
       const stages = (await store.list('stages', { build_code: b.build_code })).sort((x, y) => new Date(x.started_at) - new Date(y.started_at));
       const problems = await store.list('problems', { build_code: b.build_code }, { orderBy: 'created_at' });
       const fb = await store.get('feedback', b.build_code);
-      const reviews = (await store.list('reviews', { build_code: b.build_code }, { orderBy: 'created_at' })).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate_passed: r.gate_passed, gate_total: r.gate_total, gate_skipped: r.gate_skipped, scores: r.scores || {}, overall: r.overall === null ? null : Number(r.overall), note: r.note, created_at: iso(r.created_at) }));
+      const reviews = (await store.list('reviews', { build_code: b.build_code }, { orderBy: 'created_at' })).filter((r) => r.kind !== SHEET).map((r) => ({ kind: r.kind, reviewer: r.reviewer, gate_passed: r.gate_passed, gate_total: r.gate_total, gate_skipped: r.gate_skipped, scores: r.scores || {}, overall: r.overall === null ? null : Number(r.overall), note: r.note, created_at: iso(r.created_at) }));
       const libEvents = await store.list('library_events', { build_code: b.build_code }, { limit: 5000 });
       out.push({
         build_code: b.build_code, game_id: b.game_id, game: (g && g.name) || null, revision_no: b.revision_no, revision_of: b.revision_of, change_reason: b.change_reason,
@@ -442,5 +451,5 @@ export function createService(store, { now = () => new Date() } = {}) {
     return { recorded: true };
   }
 
-  return { merger, tools, library, upgrades, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
+  return { merger, tools, library, upgrades, testGames, saveGame, feedbackInfo, saveFeedback, listBuilds, logChange, logReport };
 }

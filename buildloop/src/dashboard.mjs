@@ -14,6 +14,7 @@ import { LISTS, answersFor, autoGroup, titleOf } from './problem-sort.mjs';
 import { fixList } from './problem-report.mjs';
 import { SYSTEMS, SYSTEM_NAME, systemOf } from './systems.mjs';
 import { FACTS, factsOf } from './run-facts.mjs';
+import { SHEET } from './test-games.mjs';
 
 const NOT_SORTED = 'Not sorted yet';
 const TEST_NAME = /^zz test|smoke test/i;
@@ -196,7 +197,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     ]);
     const group = (rows, key) => { const m = new Map(); for (const r of rows) { const k = r[key]; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m; };
     const st = new Map(settings.map((x) => [x.key, x.value]));
-    const v = { defaultGroup: ['control', 'test'].includes(st.get('default_group')) ? st.get('default_group') : 'control', stopped: new Set(settings.filter((x) => x.key.startsWith(STOPPED_KEY) && x.value === 'stopped').map((x) => x.key.slice(STOPPED_KEY.length))), builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews, 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), byCode: new Map(builds.map((b) => [b.build_code, b])), requests: group(requests, 'build_code'), upgrades, links, causes, marks, sorts: group([...byPerson, ...byBuilder, ...byAi], 'problem_id'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
+    const v = { defaultGroup: ['control', 'test'].includes(st.get('default_group')) ? st.get('default_group') : 'control', stopped: new Set(settings.filter((x) => x.key.startsWith(STOPPED_KEY) && x.value === 'stopped').map((x) => x.key.slice(STOPPED_KEY.length))), builds, games: new Map(games.map((g) => [g.game_id, g])), stages: group(stages, 'build_code'), problems: group(problems, 'build_code'), reports: group(reports, 'build_code'), allReports: reports, reviews: group(reviews.filter((r) => r.kind !== SHEET), 'build_code'), feedback: new Map(feedback.map((f) => [f.build_code, f])), inputs: group(inputs, 'build_code'), byCode: new Map(builds.map((b) => [b.build_code, b])), requests: group(requests, 'build_code'), upgrades, links, causes, marks, sorts: group([...byPerson, ...byBuilder, ...byAi], 'problem_id'), shotsByRun: shots.reduce((m, x) => (x.kind === 'run' ? m.set(x.target, (m.get(x.target) || 0) + 1) : m), new Map()), shotsByGame: shots.reduce((m, x) => m.set(x.game_id, (m.get(x.game_id) || 0) + 1), new Map()) };
     cache = { t: Date.now(), v };
     return v;
   }
@@ -622,6 +623,12 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     };
   }
 
+  /** The first builds of every test game (test-games.mjs), newest first, each with how many changes were made to it afterwards. */
+  async function testRuns() {
+    const d = await load();
+    return d.builds.filter((b) => b.versions && b.versions.test_game && !b.versions.change_of).map((b) => ({ row: rowOf(b, d), versions: b.versions, changes: d.builds.filter((x) => x.versions && x.versions.change_of === b.build_code).length })).filter((x) => !x.row.test);
+  }
+
   async function run(code) {
     const d = await load();
     const b = d.builds.find((x) => x.build_code === code);
@@ -644,5 +651,5 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     };
   }
 
-  return { overview, run, game, problems: problemsReport, setModel, setGameModel, setGroup, setGameGroup, setDefaultGroup, setStopped, clear() { cache = null; } };
+  return { overview, run, game, testRuns, problems: problemsReport, setModel, setGameModel, setGroup, setGameGroup, setDefaultGroup, setStopped, clear() { cache = null; } };
 }
