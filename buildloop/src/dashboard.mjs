@@ -47,7 +47,7 @@ const groupLabel = (l) => (isUnknownLabel(l) ? 'unknown model' : l);
 /** Rows left out unless asked for. A benchmark run is real work even when it is called a smoke test, so only "zz test" hides one. */
 export const isTest = (build, game, group) => (group === 'benchmark' ? /^zz test/i.test((game && game.name) || '') : TEST_NAME.test((game && game.name) || '') || /smoke/i.test(build.harness || ''));
 
-import { spendOf, PRICES, HOURLY_PROFILE } from './prices.mjs';
+import { addCosts, averageCost, spendOf, PRICES, HOURLY_PROFILE } from './prices.mjs';
 
 import { GROUPS, COMPARED } from './report-key.mjs';
 export { GROUPS };
@@ -98,12 +98,18 @@ export function activeSpans(times) {
 /** Minutes of these stretches that fall between two moments (all of them when none are given). */
 export const spanMinutes = (spans, from = null, to = null) => spans.reduce((n, [a, b]) => n + Math.max(0, Math.min(b, to || Infinity) - Math.max(a, from || -Infinity)), 0) / 60000;
 
+/** The record a running ForgeBench build keeps of its cost and tokens so far (log_stage). It is not one of the run's final figures. */
+const isSoFar = (p) => p.stage === 'metrics' && /^\{"source":"so_far"/.test(p.cause || '');
+export function soFarOf(problems) { const p = problems.find(isSoFar); try { const m = p && JSON.parse(p.cause); return m ? { cost: Number(m.cost_usd) || null, tokens: m.tokens || null } : null; } catch { return null; } }
+/** A run a program built: ForgeBench's own, one added from its results file, or a test game. It is never priced by the clock. */
+const noClock = (b) => { const v = b.versions || {}; return Boolean(v.unattended || v.added_later || v.test_game || /^forgebench/i.test(b.harness || '')); };
+
 /** A run's metrics rows that carry tokens. The agent's own total (finish_run) and the hooks' rows measure the same session, so only one of them is
  * used, never both added together: the hooks' rows, unless they come from a reporter that counted too high. */
 function tokenRows(problems) {
   const rows = [];
   for (const p of problems) {
-    if (p.stage !== 'metrics' || !p.cause) continue;
+    if (p.stage !== 'metrics' || !p.cause || isSoFar(p)) continue;
     try { const m = JSON.parse(p.cause); if (m && m.tokens) rows.push(m); } catch { /* ignore */ }
   }
   const agent = rows.filter((m) => m.source === 'agent'), hooks = rows.filter((m) => m.source !== 'agent');
@@ -125,13 +131,13 @@ export function tokensOf(problems) {
 }
 /** The cost the run itself reported (Claude's own figure), or null. */
 export function costOf(problems) {
-  for (const p of problems) if (p.stage === 'metrics' && /"cost_usd"/.test(p.cause || '')) { try { const c = Number(JSON.parse(p.cause).cost_usd); if (c > 0) return c; } catch { /* not ours */ } }
+  for (const p of problems) if (p.stage === 'metrics' && !isSoFar(p) && /"cost_usd"/.test(p.cause || '')) { try { const c = Number(JSON.parse(p.cause).cost_usd); if (c > 0) return c; } catch { /* not ours */ } }
   return null;
 }
 export const overcounted = (problems) => tokenRows(problems).some(countedHigh);
 
 function metricsOf(problems) {
-  const rows = problems.filter((p) => p.stage === 'metrics' && p.cause && !/"source":\s*"run"/.test(p.cause));
+  const rows = problems.filter((p) => p.stage === 'metrics' && p.cause && !isSoFar(p) && !/"source":\s*"run"/.test(p.cause));
   const row = rows.find((p) => /activity_minutes/.test(p.cause)) || rows[0];
   if (!row) return null;
   try { const m = JSON.parse(row.cause); return m && typeof m === 'object' ? m : null; } catch { return null; }
@@ -243,7 +249,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
       rating: fb ? fb.rating : null, engine: b.engine, engine_version: b.engine_version || null, system: systemOf(b).id, system_label: systemOf(b).label, harness: b.harness, model: eff.model, model_label: modelName(eff.model, { custom: eff.source === 'override' }), model_id: (findModel(eff.model) || {}).id || eff.model || null, model_reported: b.model || null, what_building: b.what_building || null, model_source: eff.source, revision: b.revision_no,
       stages: stages.length, problems: real.length, follow_ups: real.filter((p) => /follow-up/.test(p.cause || '')).length,
       minutes_lost: Math.round(real.reduce((n, p) => n + (Number(p.minutes_lost) || 0), 0) * 10) / 10, reports: rep.length,
-      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, working: round3(spanMinutes(spans)), working_rough: rough && spans.length > 0, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), overcounted: overcounted(problems), cost: costOf(problems), minutes: elapsed != null ? active : null, elapsed })
+      ...humanOf(d.inputs.get(b.build_code) || [], metricsOf(problems), real), shots: d.shotsByRun.get(b.build_code) || 0, breakdown: breakdownOf(stages, problems, b), active_minutes: active, working: round3(spanMinutes(spans)), working_rough: rough && spans.length > 0, spend: spendOf({ model: eff.model, tokens: tokensOf(problems), overcounted: overcounted(problems), cost: costOf(problems), so_far: soFarOf(problems), running: b.status === 'running', clock: !noClock(b), minutes: elapsed != null ? active : null, elapsed })
     };
     row.stopped = row.status === 'finished' && row.outcome === 'stopped';
     spansOf.set(row, spans);
@@ -259,7 +265,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
   /** Working minutes of a run inside the chosen time (all of it when no time was chosen). */
   const workingIn = (row, f) => round3(spanMinutes(spansOf.get(row) || [], f.from, f.to));
 
-  const sumSpend = (rs) => { const k = rs.filter((r) => r.spend.usd != null), assets = rs.reduce((n, r) => n + r.assets_usd, 0); return { usd: Math.round((k.reduce((n, r) => n + r.spend.usd, 0) + assets) * 100) / 100, assets: cents(assets), priced: k.length, runs: rs.length, from_tokens: k.filter((r) => r.spend.basis === 'tokens').length }; };
+  const sumSpend = (rs) => { const k = rs.filter((r) => r.spend.usd != null), assets = rs.reduce((n, r) => n + r.assets_usd, 0); return { usd: Math.round((k.reduce((n, r) => n + r.spend.usd, 0) + assets) * 100) / 100, assets: cents(assets), priced: k.length, runs: rs.length, from_tokens: k.filter((r) => r.spend.basis === 'tokens').length, cost: addCosts(rs) }; };
 
   /** Was this run being worked on, or did it start or report anything, inside the chosen time? Then it counts, even if it started before: the list holds every run the bars count. */
   const activeIn = (d, code, start, f) => [start, ...(d.reports.get(code) || []).map((x) => x.at), ...(d.stages.get(code) || []).map((x) => x.started_at), ...(d.problems.get(code) || []).map((x) => x.created_at)]
@@ -431,10 +437,10 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const changes = new Map(); for (const r of all) if (r.change_of) { if (!changes.has(r.change_of)) changes.set(r.change_of, []); changes.get(r.change_of).push(r); }
     return rows.filter((r) => !r.change_of && (r.unattended || r.added_later)).map((r) => {
       const b = d.byCode.get(r.code), v = b.versions || {}, tries = (changes.get(r.code) || []).sort((x, y) => (x.started_at < y.started_at ? -1 : 1)), end = v.finished_at ? new Date(v.finished_at).getTime() : null;
-      const part = (x) => ({ code: x.code, started_at: x.started_at, status: x.status, outcome: x.outcome, usd: x.spend.usd, assets_usd: x.assets_usd, minutes: x.status === 'running' ? x.minutes_so_far : tenth(x.working), shots: x.shots, checks: ((d.byCode.get(x.code) || {}).versions || {}).checks || null, summary: clip((d.byCode.get(x.code) || {}).summary, 300) });
-      const total = (xs) => ({ usd: cents(xs.reduce((n, x) => n + (x.usd || 0) + x.assets_usd, 0)), assets_usd: cents(xs.reduce((n, x) => n + x.assets_usd, 0)), minutes: tenth(xs.reduce((n, x) => n + (x.minutes || 0), 0)) });
+      const part = (x) => ({ code: x.code, started_at: x.started_at, status: x.status, outcome: x.outcome, usd: x.spend.usd, assets_usd: x.assets_usd, spend: x.spend, cost: addCosts([x]), minutes: x.status === 'running' ? x.minutes_so_far : tenth(x.working), shots: x.shots, checks: ((d.byCode.get(x.code) || {}).versions || {}).checks || null, summary: clip((d.byCode.get(x.code) || {}).summary, 300) });
+      const total = (xs) => ({ usd: xs.length ? addCosts(xs).usd : 0, cost: addCosts(xs), assets_usd: cents(xs.reduce((n, x) => n + x.assets_usd, 0)), minutes: tenth(xs.reduce((n, x) => n + (x.minutes || 0), 0)) });
       const first = part(r), done = [first]; let k = 0;
-      const steps = tries.map((x) => { const p = { ...part(x), request: x.request, attempt: x.attempt }; done.push(p); const t = total(done); return { ...p, step: ++k, total_usd: t.usd, total_minutes: t.minutes }; });
+      const steps = tries.map((x) => { const p = { ...part(x), request: x.request, attempt: x.attempt }; done.push(p); const t = total(done); return { ...p, step: ++k, total_usd: t.usd, total_cost: t.cost, total_minutes: t.minutes }; });
       const requests = (d.requests.get(r.code) || []).map((q) => { const mine = steps.filter((x) => x.request === q.request_no); return { no: q.request_no, words: q.words, type: q.type, round: q.round, asked_at: iso(q.asked_at), state: standing(q, mine), note: q.status_note, tries: mine, ...total(mine) }; }).sort((x, y) => (x.no < y.no ? -1 : 1));
       const counted = (xs) => ({ total: xs.length, bug: xs.filter((q) => q.type === 'bug').length, missing: xs.filter((q) => q.type === 'missing').length, change: xs.filter((q) => q.type === 'change').length });
       const built = systemOf(b), system = built.label + (b.engine_version || !['uefn', 'unreal'].includes(built.id) ? '' : ', version not recorded');
@@ -459,7 +465,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const avg = (xs, f, r) => (xs.length ? r(xs.reduce((n, x) => n + (f(x) || 0), 0) / xs.length) : null);
     return [...games.entries()].map(([id, bs]) => ({ game_id: id, game: bs[0].game, last: bs[0].started_at, groups: COMPARED.map((g) => {
       const mine = bs.filter((b) => b.group === g), diff = differences(mine), fin = mine.filter((b) => b.finished);
-      return { group: g, name: GROUP_NAME[g], builds: mine.length, first_usd: avg(mine, (b) => (b.first.usd || 0) + b.first.assets_usd, cents), first_minutes: avg(mine, (b) => b.first.minutes, tenth), needed: avg(mine, (b) => b.needed.total, tenth), faults: avg(mine, (b) => b.needed.bug + b.needed.missing, tenth), follow_ups: avg(mine, (b) => b.needed.change, tenth), assets_usd: avg(mine, (b) => b.fair_total.assets_usd, cents), total_usd: avg(mine, (b) => b.fair_total.usd, cents), total_minutes: avg(mine, (b) => b.fair_total.minutes, tenth), finished: fin.length, finished_usd: avg(fin, (b) => b.finished.fair.usd, cents), finished_minutes: avg(fin, (b) => b.finished.fair.minutes, tenth), finished_needed: avg(fin, (b) => b.finished.needed, tenth),
+      return { group: g, name: GROUP_NAME[g], builds: mine.length, first_cost: averageCost(mine.map((b) => b.first.cost)), total_cost: averageCost(mine.map((b) => b.fair_total.cost)), finished_cost: averageCost(fin.map((b) => b.finished.fair.cost)), first_usd: averageCost(mine.map((b) => b.first.cost)).usd, first_minutes: avg(mine, (b) => b.first.minutes, tenth), needed: avg(mine, (b) => b.needed.total, tenth), faults: avg(mine, (b) => b.needed.bug + b.needed.missing, tenth), follow_ups: avg(mine, (b) => b.needed.change, tenth), assets_usd: avg(mine, (b) => b.fair_total.assets_usd, cents), total_usd: averageCost(mine.map((b) => b.fair_total.cost)).usd, total_minutes: avg(mine, (b) => b.fair_total.minutes, tenth), finished: fin.length, finished_usd: averageCost(fin.map((b) => b.finished.fair.cost)).usd, finished_minutes: avg(fin, (b) => b.finished.fair.minutes, tenth), finished_needed: avg(fin, (b) => b.finished.needed, tenth),
         list: mine.map((b) => ({ code: b.code, title: b.title, model: b.model, system: b.settings.system, started_at: b.started_at, first: b.first, needed: b.needed, total: b.fair_total, finished: b.finished && { ...b.finished, ...b.finished.fair }, different: diff.get(b.code) })) };
     }) })).sort((x, y) => (x.last < y.last ? 1 : -1));
   }
@@ -525,7 +531,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const avg = (rs, f, r) => { const v = rs.map(f).filter((x) => x != null); return v.length ? r(v.reduce((n, x) => n + x, 0) / v.length) : null; };
     return { id, name: FACTS[id], rows: [...by].map(([value, all]) => {
       const rs = fair(all).filter((r) => r.status === 'finished' && !r.change_of), logged = rs.filter((r) => !r.added_later), split = mergeParts(rs.filter((r) => r.breakdown.source === 'measured')), n = rs.filter((r) => r.breakdown.source === 'measured').length;
-      return { value, runs: all.length, stopped: all.length - fair(all).length, counted: rs.length, shipped: rs.filter((r) => r.outcome === 'shipped').length, avg_minutes: avg(rs, (r) => r.working, tenth), avg_usd: avg(rs, (r) => (r.spend.usd == null ? null : r.spend.usd + r.assets_usd), cents), avg_problems: avg(logged, (r) => r.problems, tenth), avg_minutes_lost: avg(logged, (r) => r.minutes_lost, tenth), time: split.parts.map((p) => ({ k: p.k, min: tenth(p.min / n) })) };
+      return { value, runs: all.length, stopped: all.length - fair(all).length, counted: rs.length, shipped: rs.filter((r) => r.outcome === 'shipped').length, avg_minutes: avg(rs, (r) => r.working, tenth), avg_usd: averageCost(rs.map((r) => addCosts([r]))).usd, avg_cost: averageCost(rs.map((r) => addCosts([r]))), avg_problems: avg(logged, (r) => r.problems, tenth), avg_minutes_lost: avg(logged, (r) => r.minutes_lost, tenth), time: split.parts.map((p) => ({ k: p.k, min: tenth(p.min / n) })) };
     }).sort((a, b) => (a.value === NOT_SAID) - (b.value === NOT_SAID) || b.runs - a.runs).slice(0, 40) };
   }
 
@@ -637,7 +643,7 @@ export function createDashboard(store, { now = () => new Date(), ttlMs = 5000 } 
     const row = rowOf(b, d);
     const stages = (d.stages.get(code) || []).sort((x, y) => new Date(x.started_at) - new Date(y.started_at)).map((s) => ({ name: s.name, kind: kindOfStage(s), status: s.status, started_at: iso(s.started_at), minutes: mins(s.started_at, s.ended_at), note: clip(s.note, 300) }));
     const rawProblems = problemRows([row], d);
-    const problems = (d.problems.get(code) || []).sort((x, y) => new Date(x.created_at) - new Date(y.created_at)).map((p) => ({ at: iso(p.created_at), stage: p.stage, error: clip(p.error, 1500), cause: p.stage === 'metrics' ? null : clip(p.cause, 600), fix: clip(p.fix, 600), minutes_lost: p.minutes_lost == null ? null : Number(p.minutes_lost), metrics: p.stage === 'metrics' }));
+    const problems = (d.problems.get(code) || []).filter((p) => !isSoFar(p)).sort((x, y) => new Date(x.created_at) - new Date(y.created_at)).map((p) => ({ at: iso(p.created_at), stage: p.stage, error: clip(p.error, 1500), cause: p.stage === 'metrics' ? null : clip(p.cause, 600), fix: clip(p.fix, 600), minutes_lost: p.minutes_lost == null ? null : Number(p.minutes_lost), metrics: p.stage === 'metrics' }));
     const log = (d.reports.get(code) || []).sort((x, y) => new Date(x.at) - new Date(y.at)).map((r) => ({ at: iso(r.at), tool: r.tool, ok: r.ok, ms: r.ms, detail: r.detail }));
     const all = d.builds.filter((x) => x.game_id === b.game_id).map((x) => ({ code: x.build_code, started_at: iso(x.started_at), status: x.status, outcome: d.stopped.has(x.build_code) ? 'stopped' : x.outcome })).sort((x, y) => (x.started_at < y.started_at ? 1 : -1));
     const fb = d.feedback.get(code);

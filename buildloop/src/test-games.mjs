@@ -94,7 +94,7 @@ export function createTestGames(store, { now = () => new Date(), specs = loadSpe
     const buildOf = ({ row, versions: v, changes }) => {
       const spec = specFor(v), marks = spec ? marksOf(sheets.get(row.code) || []) : {}, set = v.settings || {};
       return { code: row.code, title: row.title, place: own(PLACES, v.place), made_from: own(MADE_FROM, v.made_from), forge_version: forgeVersionOf(v.forge_version), forge_date: forgeDateOf(v.forge_date), model: row.model_label, effort: text(set.effort ?? set.Effort ?? v.effort, 40), spec_version: versionOf(v.spec_version), can_score: Boolean(spec),
-        started_at: row.started_at, status: row.status, outcome: row.outcome, minutes: row.status === 'finished' ? row.working ?? row.minutes : null, usd: row.spend.usd == null ? null : Math.round((row.spend.usd + row.assets_usd) * 100) / 100, usd_reported: row.spend.basis === 'reported', usd_note: row.spend.note, system: row.system_label, changes, score: spec ? scoreOf(spec, marks) : null, marks };
+        started_at: row.started_at, status: row.status, outcome: row.outcome, minutes: row.status === 'finished' ? row.working ?? row.minutes : null, usd: row.spend.usd == null ? null : Math.round((row.spend.usd + row.assets_usd) * 100) / 100, usd_unknown: row.spend.unknown || null, usd_so_far: Boolean(row.spend.so_far), usd_at_least: Boolean(row.spend.at_least), usd_reported: row.spend.basis === 'reported', usd_note: row.spend.note, system: row.system_label, changes, score: spec ? scoreOf(spec, marks) : null, marks };
     };
     return { parts: PARTS, games: [...specs].map(([id, versions]) => ({ id, name: versions[0].name, versions, builds: runs.filter((r) => r.versions.test_game === id).map(buildOf) })) };
   }

@@ -56,7 +56,8 @@ export const TOOL_DEFS = [
   {
     name: 'log_stage',
     description: 'Report that a stage of the build started, finished or failed (for example setup, blockout, gameplay, ui, polish, publish).',
-    inputSchema: { type: 'object', required: ['build_code', 'stage'], properties: { build_code: str('From start_run.'), stage: str('Short stage name.'), status: { type: 'string', enum: ['start', 'done', 'failed'] }, kind: { type: 'string', enum: ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'], description: 'Optional: what kind of work this stage is, so time can be totalled by kind.' }, note: str('Optional note.') } }
+    inputSchema: { type: 'object', required: ['build_code', 'stage'], properties: { build_code: str('From start_run.'), stage: str('Short stage name.'), status: { type: 'string', enum: ['start', 'done', 'failed'] }, kind: { type: 'string', enum: ['building', 'testing', 'waiting', 'fixing', 'planning', 'publishing', 'other'], description: 'Optional: what kind of work this stage is, so time can be totalled by kind.' }, note: str('Optional note.'),
+      cost_usd: { type: 'number', description: 'Only with a ForgeBench key, while the run is going: what it has cost so far in all, in dollars, not since the last report. Only a real figure, never an estimate. finish_run\'s cost replaces it.' }, tokens_in: { type: 'number', description: 'The same: input tokens so far (not cached).' }, tokens_out: { type: 'number', description: 'The same: output tokens so far.' }, tokens_cache_read: { type: 'number', description: 'The same: cached tokens read so far.' }, tokens_cache_write: { type: 'number', description: 'The same: tokens written to the cache so far.' } } }
   },
   {
     name: 'log_human_input',

@@ -369,6 +369,31 @@ export function createService(store, { now = () => new Date() } = {}) {
     }
   };
 
+  /**
+   * What a running ForgeBench build has used so far, in all: the same names finish_run uses. One record for each run, in the metrics records where a
+   * run's final figures go. Each number only ever goes up, so a repeated or late report changes nothing; the final cost replaces it.
+   */
+  const turns = new Map();
+  async function costSoFar(b, a) {
+    const whole = (v) => (Number(v) > 0 && Number(v) <= 1e12 ? Math.round(Number(v)) : 0), cost = Number(a.cost_usd) > 0 && Number(a.cost_usd) <= 10000 ? Math.round(Number(a.cost_usd) * 10000) / 10000 : 0;
+    const tokens = { input: whole(a.tokens_in), output: whole(a.tokens_out), cache_read: whole(a.tokens_cache_read), cache_write: whole(a.tokens_cache_write) };
+    if (!cost && !Object.values(tokens).some(Boolean)) return null;
+    const id = 'S-' + shortHash(b.build_code, 'so-far').slice(0, 24), at = timeOf(a.at);
+    /* One at a time for each run, so two reports at once can't undo each other. */
+    const turn = (turns.get(id) || Promise.resolve()).catch(() => {}).then(async () => {
+      const keep = (was) => { const m = was ? JSON.parse(was.cause) : { tokens: {} }; return JSON.stringify({ source: 'so_far', cost_usd: Math.max(cost, m.cost_usd || 0), tokens: Object.fromEntries(Object.entries(tokens).map(([k, v]) => [k, Math.max(v, m.tokens[k] || 0)])), at: m.at && m.at > at ? m.at : at }); };
+      if (!await store.get('problems', id)) await insertOnce('problems', id, { id, build_code: b.build_code, stage: 'metrics', error: 'Cost so far, as the run reported it', cause: keep(null), fix: null, minutes_lost: null, created_at: at });
+      const row = await store.get('problems', id), next = keep(row); if (next !== row.cause) await store.update('problems', id, { cause: next });
+      const m = JSON.parse(next); return { cost_usd: m.cost_usd || null, tokens: m.tokens };
+    });
+    turns.set(id, turn); try { return await turn; } finally { if (turns.get(id) === turn) turns.delete(id); }
+  }
+  const logStage = tools.log_stage;
+  tools.log_stage = async (a, ctx = {}) => {
+    const said = await logStage(a, ctx), b = isBench(ctx) ? await ensureBuild(a.build_code) : null, so_far = b && b.status !== 'finished' ? await costSoFar(b, a) : null;
+    return so_far ? { ...said, so_far } : said;
+  };
+
   /* A ForgeBench key only reports the runs ForgeBench started: nobody else's run, and none of the tools that read or do more. */
   for (const [name, fn] of Object.entries(tools)) tools[name] = async (a, ctx = {}) => {
     if (isBench(ctx)) {
